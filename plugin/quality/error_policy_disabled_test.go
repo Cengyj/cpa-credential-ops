@@ -13,8 +13,18 @@ func assertErrorPolicySkip(t *testing.T, f *managementFixture, rule *Rule, model
 	records := len(f.engine.runs)
 	reads := f.targetReads
 	receipt, err := f.engine.dispatchRule(context.Background(), rule.ID, rule.Revision, false)
-	if err != nil || receipt.Count != 0 || receipt.Skipped != 0 || len(receipt.SkipDetails) != 0 || receipt.RunID != "" || receipt.BatchID != "" {
-		t.Fatal("terminal credential reentered the round", receipt, err)
+	wantSkips := 1
+	if rule.TargetScope == scopeAll {
+		wantSkips = 0
+	}
+	if err != nil || receipt.Count != 0 || receipt.Skipped != wantSkips || len(receipt.SkipDetails) != wantSkips || receipt.RunID != "" || receipt.BatchID != "" {
+		t.Fatal("disabled credential scope was misreported or reentered the round", receipt, err)
+	}
+	if wantSkips == 1 && (receipt.Candidates[objectOAuth] != 1 || receipt.SkipDetails[0].Code != "error_policy_disabled") {
+		t.Fatal("selected disabled credential lost its explicit admission reason", receipt)
+	}
+	if wantSkips == 0 && receipt.OutOfScope != 1 {
+		t.Fatal("disabled credential must remain visible as outside all_enabled", receipt)
 	}
 	d := f.engine.managed["one"]
 	if errorPolicyDisabled(d).Code == "" || d.CatalogMissingModel != model || len(f.engine.runs) != records ||
@@ -270,9 +280,10 @@ func TestQueuedRecoveryChecksErrorPolicyAgain(t *testing.T) {
 }
 
 func TestHistoricalSourceRecoveryRequiresLinkedEvidence(t *testing.T) {
-	for _, mode := range []string{"original", "sample", "catalog", "unknown", "other_rule", "attention", "interrupted", "changed_snapshot", "older_recheck"} {
+	for _, mode := range []string{"original", "sample", "catalog", "unknown", "other_rule", "attention", "interrupted", "changed_snapshot", "older_recheck", "missing_owner", "deleting_owner", "expired"} {
 		t.Run(mode, func(t *testing.T) {
 			f := managementTestFixture(t)
+			f.engine.rules["owner"] = &Rule{ID: "owner", Revision: 7}
 			at := f.engine.now()
 			snapshot := CredentialSnapshot{AuthID: "one", AuthIndex: "index", Provider: "codex", Name: "one.json", Fingerprint: "fixture", UpdatedAt: at, Disabled: true}
 			d := CredentialDisposition{AuthID: "one", RuleID: "owner", RuleRevision: 7, RunID: "source", ActionID: "owned", State: "disabled", Snapshot: snapshot, CreatedAt: at}
@@ -301,6 +312,12 @@ func TestHistoricalSourceRecoveryRequiresLinkedEvidence(t *testing.T) {
 				d.State = "attention"
 			case "interrupted":
 				run.Status = "interrupted"
+			case "missing_owner":
+				delete(f.engine.rules, "owner")
+			case "deleting_owner":
+				f.engine.rules["owner"].DeletionCommandID = "deleting"
+			case "expired":
+				run.HandlingEvidenceExpired = true
 			case "changed_snapshot", "older_recheck":
 				run.ID, run.ActionStatus = "historical-recheck", "credential_kept_disabled"
 				snapshot.Disabled = true

@@ -11,6 +11,7 @@ import (
 	"github.com/cliproxyapi-plugins/model-quality/login"
 	"github.com/cliproxyapi-plugins/model-quality/loginbundle"
 	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -70,6 +71,10 @@ func (a *application) Close() error {
 }
 
 func (a *application) Handle(ctx context.Context, request pluginapi.ManagementRequest) pluginapi.ManagementResponse {
+	path := strings.TrimPrefix(request.Path, "/v0/management/plugins/model-quality")
+	if request.Method == "GET" && (path == "/tasks" || path == "/tasks/detail") {
+		return taskquery.Handle(request, []taskquery.Provider{a.quality.TaskProvider(), a.login.TaskProvider()})
+	}
 	if strings.HasPrefix(request.Path, login.RoutePrefix+"/") {
 		return a.login.Handle(ctx, request)
 	}

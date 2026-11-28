@@ -462,6 +462,7 @@ func (s *Service) start(r StartRequest, account *storedAccount) (Job, error) {
 		}
 	}
 	var expected auth.LoginSnapshot
+	var boundEmail string
 	workspace := r.workspaceID
 	proxy, _, err := s.effectiveLoginProxy(r.ProxyURL, r.TargetAuthID)
 	if err != nil {
@@ -488,6 +489,7 @@ func (s *Service) start(r StartRequest, account *storedAccount) (Job, error) {
 			return Job{}, errors.New("identity_changed")
 		}
 		workspace = principal.AccountID
+		boundEmail = principal.Email
 		r.knownPlans = append(r.knownPlans, plans...)
 	}
 	if r.UseSavedCredentials {
@@ -530,10 +532,8 @@ func (s *Service) start(r StartRequest, account *storedAccount) (Job, error) {
 	key := s.journal.fingerprint(r.Credentials.Email)
 	if r.TargetAuthID != "" {
 		key = s.journal.fingerprint(expected.Principal)
-		if a, found := s.opts.Manager.GetByID(r.TargetAuthID); found {
-			if p, principalErr := auth.LoginPrincipalFromAuth(a); principalErr == nil && p.Email != "" {
-				key = s.journal.fingerprint(p.Email)
-			}
+		if boundEmail != "" {
+			key = s.journal.fingerprint(boundEmail)
 		}
 	}
 	if lease := s.activeConversion; lease != nil && lease.matches(r.Credentials.Email, workspace, expected.Principal) {
@@ -1025,33 +1025,6 @@ func (s *Service) prepareGrantDestination(j *session, p auth.LoginPrincipal) err
 		}
 	}
 	return nil
-}
-func (s *Service) Candidate(id string) (Candidate, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	jobID := strings.TrimSuffix(id, ":candidate")
-	j := s.jobs[jobID]
-	if j == nil || j.record.View.CandidateID != id || j.candidate == nil || j.record.View.Status != "awaiting_commit" {
-		return Candidate{}, errors.New("not_found")
-	}
-	p, err := auth.LoginPrincipalFromAuth(j.candidate)
-	if err != nil {
-		return Candidate{}, err
-	}
-	restrictions := []string{"not_inference_verified", "credential_write_isolation"}
-	if j.expected.AuthID == "" {
-		restrictions = append(restrictions, "new_credential_disabled")
-	} else {
-		t, e := s.opts.Manager.QualityTarget(j.expected.AuthID)
-		if e != nil {
-			return Candidate{}, e
-		}
-		restrictions = append(restrictions, t.UnavailableReasons...)
-	}
-	if err := s.checkUploadPlans(j.candidate, j.expected, j.knownPlans); err != nil && err.Error() == "cpa_plan_excluded" {
-		restrictions = append(restrictions, "cpa_plan_excluded")
-	}
-	return Candidate{PlanType: auth.LoginPlanType(j.candidate), ID: id, JobID: jobID, Revision: j.record.View.Revision, Email: p.Email, AccountID: p.AccountID, UserID: p.UserID, MaskedEmail: Mask(p.Email), AccountIDMasked: Mask(p.AccountID), TargetAuthID: j.candidate.ID, Restrictions: restrictions, Intent: j.record.View.Intent}, nil
 }
 func (s *Service) Cancel(id string, discard bool) (Job, error) {
 	s.mu.Lock()

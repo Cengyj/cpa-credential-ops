@@ -8,7 +8,7 @@ elif command -v node >/dev/null 2>&1; then
 else
   TASK_NODE=/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node
 fi
-for TASK_SCRIPT in app.js client.js view.js login.js workspace.js commands.js conversion.js markup.js; do
+for TASK_SCRIPT in app.js client.js view.js login.js workspace.js commands.js conversion.js markup.js tasks.js run-state.js; do
   "$TASK_NODE" --check "$TASK_ROOT/plugin/ui/$TASK_SCRIPT"
 done
 python3 - "$TASK_ROOT" <<'PY'

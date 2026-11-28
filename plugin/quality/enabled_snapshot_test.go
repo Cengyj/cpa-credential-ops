@@ -71,7 +71,7 @@ func TestActiveCredentialWithChangedFingerprintCanRun(t *testing.T) {
 	}
 }
 
-func TestActiveSnapshotReconciliationKeepsUnconfirmedOwners(t *testing.T) {
+func TestActiveSnapshotReconciliationKeepsLiveWritesAndIndependentGuards(t *testing.T) {
 	f := managementTestFixture(t)
 	r := f.rule(t, disableCredential, true, true)
 	targets, err := f.host.Targets(context.Background())
@@ -83,7 +83,7 @@ func TestActiveSnapshotReconciliationKeepsUnconfirmedOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ mode, wantCode string }{
-		{"pending", "handling_blocked"}, {"attention", "handling_blocked"}, {"deleted", "handling_blocked"},
+		{"pending", "credential_write_in_flight"}, {"attention", "credential_write_in_flight"}, {"deleted", "credential_write_in_flight"},
 		{"retained pause", "quality_paused"}, {"local pause", "quality_paused"}, {"runtime disabled", "snapshot_runtime_conflict"},
 		{"stale id", "identity_conflict"}, {"stale index", "identity_conflict"}, {"stale provider", "identity_conflict"},
 		{"unverified catalog", "identity_conflict"}, {"absent fingerprint", "identity_conflict"}, {"disabled replacement", "error_policy_disabled"},
@@ -117,6 +117,10 @@ func TestActiveSnapshotReconciliationKeepsUnconfirmedOwners(t *testing.T) {
 			case "disabled replacement":
 				live.RuntimeStatus, live.ManualDisabled, current.Disabled = "disabled", true, true
 				d.UpstreamCondition = "unauthorized"
+			}
+			if tc.mode == "pending" || tc.mode == "attention" || tc.mode == "deleted" {
+				f.engine.credentialWrites = map[string]CredentialDisposition{d.ActionID: *d}
+				defer func() { f.engine.credentialWrites = nil }()
 			}
 			f.engine.managed["one"] = d
 			_, _, err := f.engine.admitSnapshotLocked(r, live, current, false)

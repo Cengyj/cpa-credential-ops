@@ -95,6 +95,7 @@ func (en *Engine) scopeScheduleLocked(r *Rule, occurrence *scheduledRule, result
 		detail := &result.SkipDetails[i]
 		if step.waitsFor(*detail) {
 			detail.NotExecuted = true
+			detail.State = "waiting"
 			if detail.waitingCredential != "" {
 				next.WaitingLogins[detail.AuthID] = detail.waitingCredential
 			}
@@ -117,6 +118,7 @@ func (en *Engine) scopeScheduleLocked(r *Rule, occurrence *scheduledRule, result
 func (d *ruleDispatch) filterMembers(matches []scopeMatch, include func(string) bool) []scopeMatch {
 	d.SkipDetails = slices.DeleteFunc(d.SkipDetails, func(detail ScopeSkipDetail) bool { return !include(detail.AuthID) })
 	d.Skipped = len(d.SkipDetails)
+	d.countWaiting()
 	return slices.DeleteFunc(matches, func(m scopeMatch) bool {
 		if include(m.target.AuthID) {
 			return false

@@ -17,14 +17,14 @@ from smoke_host_oauth_resources import PREFIX, exercise_native_reads
 from verify_host_oauth_qa import CPA_IMAGE, GO_IMAGE, OFFICIAL, build_inputs, image_id, write_json
 
 
-def stage_inert_bundle(package):
+def stage_inert_bundle(package, arch='arm64'):
     # The dummy file has no executable format. Its test-only version also fails
     # the login service's runtime allowlist. Never load a protocol engine here.
     entry = 'bin/login-runtime'
     inert = b'Inert account query test data.\n'
     version = 'fixture-only'
     manifest = json.dumps(dict(schema_version=2, runtime_version=version, engine='go_sobek_protocol',
-                               platform='linux', arch='arm64', entrypoint=entry,
+                               platform='linux', arch=arch, entrypoint=entry,
                                files={entry: hashlib.sha256(inert).hexdigest()})).encode()
     uncompressed = io.BytesIO()
     with tarfile.open(fileobj=uncompressed, mode='w') as archive:
@@ -37,7 +37,7 @@ def stage_inert_bundle(package):
     (package / 'payload/runtime.tar.gz').write_bytes(archive)
     (package / 'generated_fixture.go').write_text(
         'package loginbundle\n\nvar generatedSpec = bundleSpec{\n'
-        f'version: "{version}", platform: "linux", arch: "arm64",\n'
+        f'version: "{version}", platform: "linux", arch: "{arch}",\n'
         f'manifestSHA256: "{hashlib.sha256(manifest).hexdigest()}", sha256: "{hashlib.sha256(archive).hexdigest()}",\n'
         '}\n')
     return hashlib.sha256(archive).hexdigest()

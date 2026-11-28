@@ -5,8 +5,9 @@ import { DiscardedRequest } from './client.js';
 export const commandStatus = {
   accepted: '已受理', running: '执行中', awaiting_verification: '等待持久化核对', completed: '已完成', failed: '执行失败',
   interrupted: '已中断', cancelling: '取消请求中', cancelled: '已取消', reconciliation_required: '结果待核对',
+  consumed: '已清理',
 };
-export const commandFinished = status => ['completed', 'failed', 'interrupted', 'cancelled', 'reconciliation_required'].includes(status);
+export const commandFinished = status => ['completed', 'failed', 'interrupted', 'cancelled', 'reconciliation_required', 'consumed'].includes(status);
 export const notAccepted = error => error?.status === 404 && error.code === 'command_not_accepted';
 export const unknownReceipt = error => error?.outcomeUnknown || !Number.isInteger(error?.status) || error.status === 408 || error.status >= 500;
 

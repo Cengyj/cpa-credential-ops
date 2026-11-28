@@ -18,7 +18,7 @@ func retainedProviderGroup(t *testing.T) (*Engine, *groupPolicyFixture, *Rule) {
 	rule.AuthorizedGroups = []string{"group"}
 	en.rules[rule.ID] = rule
 	for _, id := range []string{"a", "b"} {
-		snapshot := CredentialSnapshot{AuthID: id, AuthIndex: "ix-" + id, Name: "group", Provider: "executor", ProviderGroupID: "group", ProviderMechanism: "group_disabled", ProviderMembers: []string{"a", "b"}, Disabled: true, Fingerprint: "old-config"}
+		snapshot := CredentialSnapshot{AuthID: id, AuthIndex: "ix-" + id, Name: "group", Provider: "codex", ProviderGroupID: "group", ProviderMechanism: "group_disabled", ProviderMembers: []string{"a", "b"}, Disabled: true, Fingerprint: "old-config"}
 		h.snapshots[id] = snapshot
 		en.managed[id] = &CredentialDisposition{AuthID: id, RuleID: rule.ID, RuleRevision: rule.Revision, AnswerOwnerRuleID: rule.ID,
 			State: "disabled", Operation: disableCredential, ActionID: "original-answer-action", Snapshot: snapshot, Models: []string{"alias"}}
@@ -43,81 +43,44 @@ func decideProviderTestRun(en *Engine, rule *Rule, run *Run) {
 	en.mu.Unlock()
 }
 
-func TestProviderRecoveryUsesNewCompleteGroupSnapshot(t *testing.T) {
-	for _, scenario := range []string{"current-config", "missing-result", "unknown-result", "changed-during-round", "member-added"} {
-		t.Run(scenario, func(t *testing.T) {
-			en, host, rule := retainedProviderGroup(t)
-			for id, snapshot := range host.snapshots {
-				snapshot.Fingerprint = "current-config"
-				host.snapshots[id] = snapshot
-			}
-			first := providerGroupRun(en, rule, host.snapshots["a"], "correct", "fresh")
-			if scenario != "missing-result" {
-				verdict := "correct"
-				if scenario == "unknown-result" {
-					verdict = "unknown"
-				}
-				providerGroupRun(en, rule, host.snapshots["b"], verdict, "fresh")
-			}
-			if scenario == "changed-during-round" || scenario == "member-added" {
-				for id, snapshot := range host.snapshots {
-					if scenario == "changed-during-round" {
-						snapshot.Fingerprint = "newer-config"
-					} else {
-						snapshot.ProviderMembers = []string{"a", "b", "c"}
-					}
-					host.snapshots[id] = snapshot
-				}
-			}
-			decideProviderTestRun(en, rule, first)
-			if scenario == "current-config" {
-				if len(host.writes) != 1 || host.writes[0] || host.snapshots["a"].Disabled || host.snapshots["b"].Disabled || en.runs[first.ID].ActionStatus != "credential_restored" {
-					t.Fatal("complete current group did not restore", host.writes, en.runs[first.ID].ActionStatus)
-				}
-			} else if len(host.writes) != 0 || !host.snapshots["a"].Disabled || answerOwner(en.managed["a"]) != rule.ID {
-				t.Fatal("partial or changed group evidence restored or lost original owner", scenario, host.writes)
-			}
-		})
+func TestLegacyProviderGroupRetainsOwnershipWithNewEvidence(t *testing.T) {
+	en, host, owner := retainedProviderGroup(t)
+	observer := cloneRule(owner)
+	observer.ID, observer.Action, observer.AutoRestore = "observer", "observe_only", false
+	observer.UpstreamErrorActions = map[string]string{"unauthorized": disableCredential}
+	en.rules[observer.ID] = observer
+	for id, snapshot := range host.snapshots {
+		snapshot.Fingerprint = "fresh-content"
+		host.snapshots[id] = snapshot
 	}
-}
-
-func TestCrossRuleProviderErrorExcludesWholeGroupWithoutTakingRecoveryOwnership(t *testing.T) {
-	for _, authorize := range []bool{false, true} {
-		en, host, owner := retainedProviderGroup(t)
-		observer := cloneRule(owner)
-		observer.ID, observer.Action, observer.AutoRestore = "observer", "observe_only", false
-		observer.UpstreamErrorActions = map[string]string{"unauthorized": disableCredential}
-		if !authorize {
-			observer.AuthorizedGroups = nil
-		}
-		en.rules[observer.ID] = observer
-		for id, snapshot := range host.snapshots {
-			snapshot.Fingerprint = "fresh-content"
-			host.snapshots[id] = snapshot
-		}
-		run := providerGroupRun(en, observer, host.snapshots["a"], "unknown", "error-batch")
-		run.Samples[0].ExecutionStatus, run.Samples[0].UpstreamCondition = "failed", "unauthorized"
-		decideProviderTestRun(en, observer, run)
-		for _, id := range []string{"a", "b"} {
-			d := en.managed[id]
-			if len(host.writes) != 0 || answerOwner(d) != owner.ID || d.RuleID != owner.ID || d.ActionID != "original-answer-action" || !host.snapshots[id].Disabled {
-				t.Fatal("error source rewrote CPA or answer ownership", id, d)
-			}
-			if authorize {
-				if errorPolicyDisabled(d).Code == "" || d.ErrorSource == nil || d.ErrorSource.RuleID != observer.ID || d.ErrorSource.AuthID != "a" || canRecoverDisabled(owner, d) {
-					t.Fatal("authorized error did not exclude the whole group", id, d)
-				}
-			} else if errorPolicyDisabled(d).Code != "" || !canRecoverDisabled(owner, d) {
-				t.Fatal("route selection granted unapproved whole-group error authority", id, d)
-			}
+	first := providerGroupRun(en, owner, host.snapshots["a"], "correct", "renewed")
+	providerGroupRun(en, owner, host.snapshots["b"], "correct", "renewed")
+	decideProviderTestRun(en, owner, first)
+	run := providerGroupRun(en, observer, host.snapshots["a"], "unknown", "error-batch")
+	run.Samples[0].ExecutionStatus, run.Samples[0].UpstreamCondition = "failed", "unauthorized"
+	decideProviderTestRun(en, observer, run)
+	for _, id := range []string{"a", "b"} {
+		d := en.managed[id]
+		if len(host.writes) != 0 || len(host.deletes) != 0 || answerOwner(d) != owner.ID || d.RuleID != owner.ID ||
+			d.ActionID != "original-answer-action" || !host.snapshots[id].Disabled || errorPolicyDisabled(d).Code != "" {
+			t.Fatal("historical group changed state or ownership under a new rule", id)
 		}
 	}
 }
 
 func TestProviderGroupExternalEnableReconciliationIsAtomic(t *testing.T) {
-	for _, scenario := range []string{"complete", "one-still-disabled", "new-membership", "missing-current-member"} {
+	for _, scenario := range []string{"complete", "one-still-disabled", "new-membership", "missing-current-member", "ended-attention", "ended-deleted", "all-keys-replaced"} {
 		t.Run(scenario, func(t *testing.T) {
 			en, host, _ := retainedProviderGroup(t)
+			if scenario == "ended-attention" || scenario == "ended-deleted" {
+				for _, d := range en.managed {
+					if scenario == "ended-attention" {
+						d.State = "attention"
+					} else {
+						d.State, d.Operation = "deleted", deleteCredential
+					}
+				}
+			}
 			for id, snapshot := range host.snapshots {
 				snapshot.Disabled, snapshot.Fingerprint = false, "updated-current-content"
 				if scenario == "one-still-disabled" && id == "b" {
@@ -133,12 +96,20 @@ func TestProviderGroupExternalEnableReconciliationIsAtomic(t *testing.T) {
 				added.AuthID, added.AuthIndex = "c", "ix-c"
 				host.snapshots["c"] = added
 			}
+			if scenario == "all-keys-replaced" {
+				current := host.snapshots["a"]
+				host.snapshots = make(map[string]CredentialSnapshot)
+				for _, id := range []string{"c", "d"} {
+					current.AuthID, current.AuthIndex, current.ProviderMembers = id, "ix-"+id, []string{"c", "d"}
+					host.snapshots[id] = current
+				}
+			}
 			targets, err := host.Targets(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
 			err = en.observeEnabledProviderGroupLocked(context.Background(), targets, en.managed["a"], host.CredentialSnapshot)
-			wantEnabled := scenario == "complete" || scenario == "new-membership"
+			wantEnabled := scenario != "one-still-disabled" && scenario != "missing-current-member"
 			if (err == nil) != wantEnabled || len(host.writes) != 0 {
 				t.Fatal(scenario, err, host.writes)
 			}
@@ -156,8 +127,10 @@ func TestProviderKeyReplacementKeepsOldOwnershipOffCurrentEnabledRoutes(t *testi
 	en, _, _ := scopeFixture(t)
 	en.host = f.host
 	en.managed = make(map[string]*CredentialDisposition)
-	group := f.groups["openai-compatibility"][0]
-	group["disabled"] = true
+	group := f.groups["codex"][0]
+	for _, key := range configList(group["keys"]) {
+		key["excluded-models"] = []any{"*"}
+	}
 	ctx := context.Background()
 	routes, err := f.host.providerDirectory(ctx)
 	if err != nil {
@@ -165,7 +138,7 @@ func TestProviderKeyReplacementKeepsOldOwnershipOffCurrentEnabledRoutes(t *testi
 	}
 	var oldIDs []string
 	for _, route := range routes {
-		if route.family != "openai-compatibility" || route.name != "Example" {
+		if route.family != "codex" || route.name != "Example" {
 			continue
 		}
 		snapshot, err := f.host.CredentialSnapshot(ctx, route.id, route.index)
@@ -180,16 +153,16 @@ func TestProviderKeyReplacementKeepsOldOwnershipOffCurrentEnabledRoutes(t *testi
 		t.Fatal("expected two retained group members", oldIDs)
 	}
 	for i, key := range configList(group["keys"]) {
+		delete(key, "excluded-models")
 		key["api-key"] = []string{"replacement-key-one", "replacement-key-two"}[i]
 	}
-	group["disabled"] = false
 	routes, err = f.host.providerDirectory(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var selected providerRoute
 	for _, route := range routes {
-		if route.family == "openai-compatibility" && route.name == "Example" {
+		if route.family == "codex" && route.name == "Example" {
 			if contains(oldIDs, route.id) || en.managed[route.id] != nil {
 				t.Fatal("mutable key identity incorrectly inherited old ownership")
 			}
@@ -208,25 +181,20 @@ func TestProviderKeyReplacementKeepsOldOwnershipOffCurrentEnabledRoutes(t *testi
 	}
 }
 
-func TestProviderAllKeysRotatedRetainsErrorExclusionUntilCurrentGroupEnabled(t *testing.T) {
+func TestUnsupportedHistoricalProviderOwnershipSurvivesKeyRotation(t *testing.T) {
 	f := newConfigAdapterFixture(t)
 	en, _, _ := scopeFixture(t)
 	en.host = f.host
 	en.managed = make(map[string]*CredentialDisposition)
 	group := f.groups["openai-compatibility"][0]
 	group["disabled"] = true
-	ctx := context.Background()
-	routes, err := f.host.providerDirectory(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var groupID string
+	const historicalGroup = "historical-compatible-group"
 	var originalIDs []string
-	for _, route := range routes {
+	for _, route := range f.routes() {
 		if route.family != "openai-compatibility" || route.name != "Example" {
 			continue
 		}
-		groupID = route.groupID
+		route.groupID = historicalGroup
 		originalIDs = append(originalIDs, route.id)
 		en.managed[route.id] = &CredentialDisposition{AuthID: route.id, RuleID: "owner", AnswerOwnerRuleID: "owner", ActionID: "original-action",
 			State: "disabled", Operation: disableCredential, Snapshot: route.snapshot(), UpstreamCondition: "unauthorized"}
@@ -237,51 +205,38 @@ func TestProviderAllKeysRotatedRetainsErrorExclusionUntilCurrentGroupEnabled(t *
 	for i, key := range configList(group["keys"]) {
 		key["api-key"] = []string{"fresh-one", "fresh-two"}[i]
 	}
-	rule := &Rule{ID: "new-rule", Revision: 1, Name: "all providers with manual recovery authorization", Enabled: true, TargetScope: scopeAllCredentials,
-		ObjectTypes: []string{objectProvider}, Action: disableCredential, AutoRestore: true, AuthorizedGroups: []string{groupID},
+	rule := &Rule{ID: "new-rule", Revision: 1, Enabled: true, TargetScope: scopeAllCredentials,
+		ObjectTypes: []string{objectProvider}, Action: disableCredential, AutoRestore: true, AuthorizedGroups: []string{historicalGroup},
 		RunConfig: RunConfig{Models: []string{"alias"}, Samples: 1, QuestionID: "logic-boxes", Judge: Judge{Mode: "deterministic"}}}
 	en.rules[rule.ID] = rule
-	countGroup := func() (int, int) {
-		t.Helper()
+	for _, disabled := range []bool{true, false, true} {
+		group["disabled"] = disabled
 		en.mu.Lock()
-		_, matches, _, err := en.collectScopeLocked(ctx, rule, f.host.Targets, true)
+		_, matches, _, err := en.collectScopeLocked(t.Context(), rule, f.host.Targets, true)
 		en.mu.Unlock()
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || len(matches) != 2 {
+			t.Fatal("expected exactly the two configured Codex routes", len(matches), err)
 		}
-		count, recovery := 0, 0
 		for _, match := range matches {
-			if match.target.ProviderGroupID == groupID {
-				count++
-				if match.recovery {
-					recovery++
-				}
+			if match.target.ProviderFamily != "codex" || match.target.ProviderGroupID == historicalGroup || match.recovery {
+				t.Fatal("unsupported configuration reached dispatch", match.target.AuthID)
 			}
 		}
-		return count, recovery
-	}
-	if count, recovery := countGroup(); count != 0 || recovery != 0 {
-		t.Fatal("key rotation bypassed the group's error exclusion", count, recovery)
-	}
-	for _, id := range originalIDs {
-		if errorPolicyDisabled(en.managed[id]).Code == "" || answerOwner(en.managed[id]) != "owner" {
-			t.Fatal("key rotation erased the retained source or answer owner", id)
+		for _, id := range originalIDs {
+			d := en.managed[id]
+			if d == nil || d.State != "disabled" || d.ActionID != "original-action" || errorPolicyDisabled(d).Code == "" || answerOwner(d) != "owner" {
+				t.Fatal("unsupported configuration changed historical ownership", id)
+			}
 		}
 	}
-	group["disabled"] = false
-	if count, recovery := countGroup(); count != 2 || recovery != 0 {
-		t.Fatal("current enabled group did not rejoin ordinary detection", count, recovery)
-	}
+	en.rules["owner"] = &Rule{ID: "owner", Revision: 1}
 	for _, id := range originalIDs {
-		if en.managed[id] == nil || activeDisposition(en.managed[id]) || en.managed[id].State != "entry_missing" {
-			t.Fatal("unmatched source was not retained as inactive history", id)
+		d := en.managed[id]
+		if err := en.acknowledgeHandling(t.Context(), "owner", id, d.ActionID); err == nil || en.managed[id].State != "disabled" {
+			t.Fatal("a Codex-only directory cannot acknowledge removal of a historical provider", id, err)
 		}
-	}
-	group["disabled"] = true
-	if count, recovery := countGroup(); count != 2 || recovery != 2 {
-		t.Fatal("old error source returned after an observed enable and a new manual disable", count, recovery)
 	}
 	if f.calls != 0 || f.attempts != 0 {
-		t.Fatal("state reconciliation performed an upstream or CPA mutation")
+		t.Fatal("scope matching performed an upstream or CPA mutation")
 	}
 }

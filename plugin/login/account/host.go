@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/cliproxyapi-plugins/model-quality/internal/privatebolt"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -78,13 +79,23 @@ func New(dir string, call Callback) (*Manager, error) {
 	if fi, e := os.Lstat(p); e == nil && (!fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0) {
 		return nil, errors.New("storage_unavailable")
 	}
-	db, e := bolt.Open(p, 0600, &bolt.Options{Timeout: time.Second})
+	db, e := bolt.Open(p, 0600, &bolt.Options{Timeout: time.Second, OpenFile: privatebolt.OpenFile})
 	if e != nil {
 		return nil, errors.New("storage_unavailable")
 	}
-	if e = db.Update(func(tx *bolt.Tx) error { _, e := tx.CreateBucketIfNotExists([]byte("receipts")); return e }); e != nil {
-		db.Close()
-		return nil, e
+	if e = db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket([]byte("receipts")) != nil {
+			return nil
+		}
+		first, _ := tx.Cursor().First()
+		if first != nil || tx.ID() != 2 {
+			return errors.New("storage_unavailable")
+		}
+		_, err := tx.CreateBucket([]byte("receipts"))
+		return err
+	}); e != nil {
+		_ = db.Close()
+		return nil, errors.New("storage_unavailable")
 	}
 	return &Manager{call: call, db: db}, nil
 }

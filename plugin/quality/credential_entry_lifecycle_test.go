@@ -137,8 +137,8 @@ func TestCrossRuleErrorSourceRetainsAnswerOwnerWithoutRepeatedCPAWrite(t *testin
 				t.Fatal(err)
 			}
 			disposition = f.engine.managed["one"]
-			if errorPolicyDisabled(disposition).Code == "" || disposition.ErrorSource == nil || disposition.ErrorSource.RuleID != observer.ID || answerOwner(disposition) != owner.ID || len(f.patches) != 1 {
-				t.Fatal("history or rule deletion erased error exclusion", disposition)
+			if disposition != nil || len(f.patches) != 1 {
+				t.Fatal("deleted rule ownership remained or cleanup changed CPA", disposition)
 			}
 			entry := f.entries["one"]
 			entry.Disabled, entry.Status = false, "active"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/MoeForge/moego/json"
@@ -19,18 +20,23 @@ const ruleCommandBucketsKey = "rule_command_buckets_v1"
 // Completed run commands describe admission. Individual model results remain
 // on the referenced runs. Receipts do not retain the rule or its prompts.
 type ruleCommandReceipt struct {
-	Key      string        `json:"idempotency_key"`
-	Kind     string        `json:"kind"`
-	State    string        `json:"state"`
-	RuleID   string        `json:"rule_id"`
-	Revision uint64        `json:"revision"`
-	Result   *ruleDispatch `json:"result,omitempty"`
-	Error    *queryFailure `json:"error,omitempty"`
+	CreatedAt *time.Time            `json:"created_at,omitempty"`
+	StartedAt *time.Time            `json:"started_at,omitempty"`
+	UpdatedAt *time.Time            `json:"updated_at,omitempty"`
+	Key       string                `json:"idempotency_key"`
+	Kind      string                `json:"kind"`
+	State     string                `json:"state"`
+	RuleID    string                `json:"rule_id,omitempty"`
+	Revision  uint64                `json:"revision,omitempty"`
+	Result    *ruleDispatch         `json:"result,omitempty"`
+	Error     *queryFailure         `json:"error,omitempty"`
+	Deletion  *ruleDeletionProgress `json:"deletion,omitempty"`
 }
 
 type ruleCommandRecord struct {
 	ruleCommandReceipt
 	RequestHash string `json:"request_hash"`
+	AliasOf     string `json:"alias_of,omitempty"`
 }
 
 func validateRuleCommandKey(key string) error {
@@ -51,7 +57,13 @@ func (en *Engine) findRuleCommand(key, hash string) (*ruleCommandRecord, error) 
 			return nil
 		}
 		record = new(ruleCommandRecord)
-		return json.Unmarshal(b.Get([]byte(key)), record)
+		if err := json.Unmarshal(b.Get([]byte(key)), record); err != nil {
+			return err
+		}
+		if record.Key != key {
+			return fmt.Errorf("invalid rule command identity")
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("unavailable: read rule command: %w", err)
@@ -63,6 +75,8 @@ func (en *Engine) findRuleCommand(key, hash string) (*ruleCommandRecord, error) 
 }
 
 func (en *Engine) ruleCommandStatus(key string) (*ruleCommandReceipt, error) {
+	en.mu.Lock()
+	defer en.mu.Unlock()
 	r, err := en.findRuleCommand(key, "")
 	if err != nil {
 		return nil, err
@@ -70,18 +84,39 @@ func (en *Engine) ruleCommandStatus(key string) (*ruleCommandReceipt, error) {
 	if r == nil {
 		return nil, fmt.Errorf("command_not_accepted: rule command has not been accepted")
 	}
-	en.mu.Lock()
-	defer en.mu.Unlock()
 	return en.ruleCommandViewLocked(r), nil
 }
 
 func (en *Engine) ruleCommandViewLocked(r *ruleCommandRecord) *ruleCommandReceipt {
 	view := r.ruleCommandReceipt
-	if (view.State == "running" || view.State == "accepted") && en.fault != nil {
+	if r.AliasOf != "" {
+		primary, err := en.findRuleCommand(r.AliasOf, "")
+		if err == nil {
+			err = validateRuleDeleteAlias(r, primary)
+		}
+		if err != nil {
+			view.State, view.Deletion = "awaiting_verification", nil
+			view.Error = &queryFailure{Code: "command_store_uncertain", Source: "plugin", OutcomeUnknown: true, Message: "删除命令的关联收据无法核实，恢复存储后请按原命令查询。"}
+			return &view
+		}
+		view = primary.ruleCommandReceipt
+		view.Key = r.Key
+	}
+	if (view.State == "running" || view.State == "accepted") && (en.fault != nil || en.closed) {
 		view.State = "awaiting_verification"
 		view.Error = &queryFailure{Code: "command_store_uncertain", Source: "plugin", OutcomeUnknown: true, Message: "质量库写入未确认，需恢复存储后核对该命令收据。"}
 	}
 	return &view
+}
+
+func validateRuleDeleteAlias(alias, primary *ruleCommandRecord) error {
+	if alias == nil || primary == nil || alias.Kind != "delete" || primary.Kind != "delete" || alias.AliasOf == "" || alias.AliasOf != primary.Key ||
+		alias.Key == primary.Key || primary.AliasOf != "" || alias.RuleID == "" || alias.RuleID != primary.RuleID || alias.Revision != primary.Revision ||
+		alias.RequestHash == "" || alias.RequestHash != primary.RequestHash ||
+		(alias.State != "accepted" && alias.State != "running") || (primary.State != "accepted" && primary.State != "running") {
+		return fmt.Errorf("incomplete quality store: invalid delete command alias")
+	}
+	return nil
 }
 
 // The marker records the last bucket created in the receipts-then-pending
@@ -103,7 +138,7 @@ func prepareRuleCommandBuckets(tx *bolt.Tx) error {
 	}
 	if marker != nil {
 		if string(marker) == latest {
-			return nil
+			return verifyLegacyRuleCommandIndex(receipts, pending)
 		}
 		switch string(marker) {
 		case pendingRuleCommandsBucket:
@@ -129,15 +164,15 @@ func verifyLegacyRuleCommandIndex(receipts, pending *bolt.Bucket) error {
 			Kind  string `json:"kind"`
 			State string `json:"state"`
 		}
-		if json.Unmarshal(raw, &header) != nil || header.Key != string(key) || header.Kind != "run" && header.Kind != "create" {
+		if json.Unmarshal(raw, &header) != nil || header.Key != string(key) || header.Kind != "run" && header.Kind != "create" && header.Kind != "delete" {
 			return errors.New("incomplete quality store: invalid rule command receipt")
 		}
-		if header.Kind == "run" && pending == nil {
+		if (header.Kind == "run" || header.Kind == "delete") && pending == nil {
 			return errors.New("incomplete quality store: rule run receipt without pending index")
 		}
 		active := header.State == "accepted" || header.State == "running"
 		indexed := pending != nil && pending.Get(key) != nil
-		if active != indexed || active && header.Kind != "run" {
+		if active != indexed || active && header.Kind != "run" && header.Kind != "delete" {
 			return errors.New("incomplete quality store: rule command state disagrees with pending index")
 		}
 		return nil
@@ -168,18 +203,43 @@ func ensureRuleCommandBucket(tx *bolt.Tx, name string) (*bolt.Bucket, error) {
 }
 
 func putRuleCommand(tx *bolt.Tx, r *ruleCommandRecord) error {
+	if r.CreatedAt != nil {
+		now := time.Now().UTC()
+		r.UpdatedAt = &now
+		if r.State == "running" && r.StartedAt == nil {
+			r.StartedAt = &now
+		}
+	}
 	if _, err := ensureRuleCommandBucket(tx, ruleCommandsBucket); err != nil {
 		return err
+	}
+	if raw := tx.Bucket([]byte(ruleCommandsBucket)).Get([]byte(r.Key)); raw != nil {
+		var previous ruleCommandRecord
+		if err := json.Unmarshal(raw, &previous); err != nil {
+			return err
+		}
+		if previous.State == "consumed" || previous.Kind == "delete" && previous.State == "completed" && previous.RuleID == "" {
+			if r.RuleID != "" || r.State != previous.State || r.Kind != previous.Kind || r.RequestHash != previous.RequestHash {
+				return fmt.Errorf("conflict: rule command was permanently consumed")
+			}
+		}
+	}
+	var pending *bolt.Bucket
+	if r.Kind == "run" || r.Kind == "delete" {
+		var err error
+		pending, err = ensureRuleCommandBucket(tx, pendingRuleCommandsBucket)
+		if err != nil {
+			return err
+		}
 	}
 	if err := put(tx, ruleCommandsBucket, r.Key, r); err != nil {
 		return err
 	}
 	if r.State == "accepted" || r.State == "running" {
-		b, err := ensureRuleCommandBucket(tx, pendingRuleCommandsBucket)
-		if err != nil {
-			return err
+		if pending == nil {
+			return fmt.Errorf("invalid active rule command kind")
 		}
-		return b.Put([]byte(r.Key), []byte{1})
+		return pending.Put([]byte(r.Key), []byte{1})
 	}
 	if b := tx.Bucket([]byte(pendingRuleCommandsBucket)); b != nil {
 		return b.Delete([]byte(r.Key))
@@ -205,8 +265,11 @@ func (en *Engine) interruptRuleCommands() error {
 			if err := json.Unmarshal(records.Get(key), &r); err != nil {
 				return err
 			}
-			if r.Key != string(key) || r.Kind != "run" || r.State != "accepted" && r.State != "running" {
+			if r.Key != string(key) || r.Kind != "run" && r.Kind != "delete" || r.State != "accepted" && r.State != "running" {
 				return fmt.Errorf("inconsistent pending rule command")
+			}
+			if r.Kind == "delete" {
+				return nil
 			}
 			r.State = "interrupted"
 			r.Error = &queryFailure{Code: "interrupted", Source: "plugin", Message: "服务在受理批次前已停止。该命令已中断。"}
@@ -294,6 +357,8 @@ func (en *Engine) acceptRuleRun(ctx context.Context, key, id string, revision ui
 		return nil, err
 	}
 	cmd := ruleCommandRecord{ruleCommandReceipt: ruleCommandReceipt{Key: key, Kind: "run", RuleID: id, Revision: revision, State: "accepted"}, RequestHash: hash}
+	created := en.now()
+	cmd.CreatedAt = &created
 	if err := en.store.Write(func(tx *bolt.Tx) error { return putRuleCommand(tx, &cmd) }); err != nil {
 		return nil, err
 	}
@@ -313,13 +378,18 @@ func (en *Engine) executeRuleCommand(cmd ruleCommandRecord) {
 		delete(en.commandAdmissions, cmd.RuleID)
 		en.mu.Unlock()
 	}()
+	en.mu.Lock()
+	if ruleDeleting(en.rules[cmd.RuleID]) || en.ruleRevokedLocked(cmd.RuleID) {
+		en.mu.Unlock()
+		return
+	}
 	cmd.State = "running"
 	if err := en.store.Write(func(tx *bolt.Tx) error { return putRuleCommand(tx, &cmd) }); err != nil {
-		en.mu.Lock()
 		en.persistFailure(err)
 		en.mu.Unlock()
 		return
 	}
+	en.mu.Unlock()
 	_, err := en.dispatchRulePlan(en.ctx, cmd.RuleID, cmd.Revision, false, en.host.Targets, nil, &cmd)
 	if err == nil {
 		return
@@ -327,9 +397,8 @@ func (en *Engine) executeRuleCommand(cmd ruleCommandRecord) {
 	// A failed durability barrier can leave the write outcome uncertain.
 	// Preserve that exact transaction for read-only recovery on reopen.
 	en.mu.Lock()
-	faulted := en.fault != nil
-	en.mu.Unlock()
-	if faulted {
+	defer en.mu.Unlock()
+	if en.fault != nil || ruleDeleting(en.rules[cmd.RuleID]) || en.ruleRevokedLocked(cmd.RuleID) {
 		return
 	}
 	cmd.State = "failed"
@@ -340,9 +409,7 @@ func (en *Engine) executeRuleCommand(cmd ruleCommandRecord) {
 		cmd.Error = &queryFailure{Code: "interrupted", Source: "plugin", Message: "服务在受理批次前已停止。该命令已中断。"}
 	}
 	if err := en.store.Write(func(tx *bolt.Tx) error { return putRuleCommand(tx, &cmd) }); err != nil {
-		en.mu.Lock()
 		en.persistFailure(err)
-		en.mu.Unlock()
 	}
 }
 

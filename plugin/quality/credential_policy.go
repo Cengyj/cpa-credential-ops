@@ -164,6 +164,45 @@ func activeDisposition(d *CredentialDisposition) bool {
 	return d != nil && d.State != "restored" && d.State != "externally_enabled" && d.State != "entry_missing" && d.State != "acknowledged" && d.State != "precondition_failed"
 }
 
+// Ordinary historical outcomes are bookkeeping, not independent pause ownership.
+// A live request is tracked separately so a durable pending label cannot become
+// a permanent admission barrier after that request has ended or the process stopped.
+func ordinaryDisposition(d *CredentialDisposition) bool {
+	if d == nil || d.Operation != "" && d.Operation != disableCredential && d.Operation != deleteCredential && d.Operation != "restore_credential" {
+		return false
+	}
+	switch d.State {
+	case "disabled", "attention", "deleted", "disable_pending", "delete_pending", "restore_pending":
+		return true
+	}
+	return false
+}
+
+func (en *Engine) credentialWriteInFlightLocked(d *CredentialDisposition) bool {
+	if d == nil {
+		return false
+	}
+	for _, live := range en.credentialWrites {
+		if live.AuthID == d.AuthID || live.Snapshot.ProviderMechanism == "group_disabled" &&
+			live.Snapshot.ProviderGroupID != "" && live.Snapshot.ProviderGroupID == d.Snapshot.ProviderGroupID {
+			return true
+		}
+	}
+	return false
+}
+
+func (en *Engine) applyCredentialIntentLocked(h managedHost, intent CredentialDisposition) (CredentialDisposition, error) {
+	if en.credentialWrites == nil {
+		en.credentialWrites = make(map[string]CredentialDisposition)
+	}
+	en.credentialWrites[intent.ActionID] = intent
+	en.mu.Unlock()
+	next, err := applyCredentialIntent(en.ctx, h, intent)
+	en.mu.Lock()
+	delete(en.credentialWrites, intent.ActionID)
+	return next, err
+}
+
 func pendingCredentialAction(state string) string {
 	switch state {
 	case "disable_pending":
@@ -251,6 +290,10 @@ func (en *Engine) acknowledgeHandling(ctx context.Context, ruleID, authID, actio
 	if _, busy := en.busyAuth[authID]; busy {
 		return fmt.Errorf("conflict: wait for the active credential task to finish")
 	}
+	// The Codex directory cannot confirm the removal of a legacy provider.
+	if family := familyOfProviderID(authID); family != "" && family != "codex" || d.Snapshot.ProviderMechanism != "" && d.Snapshot.Provider != "codex" {
+		return fmt.Errorf("blocked: 当前仅可核对 Codex AI 供应商，已保留历史处置记录")
+	}
 	directory := &providerInventoryStatus{Verified: true}
 	if d.Snapshot.ProviderMechanism != "" {
 		directory.Verified = false
@@ -278,6 +321,18 @@ func (en *Engine) acknowledgeHandling(ctx context.Context, ruleID, authID, actio
 	}
 	if d.Snapshot.ProviderMechanism == "group_disabled" {
 		return en.acknowledgeProviderGroupLocked(ctx, r, d, targets)
+	}
+	if !found && d.Snapshot.ProviderMechanism != "" {
+		host, ok := en.host.(interface {
+			providerRouteAbsent(context.Context, CredentialSnapshot) (bool, error)
+		})
+		if !ok {
+			return fmt.Errorf("blocked: current Codex route removal cannot be verified")
+		}
+		absent, err := host.providerRouteAbsent(ctx, d.Snapshot)
+		if err != nil || !absent {
+			return fmt.Errorf("blocked: current Codex route removal could not be confirmed in CPA")
+		}
 	}
 	if !found && d.Snapshot.ProviderMechanism == "" {
 		h, ok := en.host.(interface {
@@ -410,14 +465,14 @@ func (en *Engine) admitManagedLocked(ctx context.Context, r *Rule, t Target, val
 func (en *Engine) admitSnapshotLocked(r *Rule, t Target, snapshot CredentialSnapshot, validateOnly bool) (Target, *CredentialSnapshot, error) {
 	d := en.managed[t.AuthID]
 	if activeDisposition(d) {
-		if d.State != "disabled" {
-			return t, nil, rejectScope("blocked: credential handling requires attention", "handling_blocked", "对象的上次处置尚待核对。")
-		}
-		if !snapshot.Disabled {
+		if !snapshot.Disabled && ordinaryDisposition(d) {
 			if err := en.observeEnabledTargetLocked(t, snapshot, d, validateOnly); err != nil {
 				return t, nil, err
 			}
 		} else {
+			if d.State != "disabled" {
+				return t, nil, rejectScope("blocked: credential handling requires attention", "handling_blocked", "对象的上次处置尚待核对。")
+			}
 			if detail := errorPolicyDisabled(d); detail.Code != "" {
 				return t, nil, &scopeRejection{"blocked: credential already disabled by error policy", detail}
 			}
@@ -437,9 +492,16 @@ func (en *Engine) admitSnapshotLocked(r *Rule, t Target, snapshot CredentialSnap
 	return projectManagedTarget(r, t, snapshot)
 }
 
-// Retire only a confirmed suspension when CPA identifies its current live
-// target independently. This is local reconciliation, with no credential write.
+// Retire ended ordinary handling when CPA identifies its current enabled target.
+// This is local reconciliation, with no credential write or new rule permission.
 func (en *Engine) observeEnabledTargetLocked(t Target, s CredentialSnapshot, d *CredentialDisposition, validateOnly bool) error {
+	if !ordinaryDisposition(d) || en.credentialWriteInFlightLocked(d) {
+		return rejectScope("blocked: credential write is still in flight", "credential_write_in_flight", "凭证写入仍在执行，结束后将重新核对 CPA 当前状态。")
+	}
+	if hold := en.loginWaitLocked(RunConfig{AuthID: t.AuthID}); hold != nil {
+		code, reason := hold.reason()
+		return rejectScope("blocked: "+reason, code, reason)
+	}
 	if t.QualityPaused || t.RetainedPause || en.localPause(RunConfig{AuthID: t.AuthID}) != "" {
 		return rejectScope("blocked: retained quality pause", "quality_paused", "凭证仍受质量暂停保护，禁止检测。")
 	}
@@ -449,7 +511,7 @@ func (en *Engine) observeEnabledTargetLocked(t Target, s CredentialSnapshot, d *
 		}
 		return &scopeRejection{"blocked: credential unavailable", runtimeSkip(t)}
 	}
-	if s.AuthID != t.AuthID || s.AuthIndex != t.AuthIndex || s.Provider != t.Provider || s.Name == "" || s.Fingerprint == "" || (s.ProviderMechanism == "" && s.UpdatedAt.IsZero()) {
+	if s.Disabled || s.AuthID != t.AuthID || s.AuthIndex != t.AuthIndex || s.Provider != t.Provider || s.Name == "" || s.Fingerprint == "" || (s.ProviderMechanism == "" && s.UpdatedAt.IsZero()) {
 		return rejectScope("blocked: current credential identity cannot be verified", "identity_conflict", "CPA 当前文件快照与本轮目录凭证标识不一致，无法核实当前凭证。")
 	}
 	changed := !sameCredential(s, d.Snapshot)
@@ -467,14 +529,7 @@ func (en *Engine) observeEnabledTargetLocked(t Target, s CredentialSnapshot, d *
 	}
 	c := changes()
 	c.disposition = &next
-	en.cancelManagedRuns(c, t.AuthID, "")
-	for id, old := range en.rules {
-		if id == d.RuleID || usesCredential(old.RunConfig, t.AuthID) {
-			updated := cloneRule(old)
-			updated.FailCount, updated.EvidenceSignature = 0, ""
-			c.rules[id] = updated
-		}
-	}
+	en.expireCredentialEvidenceLocked(c, t.AuthID)
 	c.audits = append(c.audits, en.audit(kind, d.RuleID, d.RunID, d.ActionID, detail))
 	return en.commitLocked(c)
 }
@@ -503,6 +558,11 @@ func projectManagedTarget(r *Rule, t Target, snapshot CredentialSnapshot) (Targe
 			return t, nil, rejectScope("blocked: disabled credential is outside recovery scope", "quality_paused", "凭证仍受质量暂停保护，禁止检测。")
 		}
 		for _, reason := range t.Reasons {
+			// These describe the verified disabled configuration itself; the
+			// isolated probe leaves that configuration disabled throughout.
+			if t.IsProvider && snapshot.ProviderMechanism != "" && (reason == "provider_group_disabled" || reason == "provider_models_excluded") {
+				continue
+			}
 			if reason != "operator_disabled" && reason != "manual_disabled" {
 				return t, nil, &scopeRejection{"blocked: credential has additional runtime restrictions", runtimeSkip(t)}
 			}
@@ -594,8 +654,39 @@ func (en *Engine) cancelManagedRuns(c *changeSet, authID, exceptRun string) {
 	}
 }
 
+// A completed ordinary cycle invalidates only evidence depending on that object.
+// History remains readable, but neither late decisions nor startup source repair
+// can turn it into fresh mutation authority. No other object's counters change.
+func (en *Engine) expireCredentialEvidenceLocked(c *changeSet, authID string) {
+	en.cancelManagedRuns(c, authID, "")
+	for id, old := range en.runs {
+		if old.HandlingEvidenceExpired || !usesCredential(old.Config.RunConfig, authID) {
+			continue
+		}
+		row := c.runs[id]
+		if row == nil {
+			row = cloneRun(old)
+		}
+		row.HandlingEvidenceExpired = true
+		c.runs[id] = row
+	}
+	for id, old := range en.rules {
+		if usesCredential(old.RunConfig, authID) {
+			updated := cloneRule(old)
+			updated.FailCount, updated.EvidenceSignature = 0, ""
+			c.rules[id] = updated
+		}
+	}
+}
+
 func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	out := c.runs[run.ID]
+	if current := en.runs[run.ID]; run.HandlingEvidenceExpired || current != nil && current.HandlingEvidenceExpired {
+		out.HandlingEvidenceExpired = true
+		out.ActionStatus = "credential_cycle_changed"
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
+		return
+	}
 	r.FailCount = 0
 	r.EvidenceSignature = ""
 	c.rules[r.ID] = r
@@ -604,19 +695,19 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	condition := ""
 	if errorPolicyDisabled(en.managed[run.Config.AuthID]).Code != "" {
 		out.ActionStatus = "credential_kept_disabled"
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 		return
 	}
 	catalogAction := run.Config.CatalogMissingModel != ""
 	if catalogAction {
 		if !credentialMutation(r.UpstreamErrorActions["model_unsupported"]) {
 			out.ActionStatus = "observe_only"
-			_ = en.commitLocked(c)
+			_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 			return
 		}
 		if run.Config.ManagedProbe == nil {
 			out.ActionStatus = "catalog_action_unconfirmed"
-			_ = en.commitLocked(c)
+			_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 			return
 		}
 		operation, condition = r.UpstreamErrorActions["model_unsupported"], "model_unsupported"
@@ -634,25 +725,33 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	}
 	if verdict == "unknown" && condition == "" {
 		out.ActionStatus = "insufficient_evidence"
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 		return
 	}
 	h, ok := en.host.(managedHost)
 	if !ok || !en.Capabilities().ManagementSession {
 		out.ActionStatus = "management_session_required"
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 		return
 	}
-	current, err := h.CredentialSnapshot(en.ctx, run.Config.AuthID, run.Config.ManagedProbe.AuthIndex)
+	current, err := decisionReadLocked(en, en.ctx, run, r, func() (CredentialSnapshot, error) {
+		return h.CredentialSnapshot(en.ctx, run.Config.AuthID, run.Config.ManagedProbe.AuthIndex)
+	})
+	if !en.decisionCurrentLocked(run, r) {
+		return
+	}
 	// A file write needs a current file snapshot, even for the same CPA ID and index.
 	if err != nil || current.ProviderMechanism != "" || r.boundOriginChanged(current.AuthID, objectOAuth) || !sameSnapshot(current, *run.Config.ManagedProbe) {
 		out.ActionStatus = "credential_changed"
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 		return
 	}
 	if catalogAction && !en.confirmCatalogActionLocked(run, r) {
+		if !en.decisionCurrentLocked(run, r) {
+			return
+		}
 		out.ActionStatus = "catalog_action_unconfirmed"
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 		return
 	}
 	prior := en.managed[current.AuthID]
@@ -660,7 +759,7 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	if activeDisposition(prior) {
 		if prior.State != "disabled" || !sameCredentialEntry(current, prior.Snapshot) {
 			out.ActionStatus = "credential_action_attention"
-			_ = en.commitLocked(c)
+			_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 			return
 		}
 		if current.Disabled && condition != "" {
@@ -673,12 +772,12 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 				c.audits = append(c.audits, en.audit("error_policy_disabled", r.ID, run.ID, prior.ActionID, "Confirmed upstream condition on a disabled entry; original answer owner retained; no CPA write"))
 			}
 			out.ActionStatus = "credential_kept_disabled"
-			_ = en.commitLocked(c)
+			_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 			return
 		}
 		if verdict != "correct" || !canRecoverDisabled(r, prior) {
 			out.ActionStatus = "credential_kept_disabled"
-			_ = en.commitLocked(c)
+			_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 			return
 		}
 		restore = true
@@ -693,13 +792,13 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 		}
 		if condition != "" || !canRecoverDisabled(r, prior) || verdict != "correct" {
 			out.ActionStatus = "credential_kept_disabled"
-			_ = en.commitLocked(c)
+			_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 			return
 		}
 		restore = true
 	} else if condition == "" && (verdict != "incorrect" || !credentialMutation(operation)) {
 		out.ActionStatus = "observe_only"
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 		return
 	}
 	state := "disable_pending"
@@ -741,14 +840,12 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	c.audits = append(c.audits, en.audit(state, r.ID, run.ID, d.ActionID, detail))
 	// The durable intent is written before the API call; pending or uncertain
 	// actions are never replayed by restart, timers, GETs, or retries.
-	if err = en.commitLocked(c); err != nil {
+	if err = en.commitManagedDecisionLocked(c, r.ID, run.ID); err != nil {
 		return
 	}
 	// The worker still owns this credential and the pending intent blocks
 	// conflicting operations. An unrelated worker need not wait for CPA's write.
-	en.mu.Unlock()
-	next, err := applyCredentialIntent(en.ctx, h, *d)
-	en.mu.Lock()
+	next, err := en.applyCredentialIntentLocked(h, *d)
 	result := changes()
 	out = cloneRun(en.runs[run.ID])
 	result.runs[run.ID] = out

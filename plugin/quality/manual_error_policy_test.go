@@ -69,7 +69,7 @@ func manualPolicyTestFixture(t *testing.T) *manualPolicyFixture {
 }
 
 func TestManualTestWithExternallyEnabledErrorSuspension(t *testing.T) {
-	for _, tc := range []string{"account fingerprint", "legacy email", "legacy unmarked enabled file", "ordinary quality suspension"} {
+	for _, tc := range []string{"account fingerprint", "legacy email", "legacy unmarked enabled file", "ordinary quality suspension", "ended attention", "historical deleted"} {
 		t.Run(tc, func(t *testing.T) {
 			f := manualPolicyTestFixture(t)
 			switch tc {
@@ -80,6 +80,10 @@ func TestManualTestWithExternallyEnabledErrorSuspension(t *testing.T) {
 				}
 			case "ordinary quality suspension":
 				f.owner.UpstreamCondition = ""
+			case "ended attention":
+				f.owner.State = "attention"
+			case "historical deleted":
+				f.owner.State, f.owner.Operation = "deleted", deleteCredential
 			}
 			r, err := f.engine.Submit(context.Background(), f.config)
 			if err != nil || r.Config.ManagedProbe != nil || r.Config.ManualPolicyActionID != "" || r.Config.ManualAccountFingerprint == "" {
@@ -137,7 +141,7 @@ func TestManualReenabledEntryUsesCurrentAccount(t *testing.T) {
 }
 
 func TestManualErrorSuspensionFailsClosed(t *testing.T) {
-	for _, reason := range []string{"runtime disabled", "file disabled", "malformed flag", "file read", "file type", "missing model", "conflicting catalog", "unknown write", "deleted", "quality pause", "control", "judge"} {
+	for _, reason := range []string{"runtime disabled", "file disabled", "malformed flag", "file read", "file type", "missing model", "conflicting catalog", "unknown write", "quality pause", "control", "judge"} {
 		t.Run(reason, func(t *testing.T) {
 			f := manualPolicyTestFixture(t)
 			e := f.entries["one"]
@@ -168,8 +172,7 @@ func TestManualErrorSuspensionFailsClosed(t *testing.T) {
 				f.entries["duplicate"] = e
 			case "unknown write":
 				f.owner.State = "attention"
-			case "deleted":
-				f.owner.State = "deleted"
+				f.engine.credentialWrites = map[string]CredentialDisposition{f.owner.ActionID: *f.owner}
 			case "quality pause":
 				f.engine.rules["legacy"] = &Rule{ID: "legacy", RunConfig: RunConfig{AuthID: "one"}, ActionID: "independent"}
 			case "control", "judge":

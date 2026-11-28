@@ -59,7 +59,8 @@ func (h *NativeHost) credentialDirectory(ctx context.Context) (*credentialDirect
 }
 
 func (dir *credentialDirectory) absent(s CredentialSnapshot) bool {
-	return s.AuthID != "" && s.AuthIndex != "" && s.Name != "" && !dir.ids[s.AuthID] && !dir.indices[s.AuthIndex] && !dir.names[strings.ToLower(s.Name)]
+	return s.ProviderMechanism == "" && familyOfProviderID(s.AuthID) == "" &&
+		s.AuthID != "" && s.AuthIndex != "" && s.Name != "" && !dir.ids[s.AuthID] && !dir.indices[s.AuthIndex] && !dir.names[strings.ToLower(s.Name)]
 }
 
 func (h *NativeHost) removedCredentials(ctx context.Context, candidates []*CredentialDisposition, workers int) ([]*CredentialDisposition, error) {
@@ -107,7 +108,7 @@ func (en *Engine) finishRuleChildLocked(f Frozen) {
 }
 
 func (en *Engine) noteRoundEndLocked(ruleID string) {
-	if ruleID == "" || len(en.managed) == 0 {
+	if ruleID == "" || len(en.managed) == 0 || en.rules[ruleID] == nil || ruleDeleting(en.rules[ruleID]) || en.ruleRevokedLocked(ruleID) {
 		return
 	}
 	if en.finishedRules == nil {
@@ -199,9 +200,8 @@ func (en *Engine) checkFinishedRounds(ctx context.Context) error {
 		return nil
 	}
 	err = en.store.Write(func(tx *bolt.Tx) error {
-		meta := tx.Bucket([]byte("meta"))
 		for id := range removed {
-			if err := meta.Delete([]byte(dispositionPrefix + id)); err != nil {
+			if err := deleteQualityTaskRow(tx, "meta", dispositionPrefix+id); err != nil {
 				return err
 			}
 		}

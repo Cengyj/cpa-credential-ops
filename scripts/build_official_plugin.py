@@ -17,7 +17,11 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_VERSION = '2.2.1'
-PLUGIN_VERSION = '0.32.2'
+_plugin_version = re.search(r'^const Version = "([0-9]+\.[0-9]+\.[0-9]+)"$',
+                            (ROOT / 'plugin/quality/types.go').read_text(), re.MULTILINE)
+if _plugin_version is None:
+    raise ValueError('plugin source version is missing or invalid')
+PLUGIN_VERSION = _plugin_version.group(1)
 ENGINE = 'go_sobek_protocol'
 MODULE = 'github.com/router-for-me/CLIProxyAPI/v8'
 

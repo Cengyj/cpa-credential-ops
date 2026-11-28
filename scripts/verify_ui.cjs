@@ -89,6 +89,7 @@ const questions = [
   },
 ];
 let rules = [];
+const ruleDeletionReceipts = new Map();
 let presets = [];
 let actions = [];
 let runs = [];
@@ -289,8 +290,15 @@ const server = http.createServer(async (req, res) => {
       result = rules[0];
       break;
     case 'DELETE /rules':
+      assert.equal(typeof parsed.idempotency_key, 'string');
       rules = rules.filter((rule) => rule.id !== parsed.id);
-      result = { ok: true };
+      result = { idempotency_key: parsed.idempotency_key, kind: 'delete', state: 'completed', deletion: { stage: 'completed' } };
+      ruleDeletionReceipts.set(parsed.idempotency_key, result);
+      status = 202;
+      break;
+    case 'GET /rules/commands':
+      result = ruleDeletionReceipts.get(url.searchParams.get('idempotency_key'));
+      if (!result) { status = 404; result = { code: 'command_not_accepted', error: 'No accepted synthetic command' }; }
       break;
     case 'POST /rules/pause': {
       const rule = rules.find((entry) => entry.id === parsed.id);

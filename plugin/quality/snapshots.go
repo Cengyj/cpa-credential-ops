@@ -78,6 +78,7 @@ func cloneScopeDispatch(summary *ScopeDispatchSummary) *ScopeDispatchSummary {
 	copy := cloneValue(summary)
 	if copy != nil {
 		copy.Details = slices.Clone(summary.Details)
+		copy.OutOfScopeDetails = slices.Clone(summary.OutOfScopeDetails)
 		copy.Candidates = maps.Clone(summary.Candidates)
 	}
 	return copy

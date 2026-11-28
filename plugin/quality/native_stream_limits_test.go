@@ -96,84 +96,66 @@ func nativeStreamChunks(t *testing.T, answer string, sse bool) [][]byte {
 	return chunks
 }
 
-func TestManualNativeHTMLStreamUsesAnswerLimitForProviderAndFile(t *testing.T) {
+func TestManualNativeHTMLStreamUsesAnswerLimitForOAuthFile(t *testing.T) {
 	answer := "<!DOCTYPE html><html><body><svg>" + strings.Repeat(`<path d="M0 0L10 10"/>`, 400) + "</svg></body></html>"
-	for _, provider := range []bool{false, true} {
-		for _, sse := range []bool{false, true} {
-			t.Run(fmt.Sprintf("provider=%v/sse=%v", provider, sse), func(t *testing.T) {
-				en, _, _ := semanticsEngine(t)
-				var fixture *configAdapterFixture
-				host := &NativeHost{Call: func(method string, _, out any) error {
-					switch method {
-					case "host.auth.list":
-						return decode([]byte(`{"files":[{"id":"auth-a","auth_index":"index-a","provider":"offline"}]}`), out)
-					case "host.auth.models":
-						return decode([]byte(`{"credentials":[{"id":"auth-a","auth_index":"index-a","provider":"offline","models":["a"]}]}`), out)
-					case "host.auth.get_runtime":
-						return decode([]byte(`{"auth":{"id":"auth-a","auth_index":"index-a","provider":"offline","status":"active","source":"file"}}`), out)
-					}
-					t.Fatalf("unexpected credential callback %s", method)
-					return nil
-				}}
-				config := lifeConfig()
-				if provider {
-					fixture = newConfigAdapterFixture(t)
-					host = fixture.host
-					for _, route := range fixture.routes() {
-						if route.family == "codex" && route.key["api-key"] == "single-key-one" {
-							config.AuthID, config.Provider, config.Models = route.id, route.executor, []string{"alias"}
-						}
-					}
-					if config.AuthID == "auth-a" {
-						t.Fatal("fake provider route is missing")
-					}
+	for _, sse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
+			en, _, _ := semanticsEngine(t)
+			host := &NativeHost{Call: func(method string, _, out any) error {
+				switch method {
+				case "host.auth.list":
+					return decode([]byte(`{"files":[{"id":"auth-a","auth_index":"index-a","provider":"offline"}]}`), out)
+				case "host.auth.models":
+					return decode([]byte(`{"credentials":[{"id":"auth-a","auth_index":"index-a","provider":"offline","models":["a"]}]}`), out)
+				case "host.auth.get_runtime":
+					return decode([]byte(`{"auth":{"id":"auth-a","auth_index":"index-a","provider":"offline","status":"active","source":"file"}}`), out)
 				}
-				en.host = host
-				config.QuestionID, config.Judge.Mode = "visual-pelican-html", "manual"
-				config.Parameters = Parameters{Stream: true, MaxTokens: 2048}
-				chunks := nativeStreamChunks(t, answer, sse)
-				wireBytes := 0
-				for _, chunk := range chunks {
-					wireBytes += len(chunk)
-				}
-				if wireBytes <= en.cfg.MaxResponseBytes || len(answer) >= en.cfg.MaxResponseBytes {
-					t.Fatal("fixture does not reproduce envelope overhead exhausting the old answer limit")
-				}
-				if sse && len(chunks[0]) <= newNativeStreamCollector(en.cfg.MaxResponseBytes).frameLimit {
-					t.Fatal("aggregated callback does not exceed the individual frame limit")
-				}
-				counts := attachNativeStream(t, host, chunks, func(req pluginapi.HostModelExecutionRequest) {
-					if req.AuthID != config.AuthID || req.ForcedProvider != config.Provider || req.Model != config.Models[0] || !req.Stream || ojson.GetBytes(req.Body, "max_tokens").Int() != 2048 {
-						t.Fatal("manual stream lost its credential binding or token budget", req)
-					}
-				})
-				body, err := json.Marshal(config)
-				if err != nil {
-					t.Fatal(err)
-				}
-				reply := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/model-quality/runs", Body: body, Headers: http.Header{"Authorization": {"Bearer offline-panel"}}})
-				if reply.StatusCode != http.StatusAccepted {
-					t.Fatalf("normal manual submission failed: %d %s", reply.StatusCode, reply.Body)
-				}
-				id := ojson.GetBytes(reply.Body, "run_id").String()
-				en.execute(<-en.queue)
-				detail := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/runs/detail", Query: url.Values{"id": {id}}})
-				var run Run
-				if err := json.Unmarshal(detail.Body, &run); err != nil || detail.StatusCode != http.StatusOK || run.Status != "completed" || len(run.Samples) != 1 {
-					t.Fatalf("manual result unavailable: %d %s %v", detail.StatusCode, detail.Body, err)
-				}
-				sample := run.Samples[0]
-				if sample.ExecutionStatus != "completed" || sample.Output != answer || sample.Error != "" || sample.QualityVerdict != "unknown" || sample.Evidence.Verified || sample.Comparable || sample.Usage == nil || sample.Usage.Total != 533 || sample.TTFTMS == nil {
-					t.Fatalf("HTML answer was truncated, lost or promoted to quality evidence: %+v", sample)
-				}
-				if provider && (sample.Evidence.Path != "provider_native_probe" || fixture.calls != 0 || fixture.writes != 0) {
-					t.Fatal("manual provider test bypassed native routing or mutated the provider", sample.Evidence, fixture.calls, fixture.writes)
-				}
-				if counts.opens != 1 || counts.reads != len(chunks)+1 || counts.closes != 1 || en.budget.Calls != 1 || en.budget.ReservedTokens != 2048 || en.budget.KnownTokens != 533 || len(en.budgetPending) != 0 {
-					t.Fatal("stream cleanup or once-only budget accounting changed", counts, en.budget)
+				t.Fatalf("unexpected credential callback %s", method)
+				return nil
+			}}
+			config := lifeConfig()
+			en.host = host
+			config.QuestionID, config.Judge.Mode = "visual-pelican-html", "manual"
+			config.Parameters = Parameters{Stream: true, MaxTokens: 2048}
+			chunks := nativeStreamChunks(t, answer, sse)
+			wireBytes := 0
+			for _, chunk := range chunks {
+				wireBytes += len(chunk)
+			}
+			if wireBytes <= en.cfg.MaxResponseBytes || len(answer) >= en.cfg.MaxResponseBytes {
+				t.Fatal("fixture does not reproduce envelope overhead exhausting the old answer limit")
+			}
+			if sse && len(chunks[0]) <= newNativeStreamCollector(en.cfg.MaxResponseBytes).frameLimit {
+				t.Fatal("aggregated callback does not exceed the individual frame limit")
+			}
+			counts := attachNativeStream(t, host, chunks, func(req pluginapi.HostModelExecutionRequest) {
+				if req.AuthID != config.AuthID || req.ForcedProvider != config.Provider || req.Model != config.Models[0] || !req.Stream || ojson.GetBytes(req.Body, "max_tokens").Int() != 2048 {
+					t.Fatal("manual stream lost its credential binding or token budget", req)
 				}
 			})
-		}
+			body, err := json.Marshal(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/model-quality/runs", Body: body, Headers: http.Header{"Authorization": {"Bearer offline-panel"}}})
+			if reply.StatusCode != http.StatusAccepted {
+				t.Fatalf("normal manual submission failed: %d %s", reply.StatusCode, reply.Body)
+			}
+			id := ojson.GetBytes(reply.Body, "run_id").String()
+			en.execute(<-en.queue)
+			detail := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/runs/detail", Query: url.Values{"id": {id}}})
+			var run Run
+			if err := json.Unmarshal(detail.Body, &run); err != nil || detail.StatusCode != http.StatusOK || run.Status != "completed" || len(run.Samples) != 1 {
+				t.Fatalf("manual result unavailable: %d %s %v", detail.StatusCode, detail.Body, err)
+			}
+			sample := run.Samples[0]
+			if sample.ExecutionStatus != "completed" || sample.Output != answer || sample.Error != "" || sample.QualityVerdict != "unknown" || sample.Evidence.Verified || sample.Comparable || sample.Usage == nil || sample.Usage.Total != 533 || sample.TTFTMS == nil {
+				t.Fatalf("HTML answer was truncated, lost or promoted to quality evidence: %+v", sample)
+			}
+			if counts.opens != 1 || counts.reads != len(chunks)+1 || counts.closes != 1 || en.budget.Calls != 1 || en.budget.ReservedTokens != 2048 || en.budget.KnownTokens != 533 || len(en.budgetPending) != 0 {
+				t.Fatal("stream cleanup or once-only budget accounting changed", counts, en.budget)
+			}
+		})
 	}
 }
 
@@ -265,18 +247,39 @@ func TestNativeStreamRejectsExcessBeforeBuffering(t *testing.T) {
 	}
 }
 
-func TestNativeStreamLimitFailureStillHidesProviderSecrets(t *testing.T) {
-	f := newConfigAdapterFixture(t)
-	var selected providerRoute
+func codexFixtureRoute(t *testing.T, f *configAdapterFixture) providerRoute {
+	t.Helper()
 	for _, route := range f.routes() {
 		if route.family == "codex" && route.key["api-key"] == "single-key-one" {
-			selected = route
+			return route
 		}
 	}
-	chunks := [][]byte{nativeStreamEvent(t, "single-key-one", ""), nativeStreamEvent(t, strings.Repeat("x", 1024), "stop")}
-	counts := attachNativeStream(t, f.host, chunks, nil)
-	sample := f.host.Execute(context.Background(), Execution{AuthID: selected.id, Provider: selected.executor, Model: "alias", ResponseLimit: 1024, Parameters: Parameters{Stream: true, MaxTokens: 2048}})
-	if sample.ExecutionStatus != "incomplete" || sample.Output != "" || sample.ResponseModel != "" || sample.Error != "响应包含敏感配置内容，已隐藏。" || sample.QualityVerdict != "unknown" || counts.closes != 1 || f.writes != 0 || f.calls != 0 {
-		t.Fatal("a failed stream exposed provider secrets or mutated configuration", sample, counts)
+	t.Fatal("fixture is missing its selected Codex key")
+	return providerRoute{}
+}
+
+func TestCodexResponseLimitsAndSecretFiltering(t *testing.T) {
+	const limit = 1024
+	for _, tc := range []struct {
+		name, answer, wantStatus string
+	}{
+		{"HTML with SSE overhead", "<html>" + strings.Repeat("<p>x</p>", 100) + "</html>", "completed"},
+		{"decoded answer exceeds limit", strings.Repeat("界", limit/3+1), "incomplete"},
+		{"response contains route secret", "prefix single-key-one suffix", "incomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConfigAdapterFixture(t)
+			route := codexFixtureRoute(t, f)
+			events := strings.Repeat("data: {\"type\":\"response.output_text.delta\",\"delta\":\"x\"}\n\n", 32)
+			f.responseBody = events + fmt.Sprintf("data: {\"type\":\"response.completed\",\"response\":{\"model\":\"wire\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}]}}\n\n", tc.answer)
+			counts := attachNativeStream(t, f.host, nil, nil)
+			sample := f.host.Execute(t.Context(), Execution{ObjectType: objectProvider, AuthID: route.id, AuthIndex: route.index, Provider: "codex", Model: "alias", ResponseLimit: limit, Parameters: Parameters{Stream: true, MaxTokens: 2048}})
+			if sample.ExecutionStatus != tc.wantStatus || sample.Evidence.Path != providerConfigProbe || f.calls != 1 || f.writes != 0 || counts.opens != 0 {
+				t.Fatalf("unexpected Codex probe: status=%s error=%s path=%s", sample.ExecutionStatus, sample.Error, sample.Evidence.Path)
+			}
+			if tc.wantStatus == "completed" && sample.Output != tc.answer || tc.wantStatus == "incomplete" && sample.Output != "" {
+				t.Fatal("incorrect answer limit or redaction")
+			}
+		})
 	}
 }

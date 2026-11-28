@@ -2,6 +2,20 @@
 
 以下接口使用已鉴权前缀 `/v0/management/plugins/model-quality`。
 
+## 0.34.1 规则删除与命令恢复
+
+`DELETE /rules` 携带 `id`、`revision`、`idempotency_key`，持久受理后返回 202 和 `kind=delete` 的命令回执。先撤销规则运行资格，再由后台取消并等待实际操作收尾，最后清理规则所属历史、普通处置、关联边及查询索引。删除不修改 CPA 中的凭证和供应商状态。
+
+使用 `GET /rules/commands?idempotency_key=原命令键` 查询进度。`deletion.stage` 为 `revoked`、`draining`、`cleaning` 或 `completed`；等待期间的 `waiting_reason` 区分扫描、任务和真实外部写入。多个窗口以不同命令键删除同一版本时，每个受理键均持久关联同一删除流程；响应丢失或重启后，仍按各自原键查询，不产生第二次删除任务。旧版本回执中返回原受理键的恢复兼容路径保留。
+
+只有实际清理结束才返回 `completed`。此时删除凭据不再携带规则映射；原创建和运行命令变为无业务载荷的 `consumed`，不能重放创建规则或派发模型调用。命令完整性异常时拒绝恢复受理，不能用 404 代替已丢失的收据。[持久化校验边界](PERSISTENCE_CN.md)
+
+## 0.33.0 统一后台任务查询
+
+`GET /tasks` 按 `domain`、`kind`、`source`、`state`、`object`、`q` 筛选；`limit` 默认 30、上限 100，使用与筛选绑定的 `cursor` 续页。摘要分别返回执行进度、质量结论、处置状态、待处理原因和可用详情动作。`GET /tasks/detail?ref=…` 定位原持久记录；转换批次另支持 `result_offset` / `result_limit` 读取有界逐项结果。引用不是原命令密钥，不可用于重提或取消。
+
+两接口只读，业务仍由原领域事务拥有。部分源失败返回明确的 `partial` 和错误来源，不把不完整列表伪装为全量；未知外部结果不产生自动重试授权。详见[字段、游标与迁移契约](TASK_QUERY_IMPLEMENTATION_CN.md)。
+
 规则的 `max_results` 单独控制每个对象的历史窗口，默认 100，显式接受 1 至 200。单轮计划可大于窗口。终态与处置保存后裁剪主测样本，`pruned_samples` 为已裁剪条数，`pruned_sample_slots` 提供可核实的原模型与序号。人工复核继续提交原始记录序号。后台保护在途和未决证据。[规则保留与兼容用例](../plugin/quality/result_limit_test.go)
 
 普通及 `view=summary` 的 `GET /metrics` 使用相同的保留样本计算通过率和覆盖率。覆盖率分母按冻结计划扣除已知、且没有保留重复记录的被裁剪位置。旧历史只有裁剪条数时，`unlocated_pruned_samples` 说明有多少位置无法确定，此时覆盖率为下限。`planned` 与 `unlocated_pruned_samples` 通常返回 JSON 整数，累计超过 9007199254740991 时返回精确十进制字符串。`coverage` 为数值，没有计划位置时为 `null`。[统计实现](../plugin/quality/metrics.go) · [大计划和旧数据回归](../plugin/quality/metrics_test.go)
@@ -66,6 +80,8 @@
 分页为 offset（默认0）、limit（默认50，最大100），返回 `{items,total,offset,limit}`。GET /runs 支持 source=manual_test或scheduled_probe，其他值返回400；相同时间以ID稳定排序，先分页后复制输出。创建运行返回202与 `{run_id}`，再鉴权轮询；不是 SSE。JSON body 最大128KiB，拒绝重复字段和未知字段。
 
 `GET /targets` 的首页另返回 `snapshot`。续页携带原值可读取当时的有序目录，原快照过期或被淘汰后返回 `409 snapshot_expired`。多个首页读取共享一次扫描。若扫描期间插件确认了凭证重新授权或处置归属变化，服务会让这些读取共享一次新扫描。两次扫描都遇到变化时，首页返回 `503 unavailable`、`source=plugin`、`retryable=true`。此前签发的续页仍按原有效期读取。正式准入和外部写入各自读取当前证据。[目录实现](../plugin/quality/directory_pages.go) · [并发分页回归](../plugin/quality/directory_pages_test.go)
+
+`GET /targets` 中，可选的 Codex API Key 路由带有 `object_type: "provider"`、`is_provider: true` 和 `provider_family: "codex"`。文件凭证的对象类型为 `oauth`。手动请求通过 `expected_object_type` 和 `expected_auth_index` 绑定所选来源和索引。规则的 `object_types` 可同时包含 `oauth` 和 `provider`，默认只含 `oauth`。供应商组使用目录中的 `provider_group_id` 填写 `target_group`。配置组只定义检测范围。旧 `authorized_groups` 请求字段会被忽略。Codex 路由按规则中的 `action` 处理答错，可仅检测、暂停或删除触发的路由。
 
 错误结构 `{error:{code,message}}`；参数错误400，not_found为404，版本/幂等键冲突409，暂停状态冲突409，队列/预算429，不可用503，存储准入超限507，不支持能力422，幂等结果已过保留期410。对暂停凭证的新调用不能返回202后再消耗额度。
 

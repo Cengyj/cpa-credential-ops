@@ -84,8 +84,8 @@ func TestProviderReasoningUsesBoundConfigurationAndWireCatalogue(t *testing.T) {
 	if err := json.Unmarshal(second["public"], &support); err != nil || !reflect.DeepEqual(support.Levels, []string{"low", "max", "none", "auto"}) || support.Min != 12 || support.Max != 128000 || !support.ZeroAllowed || !support.DynamicAllowed {
 		t.Fatalf("route-local explicit capability was lost or replaced: %s, %v", second["public"], err)
 	}
-	if got := displayedReasoning(t, targets[2]); string(got["public"]) != `{"levels":["low","medium","high"]}` {
-		t.Fatalf("compatible route did not expose the official default: %s", got["public"])
+	if got := displayedReasoning(t, targets[2]); len(got) != 0 || targets[2].identityVerified {
+		t.Fatal("unsupported compatibility route supplied a selectable model capability")
 	}
 	if reads["/v8/management/routing/model-definitions/codex"] != 1 {
 		t.Fatal("catalogue was not shared within a display request", reads)
@@ -103,14 +103,14 @@ func TestProviderReasoningKeepsExplicitEmptyAndRejectsAmbiguousAlias(t *testing.
 		want   string
 	}{
 		{"empty_is_not_nil", []any{providerObject{"name": "wire", "alias": "public", "thinking": providerObject{}}}, `{}`},
-		{"null_uses_compatible_default", []any{providerObject{"name": "wire", "alias": "public", "thinking": nil}}, `{"levels":["low","medium","high"]}`},
+		{"null_requires_a_verified_codex_catalogue", []any{providerObject{"name": "wire", "alias": "public", "thinking": nil}}, ""},
 		{"unknown_levels_are_not_unrestricted", []any{providerObject{"name": "wire", "alias": "public", "thinking": providerObject{"levels": []any{" FUTURE-level "}}}}, `{"levels":["future-level"]}`},
 		{"secrets_are_not_capability_values", []any{providerObject{"name": "wire", "alias": "public", "thinking": providerObject{"levels": []any{"fixture-reasoning-key"}}}}, ""},
 		{"same_wire_keeps_first_configuration", []any{providerObject{"name": "wire", "alias": "public", "thinking": providerObject{"levels": []any{"max"}}}, providerObject{"name": "wire", "alias": "public", "thinking": providerObject{"levels": []any{"low"}}}}, `{"levels":["max"]}`},
 		{"different_wire_has_no_guessed_capability", []any{providerObject{"name": "wire", "alias": "public", "thinking": providerObject{"levels": []any{"max"}}}, providerObject{"name": "other", "alias": "public", "thinking": providerObject{"levels": []any{"low"}}}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			target := reasoningFixtureTarget("openai-compatibility", "custom", "", tc.models, []string{"public"})
+			target := reasoningFixtureTarget("codex", "custom", "", tc.models, []string{"public"})
 			if got := displayedReasoning(t, target); string(got["public"]) != tc.want {
 				t.Fatalf("unexpected configured capability: got %s, want %s", got["public"], tc.want)
 			}
@@ -172,13 +172,13 @@ func TestProviderReasoningDoesNotBorrowFromAggregatedCustomCatalogue(t *testing.
 		reasoningFixtureTarget("openai-compatibility", "shared", "", []any{providerObject{"name": "public", "alias": "explicit-visual", "image": true, "thinking": providerObject{"levels": []any{"low"}}}}, []string{"explicit-visual"}),
 	}
 	client.addModelReasoning(context.Background(), targets)
-	for _, target := range targets[:3] {
+	for _, target := range targets {
 		if got := displayedReasoning(t, target); len(got) != 0 {
 			t.Fatal("route inherited another group's aliased capability", got)
 		}
 	}
-	if got := displayedReasoning(t, targets[3]); string(got["explicit-visual"]) != `{"levels":["low"]}` || reads != 0 {
-		t.Fatal("image route lost explicit support or queried an aggregated custom catalogue", got, reads)
+	if reads != 0 {
+		t.Fatal("queried a catalogue outside the supported Codex family", reads)
 	}
 }
 
@@ -190,7 +190,7 @@ func TestProviderReasoningDoesNotProjectEscapedSecrets(t *testing.T) {
 		{"fixture-密钥", "fixture-密钥"},
 		{"fixture-lowercase-key", " FIXTURE-LOWERCASE-KEY "},
 	} {
-		route := providerRoute{family: "openai-compatibility", executor: "openai-compatible-secret", name: "secret", base: "https://offline.invalid/v1",
+		route := providerRoute{family: "codex", executor: "codex", name: "secret", base: "https://offline.invalid/v1",
 			key: providerObject{"api-key": tc.secret}, group: providerObject{"models": []any{providerObject{"name": "wire", "alias": "public", "thinking": providerObject{"levels": []any{tc.level}}}}}}
 		route.id, route.index = route.identity()
 		route.computeModels()
@@ -201,44 +201,27 @@ func TestProviderReasoningDoesNotProjectEscapedSecrets(t *testing.T) {
 	}
 }
 
-func TestProviderManualReasoningIsFrozenInNativeRequest(t *testing.T) {
+func TestCodexManualReasoningIsFrozenInProviderRequest(t *testing.T) {
 	for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
 		t.Run(effort, func(t *testing.T) {
 			fixture := newConfigAdapterFixture(t)
 			engine, _, _ := semanticsEngine(t)
 			engine.host = fixture.host
-			var selected providerRoute
-			for _, route := range fixture.routes() {
-				if route.family == "openai-compatibility" && route.name == "Example" {
-					selected = route
-					break
-				}
-			}
-			calls := 0
-			callback := fixture.host.Call
-			fixture.host.Call = func(method string, request, response any) error {
-				if method != "host.model.execute" {
-					return callback(method, request, response)
-				}
-				calls++
-				req := request.(pluginapi.HostModelExecutionRequest)
-				var body map[string]any
-				if err := json.Unmarshal(req.Body, &body); err != nil || req.AuthID != selected.id || req.ForcedProvider != selected.executor || body["model"] != "alias" || body["reasoning_effort"] != effort {
-					t.Fatal("native request lost its route or selected reasoning", body, err)
-				}
-				*response.(*pluginapi.HostModelExecutionResponse) = pluginapi.HostModelExecutionResponse{StatusCode: http.StatusOK, Body: []byte(`{"choices":[{"message":{"content":"4"},"finish_reason":"stop"}]}`)}
-				return nil
-			}
-			config := RunConfig{AuthID: selected.id, Provider: selected.executor, Models: []string{"alias"}, QuestionID: "logic-boxes", Judge: Judge{Mode: "manual"}, Parameters: Parameters{ReasoningEffort: effort}}
-			run, err := engine.Submit(context.Background(), config)
+			selected := codexFixtureRoute(t, fixture)
+			config := RunConfig{AuthID: selected.id, Provider: selected.executor, ExpectedObjectType: objectProvider, ExpectedAuthIndex: selected.index, Models: []string{"alias"}, QuestionID: "logic-boxes", Judge: Judge{Mode: "manual"}, Parameters: Parameters{ReasoningEffort: effort}}
+			run, err := engine.Submit(t.Context(), config)
 			if err != nil {
 				t.Fatal(err)
 			}
 			config.Parameters.ReasoningEffort = ""
 			engine.executeTask(engine.nextRunnableLocked())
 			stored, err := engine.Run(run.ID)
-			if err != nil || stored.Status != "completed" || stored.Config.Parameters.ReasoningEffort != effort || calls != 1 || fixture.calls != 0 || fixture.writes != 0 {
-				t.Fatal("provider request was not frozen or invoked an extra path", stored, calls, fixture.calls, fixture.writes, err)
+			if err != nil || stored.Status != "completed" || stored.Config.Parameters.ReasoningEffort != effort || fixture.calls != 1 || fixture.writes != 0 {
+				t.Fatal("manual provider test did not execute the frozen selection once", err)
+			}
+			reasoning, _ := fixture.lastRequest["reasoning"].(map[string]any)
+			if fixture.lastRequest["model"] != "wire" || reasoning["effort"] != effort || fixture.lastKey != "single-key-one" {
+				t.Fatal("the configured route did not receive its bound key, model and reasoning effort")
 			}
 		})
 	}
@@ -249,19 +232,14 @@ func TestProviderReasoningKeepsDirectedProtocolLimits(t *testing.T) {
 		t.Run(family, func(t *testing.T) {
 			route := providerRoute{family: family, base: "https://offline.invalid/v1", key: providerObject{"api-key": "fixture-reasoning-key"}}
 			request, body, err := route.probeRequest(context.Background(), Execution{Prompt: "offline", Parameters: Parameters{ReasoningEffort: "high", MaxTokens: 16}}, "wire")
-			switch family {
-			case "openai-compatibility":
-				if err != nil || request == nil || body["reasoning_effort"] != "high" || body["reasoning"] != nil {
-					t.Fatal("OpenAI protocol did not preserve reasoning effort", body, err)
+			if family != "codex" {
+				if err == nil || request != nil || body != nil {
+					t.Fatal("constructed a provider request for an unsupported family", family)
 				}
-			case "codex", "meta", "xai":
-				if err != nil || request == nil || !reflect.DeepEqual(body["reasoning"], map[string]string{"effort": "high"}) || body["reasoning_effort"] != nil {
-					t.Fatal("Responses protocol did not preserve reasoning effort", body, err)
-				}
-			default:
-				if err == nil || request != nil || providerPlanProbeReason(Target{IsProvider: true, providerFamilyName: family}, []string{"wire"}, Parameters{ReasoningEffort: "high"}) == "" {
-					t.Fatal("directed probe bypassed an unsupported reasoning conversion", err)
-				}
+				return
+			}
+			if err != nil || request == nil || request.URL.Path != "/v1/responses" || !reflect.DeepEqual(body["reasoning"], map[string]string{"effort": "high"}) {
+				t.Fatal("Codex Responses request did not preserve reasoning effort", body, err)
 			}
 		})
 	}

@@ -166,11 +166,11 @@ func TestProviderProbeHonorsRateCounters(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 			f := newConfigAdapterFixture(t)
-			group := f.groups["openai-compatibility"][0]
+			group := f.groups["codex"][0]
 			group["base-url"] = upstream.URL + "/v1"
 			var route providerRoute
 			for _, entry := range f.routes() {
-				if entry.key["api-key"] == "example-provider-key-two" {
+				if entry.key["api-key"] == "single-key-two" {
 					route = entry
 					break
 				}

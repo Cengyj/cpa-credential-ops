@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/cliproxyapi-plugins/model-quality/internal/privatebolt"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -71,49 +72,57 @@ func openJournal(dir string) (*journal, error) {
 	if fi, err := os.Lstat(path); err == nil && (!fi.Mode().IsRegular() || fi.Mode()&0077 != 0) {
 		return nil, errors.New("storage_unavailable")
 	}
-	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second, OpenFile: privatebolt.OpenFile})
 	if err != nil {
 		return nil, errors.New("storage_unavailable")
 	}
 	j := &journal{db: db, now: func() time.Time { return time.Now().UTC() }}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range []string{"jobs", "idempotency", "meta", "vault", "accounts"} {
-			if _, e := tx.CreateBucketIfNotExists([]byte(name)); e != nil {
-				return e
-			}
-		}
-		b := tx.Bucket([]byte("meta"))
-		schema := string(b.Get([]byte("schema")))
-		if schema != "" && schema != "2" {
-			return errors.New("storage_unavailable")
-		}
-		if schema == "" {
-			if errEmpty := tx.ForEach(func(_ []byte, bucket *bolt.Bucket) error {
-				if bucket.Stats().KeyN != 0 {
+		first, _ := tx.Cursor().First()
+		names := []string{"jobs", "idempotency", "meta", "vault", "accounts"}
+		if first != nil {
+			// Missing command or account buckets in an initialized journal
+			// are missing authority, never an invitation to create fresh data.
+			for _, name := range names {
+				if tx.Bucket([]byte(name)) == nil {
 					return errors.New("storage_unavailable")
 				}
-				return nil
-			}); errEmpty != nil {
-				return errEmpty
 			}
-		}
-		j.key = bytes.Clone(b.Get([]byte("hmac")))
-		if len(j.key) != 32 {
-			if schema != "" || len(j.key) != 0 || tx.Bucket([]byte("jobs")).Stats().KeyN != 0 || tx.Bucket([]byte("idempotency")).Stats().KeyN != 0 || tx.Bucket([]byte("accounts")).Stats().KeyN != 0 || tx.Bucket([]byte("vault")).Stats().KeyN != 0 {
+			b := tx.Bucket([]byte("meta"))
+			j.key = bytes.Clone(b.Get([]byte("hmac")))
+			if string(b.Get([]byte("schema"))) != "2" || len(j.key) != 32 {
 				return errors.New("storage_unavailable")
 			}
-			j.key = make([]byte, 32)
-			if _, e := rand.Read(j.key); e != nil {
-				return e
+			if err := prepareAccountBatchStore(tx); err != nil {
+				return err
 			}
-			if errKey := b.Put([]byte("hmac"), j.key); errKey != nil {
-				return errKey
+			return prepareTaskIndex(tx)
+		}
+		// IDs 0 and 1 are bbolt's initialized metadata pages. An empty
+		// root after later commits may have lost consumed command records.
+		if tx.ID() != 2 {
+			return errors.New("storage_unavailable")
+		}
+		for _, name := range names {
+			if _, err := tx.CreateBucket([]byte(name)); err != nil {
+				return err
 			}
 		}
-		if schema == "" {
-			return b.Put([]byte("schema"), []byte("2"))
+		j.key = make([]byte, 32)
+		if _, err := rand.Read(j.key); err != nil {
+			return err
 		}
-		return nil
+		b := tx.Bucket([]byte("meta"))
+		if err := b.Put([]byte("hmac"), j.key); err != nil {
+			return err
+		}
+		if err := b.Put([]byte("schema"), []byte("2")); err != nil {
+			return err
+		}
+		if err := prepareAccountBatchStore(tx); err != nil {
+			return err
+		}
+		return prepareTaskIndex(tx)
 	})
 	if err != nil {
 		_ = db.Close()
@@ -151,6 +160,9 @@ func (j *journal) prune(now time.Time) ([]string, error) {
 			}
 			if !record.Updated.IsZero() && !record.Updated.Add(terminalRetention).After(now) {
 				removed = append(removed, record.View.ID)
+				if err := deleteAccountTaskIndex(tx, "jobs", string(key)); err != nil {
+					return err
+				}
 				if err := cursor.Delete(); err != nil {
 					return err
 				}
@@ -191,7 +203,10 @@ func putGob(tx *bolt.Tx, bucket, key string, v any) error {
 	if err := gob.NewEncoder(&b).Encode(v); err != nil {
 		return err
 	}
-	return tx.Bucket([]byte(bucket)).Put([]byte(key), b.Bytes())
+	if err := tx.Bucket([]byte(bucket)).Put([]byte(key), b.Bytes()); err != nil {
+		return err
+	}
+	return updateAccountTaskIndex(tx, bucket, key, v, b.Bytes())
 }
 func (j *journal) fingerprint(parts ...string) string {
 	h := hmac.New(sha256.New, j.key)

@@ -14,41 +14,47 @@ import (
 )
 
 type Engine struct {
-	commandAdmissions map[string]string
-	summary           metricsProjection
-	directory         directoryPages
-	loginHolds        map[string]*credentialLoginHold
-	loginGeneration   uint64
-	managed           map[string]*CredentialDisposition
-	mu                sync.Mutex
-	store             *Store
-	host              Host
-	cfg               Config
-	runs              map[string]*Run
-	rules             map[string]*Rule
-	timers            map[string]bool
-	active            map[string]context.CancelFunc
-	busyAuth          map[string]struct{}
-	queue             chan string
-	scopeBatches      map[string][]string
-	finishedRules     map[string]bool
-	roundRemaining    map[string]int
-	roundEnded        chan struct{}
-	scanning          map[string]bool
-	snapshotSlots     chan struct{}
-	events            chan UsageEvent
-	dropped           atomic.Uint64
-	ctx               context.Context
-	cancel            context.CancelFunc
-	wg                sync.WaitGroup
-	closed            bool
-	closeDone         chan struct{}
-	closeErr          error
-	queueChanged      chan struct{}
-	fault             error
-	now               func() time.Time
-	budget            Budget
-	budgetPending     map[string]int
+	ruleRevocations       map[string]bool
+	deletionWorkerRunning bool
+	scanCancels           map[string]context.CancelFunc
+	executing             map[string]bool
+	commandAdmissions     map[string]string
+	summary               metricsProjection
+	directory             directoryPages
+	loginHolds            map[string]*credentialLoginHold
+	loginGeneration       uint64
+	managed               map[string]*CredentialDisposition
+	credentialWrites      map[string]CredentialDisposition
+	mu                    sync.Mutex
+	store                 *Store
+	host                  Host
+	cfg                   Config
+	runs                  map[string]*Run
+	rules                 map[string]*Rule
+	timers                map[string]bool
+	active                map[string]context.CancelFunc
+	busyAuth              map[string]struct{}
+	queue                 chan string
+	scopeBatches          map[string][]string
+	finishedRules         map[string]bool
+	roundRemaining        map[string]int
+	roundEnded            chan struct{}
+	scanning              map[string]bool
+	snapshotSlots         chan struct{}
+	events                chan UsageEvent
+	dropped               atomic.Uint64
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	wg                    sync.WaitGroup
+	closed                bool
+	closeDone             chan struct{}
+	closeErr              error
+	queueChanged          chan struct{}
+	fault                 error
+	taskFault             atomic.Bool
+	now                   func() time.Time
+	budget                Budget
+	budgetPending         map[string]int
 
 	// In-flight scans and captured ticks never cross an instance-wide revocation.
 	scheduleGeneration uint64
@@ -153,6 +159,9 @@ func (en *Engine) load() error {
 		en.noteRoundEndLocked(r.Config.RuleID)
 	}
 	if err := en.interruptCredentialWrites(); err != nil {
+		return err
+	}
+	if err := en.migrateRuleDeletion(); err != nil {
 		return err
 	}
 	if err := en.recoverDisabledSources(); err != nil {

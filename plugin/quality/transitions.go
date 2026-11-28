@@ -27,6 +27,30 @@ type changeSet struct {
 
 func changes() *changeSet { return &changeSet{rules: map[string]*Rule{}, runs: map[string]*Run{}} }
 func (en *Engine) commitLocked(c *changeSet) error {
+	if c.ruleCommand != nil && en.ruleRevokedLocked(c.ruleCommand.RuleID) || c.intent != nil && en.ruleRevokedLocked(c.intent.RuleID) {
+		return fmt.Errorf("conflict: rule execution has been revoked")
+	}
+	for id, r := range c.rules {
+		if en.ruleRevokedLocked(id) || ruleDeleting(en.rules[id]) && r.DeletionCommandID != en.rules[id].DeletionCommandID {
+			return fmt.Errorf("conflict: rule execution has been revoked")
+		}
+	}
+	for _, r := range c.runs {
+		if en.ruleRevokedLocked(r.Config.RuleID) {
+			return fmt.Errorf("conflict: rule execution has been revoked")
+		}
+	}
+	for _, a := range c.audits {
+		if en.ruleRevokedLocked(a.RuleID) {
+			return fmt.Errorf("conflict: rule execution has been revoked")
+		}
+	}
+	for _, d := range append(append([]*CredentialDisposition{}, c.dispositions...), c.disposition) {
+		if d != nil && (en.ruleRevokedLocked(d.RuleID) || en.ruleRevokedLocked(d.AnswerOwnerRuleID) || d.ErrorSource != nil && en.ruleRevokedLocked(d.ErrorSource.RuleID)) {
+			return fmt.Errorf("conflict: rule execution has been revoked")
+		}
+	}
+
 	en.cancelRevokedSchedulesLocked(c)
 	if c.ruleCommand == nil && len(c.rules) == 0 && len(c.runs) == 0 && len(c.audits) == 0 && c.settings == nil && c.timers == nil && c.intent == nil && c.loginHold == nil && c.disposition == nil && len(c.dispositions) == 0 {
 		return nil
@@ -87,6 +111,7 @@ func (en *Engine) commitLocked(c *changeSet) error {
 	})
 	if err != nil {
 		en.fault = fmt.Errorf("persist quality transition: %w", err)
+		en.taskFault.Store(true)
 		for _, cancel := range en.active {
 			cancel()
 		}
@@ -208,6 +233,9 @@ func (en *Engine) audit(kind, ruleID, runID, actionID, detail string) Audit {
 	return Audit{ID: ID(), Time: en.now(), Kind: kind, RuleID: ruleID, RunID: runID, ActionID: actionID, Detail: detail}
 }
 func ruleStatus(r *Rule) string {
+	if ruleDeleting(r) {
+		return "deleting"
+	}
 	if r.ActionID != "" || r.BlockedAuthID != "" {
 		return "awaiting_release"
 	}
@@ -371,27 +399,42 @@ func (en *Engine) executionTargets(ctx context.Context, f Frozen) ([]Target, err
 	if host, ok := en.host.(interface {
 		pinnedTarget(context.Context, string, string) (Target, error)
 	}); ok && f.ScopeBatchID != "" && f.Judge.Mode != "llm" && f.ControlAuthID == "" {
-		en.mu.Lock()
-		peer := en.rules[f.RuleID].expandedProviderPeer(f.AuthID)
-		en.mu.Unlock()
-		if !peer {
-			t, err := host.pinnedTarget(ctx, f.AuthID, f.SubjectIndex)
-			return []Target{t}, err
-		}
+		t, err := host.pinnedTarget(ctx, f.AuthID, f.SubjectIndex)
+		return []Target{t}, err
 	}
-	// The original route must remain in the current directory for an expanded member.
 	return en.host.Targets(ctx)
 }
 
 // checkExecution repeats admission after queue waits and before each subject, control, or judge call.
 func (en *Engine) checkExecution(ctx context.Context, runID string, f Frozen) error {
+	_, err := en.executionTarget(ctx, runID, f, f.AuthID)
+	return err
+}
+
+// Resolve the actual subject, control or judge from the same verified read that
+// authorizes this call. An executor name alone cannot distinguish Codex OAuth
+// files from configured Codex provider routes.
+func (en *Engine) executionTarget(ctx context.Context, runID string, f Frozen, id string) (Target, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return Target{}, err
 	}
 	targets, err := en.executionTargets(ctx, f)
 	if err != nil {
-		return fmt.Errorf("unavailable: credential status cannot be verified")
+		return Target{}, fmt.Errorf("unavailable: credential status cannot be verified")
 	}
+	if err := en.checkExecutionTargets(ctx, runID, f, targets); err != nil {
+		return Target{}, err
+	}
+	for _, target := range targets {
+		if target.AuthID == id {
+			return target, nil
+		}
+	}
+	return Target{}, fmt.Errorf("blocked: selected execution target no longer exists")
+}
+
+func (en *Engine) checkExecutionTargets(ctx context.Context, runID string, f Frozen, targets []Target) error {
+	var err error
 	if f.RuleID == "" && (f.SubjectIndex != "" || f.ExpectedObjectType != "") {
 		kind := f.ExpectedObjectType
 		if kind == "" && (f.ProviderName != "" || f.ProviderObservation) {
@@ -540,6 +583,7 @@ func frozenIdentityError(f Frozen, targets []Target) error {
 func (en *Engine) persistFailure(err error) {
 	if err != nil {
 		en.fault = err
+		en.taskFault.Store(true)
 		log.WithError(err).Error("model-quality: persistence failed; further execution blocked")
 		for _, cancel := range en.active {
 			cancel()

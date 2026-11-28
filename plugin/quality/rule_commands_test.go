@@ -44,7 +44,7 @@ func TestRuleCreationReceiptSurvivesDeletionAndParameterConflict(t *testing.T) {
 		RuleID string `json:"rule_id"`
 		State  string
 	}
-	if read.StatusCode != 200 || json.Unmarshal(read.Body, &receipt) != nil || receipt.RuleID != first.ID || receipt.State != "completed" {
+	if read.StatusCode != 200 || json.Unmarshal(read.Body, &receipt) != nil || receipt.RuleID != "" || receipt.State != "consumed" {
 		t.Fatal("deletion lost the creation receipt", string(read.Body))
 	}
 	if reply := ruleAPI(en, "POST", "/rules", body, nil); reply.StatusCode != 410 {
@@ -133,7 +133,7 @@ func TestRuleRunCommandDisconnectRetryCleanupAndRestart(t *testing.T) {
 		t.Fatal("lost retry receipt after history and rule removal", reply.StatusCode)
 	}
 	after := inspect()
-	if after.Result == nil || after.Result.BatchID != final.Result.BatchID || len(en.runs) != 0 || en.commandAdmissions[rule.ID] != "" || base.executeCalls != 0 {
+	if after.State != "consumed" || after.RuleID != "" || after.Result != nil || len(en.runs) != 0 || en.commandAdmissions[rule.ID] != "" || base.executeCalls != 0 {
 		t.Fatal("old command was replayed")
 	}
 }

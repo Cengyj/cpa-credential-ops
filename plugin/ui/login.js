@@ -2267,7 +2267,15 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       if (taskLogs.follow) viewport.scrollTop = viewport.scrollHeight;
     } else if (['copy', 'export'].includes(action)) void exportTaskLog(action);
   });
-  return { entryResource: '/login/accounts', open, close, syncVisibility, refresh: () => { state.bootstrapReady = false; return reload(); }, reset: () => close({ reset: true, focus: false }) };
+  async function openTask(id) {
+    if (!connected()) return;
+    await open({ focus: false });
+    if (!state.open || !connected()) return;
+    selectJob(id);
+    if (state.view !== 'tasks') setView('tasks', $('account-history-open'));
+    else await loadSelected();
+  }
+  return { entryResource: '/login/accounts', open, openTask, close, syncVisibility, refresh: () => { state.bootstrapReady = false; return reload(); }, reset: () => close({ reset: true, focus: false }) };
 }
 
 function phaseLabel(phase) {

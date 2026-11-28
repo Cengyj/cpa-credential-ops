@@ -8,9 +8,8 @@ import (
 
 type excludedCredentialIDs struct{}
 
-// Reconcile confirmed ordinary suspensions against current CPA state before
-// applying scope or recovery policy. Unknown writes and independent pauses stay
-// protected; an observation never writes a credential or starts a model call.
+// Reconcile ordinary historical handling against current CPA state before scope
+// or recovery policy. Live writes and independent pauses remain protected.
 func (en *Engine) reconcileCurrentTargetsLocked(ctx context.Context, targets []Target, ids []string) map[string]error {
 	var read snapshotReader
 	if h, ok := en.host.(managedHost); ok {
@@ -26,7 +25,14 @@ func (en *Engine) reconcileUsingLocked(ctx context.Context, targets []Target, id
 			continue
 		}
 		d := en.managed[t.AuthID]
-		if d == nil || d.State != "disabled" || disabledObject(t) {
+		if !activeDisposition(d) {
+			d = groupGuard(en.managed, t)
+		}
+		if !ordinaryDisposition(d) || disabledObject(t) {
+			continue
+		}
+		if en.credentialWriteInFlightLocked(d) {
+			failures[t.AuthID] = rejectScope("blocked: credential write is still in flight", "credential_write_in_flight", "凭证写入仍在执行，结束后将重新核对 CPA 当前状态。")
 			continue
 		}
 		if !ruleSubjectEnabled(t) || !t.identityVerified && !t.catalogVerified {
@@ -37,7 +43,7 @@ func (en *Engine) reconcileUsingLocked(ctx context.Context, targets []Target, id
 			failures[t.AuthID] = &scopeRejection{"management_session_required: background management connection is not ready", sessionSkip()}
 			continue
 		}
-		if d.Snapshot.ProviderMechanism == "group_disabled" {
+		if d.Snapshot.ProviderMechanism == "group_disabled" && t.ProviderDisableUnit != "route" {
 			if err := en.observeEnabledProviderGroupLocked(ctx, targets, d, read); err != nil {
 				failures[t.AuthID] = err
 			}
@@ -72,7 +78,7 @@ func (en *Engine) observeMissingEntriesLocked(ctx context.Context, targets []Tar
 	var files []*CredentialDisposition
 	confirmed := make(map[string]*CredentialDisposition)
 	for id, d := range en.managed {
-		if !en.currentDirectoryAuthority(ctx, id) || d.State != "disabled" || present[id] || d.Snapshot.AuthID == "" || d.Snapshot.AuthIndex == "" {
+		if !en.currentDirectoryAuthority(ctx, id) || !ordinaryDisposition(d) || en.credentialWriteInFlightLocked(d) || present[id] || d.Snapshot.AuthID == "" || d.Snapshot.AuthID != id || d.Snapshot.AuthIndex == "" {
 			continue
 		}
 		if d.Snapshot.ProviderMechanism != "" {
@@ -80,10 +86,11 @@ func (en *Engine) observeMissingEntriesLocked(ctx context.Context, targets []Tar
 			// Retain the old source while the configured group remains disabled
 			// or unverified; absence alone must not turn it into a recoverable
 			// manual disable. This does not transfer ownership to a new ID.
-			if providersVerified && !unresolvedGroups[d.Snapshot.ProviderGroupID] {
+			if providersVerified && d.Snapshot.ProviderMechanism == "excluded_models" && d.Snapshot.ProviderGroupID != "" &&
+				providerFamily(id, d.Snapshot.Provider) == "codex" && !unresolvedGroups[d.Snapshot.ProviderGroupID] {
 				confirmed[id] = d
 			}
-		} else {
+		} else if familyOfProviderID(id) == "" {
 			files = append(files, d)
 		}
 	}
@@ -243,12 +250,21 @@ func errorPolicyDisabled(d *CredentialDisposition) ScopeSkipDetail {
 // Persist a source missing from an older confirmed disposition before
 // retention can remove the linked run. Configuration alone is not evidence.
 func (en *Engine) recoverDisabledSources() error {
+	liveOwner := func(d *CredentialDisposition) bool {
+		if d == nil || en.rules[d.RuleID] == nil || ruleDeleting(en.rules[d.RuleID]) {
+			return false
+		}
+		if id := answerOwner(d); id != "" && (en.rules[id] == nil || ruleDeleting(en.rules[id])) {
+			return false
+		}
+		return d.ErrorSource == nil || en.rules[d.ErrorSource.RuleID] != nil && !ruleDeleting(en.rules[d.ErrorSource.RuleID])
+	}
 	// A quality suspension could previously run recovery again after an
 	// explicitly classified error. Choose its first retained, matching probe.
 	recovery := make(map[string]*Run)
 	for _, run := range en.runs {
 		d := en.managed[run.Config.AuthID]
-		if d == nil || d.State != "disabled" || d.Operation != "" && d.Operation != disableCredential || !d.Snapshot.Disabled ||
+		if !liveOwner(d) || run.HandlingEvidenceExpired || d.State != "disabled" || d.Operation != "" && d.Operation != disableCredential || !d.Snapshot.Disabled ||
 			d.CatalogMissingModel != "" || d.UpstreamCondition != "" || run.Source != "scheduled_probe" ||
 			run.Status != "completed" || run.ActionStatus != "credential_kept_disabled" || run.Config.RuleID != d.RuleID ||
 			d.CreatedAt.IsZero() || run.CreatedAt.Before(d.CreatedAt) || run.Config.ManagedProbe == nil ||
@@ -261,12 +277,12 @@ func (en *Engine) recoverDisabledSources() error {
 		}
 	}
 	for _, old := range en.managed {
-		if old.State != "disabled" || old.Operation != "" && old.Operation != disableCredential || old.UpstreamCondition != "" || old.CatalogMissingModel != "" {
+		if !liveOwner(old) || old.State != "disabled" || old.Operation != "" && old.Operation != disableCredential || old.UpstreamCondition != "" || old.CatalogMissingModel != "" {
 			continue
 		}
 		run := en.runs[old.RunID]
 		next := *old
-		if run != nil && run.ID == old.RunID && run.Source == "scheduled_probe" && run.ActionStatus == "credential_suspended" &&
+		if run != nil && !run.HandlingEvidenceExpired && run.ID == old.RunID && run.Source == "scheduled_probe" && run.ActionStatus == "credential_suspended" &&
 			run.Config.AuthID == old.AuthID && run.Config.RuleID == old.RuleID && run.Config.RuleRevision == old.RuleRevision &&
 			(run.Config.ManagedProbe == nil || sameCredential(*run.Config.ManagedProbe, old.Snapshot)) &&
 			(run.CredentialAction == "" || run.CredentialAction == disableCredential) {

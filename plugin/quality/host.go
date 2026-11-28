@@ -93,7 +93,7 @@ func (h *NativeHost) Targets(ctx context.Context) ([]Target, error) {
 			catalogOnly[item.ID] = true
 		}
 	}
-	// Disabled compatible groups are absent from both host inventories.
+	// Read the authenticated Codex configuration even if a route is disabled.
 	configRoutes, configErr := h.providerDirectory(ctx)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -103,6 +103,12 @@ func (h *NativeHost) Targets(ctx context.Context) ([]Target, error) {
 		status.Reason = providerDirectoryFailureReason(configErr)
 	}
 	routes := routesByIndex(configRoutes)
+	unindexedRoutes := make(map[string]providerRoute)
+	for _, r := range configRoutes {
+		if r.missingIndex && !r.conflict {
+			unindexedRoutes[r.id] = r
+		}
+	}
 	out := make([]Target, 0, len(listed.Files))
 	seen := make(map[string]bool)
 	excluded, _ := ctx.Value(excludedCredentialIDs{}).(map[string]bool)
@@ -138,13 +144,21 @@ func (h *NativeHost) Targets(ctx context.Context) ([]Target, error) {
 		conflict := inventoryIDs[item.ID] != 1 || inventoryIndices[item.AuthIndex] != 1 || catalogIDs[item.ID] > 1 ||
 			hasEntry && (entry.ID != item.ID || entry.AuthIndex != item.AuthIndex) || !hasEntry && catalogIDs[item.ID] > 0 ||
 			item.Source == "file" && routes[item.AuthIndex].family != ""
-		if item.Source != "file" && providerFamily(item.ID, item.Provider) != "" {
+		if family := familyOfProviderID(item.ID); family != "" {
+			if family != "codex" {
+				continue
+			}
 			route := routes[item.AuthIndex]
-			if conflict || hasEntry && entry.Provider != item.Provider {
+			if route.family == "" {
+				route = unindexedRoutes[item.ID]
+			}
+			if conflict || item.Source == "file" || item.Provider != "codex" || hasEntry && entry.Provider != item.Provider {
 				route.conflict = true
 			}
 			t := configuredTarget(pluginapi.HostAuthModels{ID: item.ID, AuthIndex: item.AuthIndex, Provider: item.Provider, Models: entry.Models}, route)
-			if !t.identityConflict {
+			if t.identityVerified && (!hasEntry || !route.matchesRegistration(entry.Models)) {
+				markProviderRuntimeUnconfirmed(&t)
+			} else if !t.identityConflict {
 				applyProviderRuntime(&t, item)
 			}
 			out = append(out, t)
@@ -188,14 +202,9 @@ func (h *NativeHost) Targets(ctx context.Context) ([]Target, error) {
 			r.conflict = true
 		}
 		t := configuredTarget(pluginapi.HostAuthModels{ID: r.id, AuthIndex: r.index, Provider: r.executor}, r)
-		// A successful runtime catalog must corroborate a configuration-only
-		// disabled route. An enabled row is never admitted by config alone.
-		if !r.disabled || catalog.Credentials == nil {
-			t.EffectiveAvailable = false
-			t.identityVerified = false
-			t.Reasons = append(t.Reasons, "provider_runtime_unconfirmed")
-			t.ProviderProbeReason = "CPA 运行时尚未确认此配置路由。"
-		}
+		// Both enabled and wildcard-disabled Codex keys retain a runtime
+		// catalog entry. A configuration-only row cannot confirm either state.
+		markProviderRuntimeUnconfirmed(&t)
 		seen[r.id] = true
 		out = append(out, t)
 	}
@@ -210,6 +219,21 @@ func (h *NativeHost) Targets(ctx context.Context) ([]Target, error) {
 
 // A scoped child rechecks only its frozen credential, never a substitute or the whole directory.
 func (h *NativeHost) pinnedTarget(ctx context.Context, id, index string) (Target, error) {
+	if family := familyOfProviderID(id); family != "" {
+		route, err := h.pinnedConfiguredRoute(ctx, id, index)
+		if err != nil {
+			return Target{}, err
+		}
+		var registered pluginapi.HostAuthModelsResponse
+		if err := h.call(ctx, "host.auth.models", pluginapi.HostAuthModelsRequest{AuthIndex: index}, &registered); err != nil || len(registered.Credentials) != 1 {
+			return Target{}, fmt.Errorf("blocked: CPA cannot verify the selected Codex provider model catalog")
+		}
+		entry := registered.Credentials[0]
+		if entry.ID != id || entry.AuthIndex != index || entry.Provider != "codex" {
+			return Target{}, fmt.Errorf("blocked: Codex provider model catalog identity changed")
+		}
+		return configuredTarget(entry, route), nil
+	}
 	var catalog pluginapi.HostAuthModelsResponse
 	if err := h.call(ctx, "host.auth.models", pluginapi.HostAuthModelsRequest{AuthIndex: index}, &catalog); err != nil {
 		if ctx.Err() != nil {
@@ -219,18 +243,6 @@ func (h *NativeHost) pinnedTarget(ctx context.Context, id, index string) (Target
 	}
 	var current pluginapi.HostAuthGetRuntimeResponse
 	if err := h.call(ctx, "host.auth.get_runtime", pluginapi.HostAuthGetRequest{AuthIndex: index}, &current); err != nil {
-		if ctx.Err() == nil && familyOfProviderID(id) != "" {
-			if len(catalog.Credentials) == 1 {
-				entry := catalog.Credentials[0]
-				if entry.ID == id && entry.AuthIndex == index && providerFamily(id, entry.Provider) != "" {
-					return h.configuredTargetForEntry(ctx, entry), nil
-				}
-			}
-			r, readErr := h.pinnedConfiguredRoute(ctx, id, index)
-			if readErr == nil && r.disabled {
-				return configuredTarget(pluginapi.HostAuthModels{ID: id, AuthIndex: index, Provider: r.executor}, r), nil
-			}
-		}
 		return Target{}, err
 	}
 	var entry pluginapi.HostAuthModels
@@ -238,11 +250,6 @@ func (h *NativeHost) pinnedTarget(ctx context.Context, id, index string) (Target
 		entry = catalog.Credentials[0]
 	}
 	verified := current.Auth.ID == id && current.Auth.AuthIndex == index
-	if verified && entry.ID == id && entry.AuthIndex == index && current.Auth.Source != "file" && current.Auth.Provider == entry.Provider && providerFamily(id, entry.Provider) != "" {
-		t := h.configuredTargetForEntry(ctx, entry)
-		applyProviderRuntime(&t, current.Auth)
-		return t, nil
-	}
 	t := runtimeTarget(current.Auth, entry, verified)
 	t.identityConflict = t.identityConflict || !verified || len(catalog.Credentials) > 1
 	return t, nil
@@ -255,7 +262,7 @@ func runtimeTarget(item pluginapi.HostAuthFileEntry, catalog pluginapi.HostAuthM
 	}
 	t := Target{identityVerified: verified, AuthID: item.ID, AuthIndex: item.AuthIndex, Email: item.Email, Provider: provider, Type: item.Type, RuntimeStatus: item.Status,
 		ManualDisabled: item.Disabled || item.Status == "disabled", Models: []string{}, Reasoning: map[string]any{}, Reasons: []string{}, UnsupportedReason: "official_host_quality_pause_unavailable"}
-	if item.Source == "file" && !item.RuntimeOnly {
+	if oauthFileEntry(item) {
 		t.ObjectType = "oauth"
 	} else {
 		t.ObjectType = "unknown"
@@ -281,6 +288,19 @@ func runtimeTarget(item pluginapi.HostAuthFileEntry, catalog pluginapi.HostAuthM
 		t.Models = append(t.Models, catalog.Models...)
 	}
 	return t
+}
+
+func oauthFileEntry(item pluginapi.HostAuthFileEntry) bool {
+	if item.Source != "file" || item.RuntimeOnly {
+		return false
+	}
+	// Older CPA inventories may omit the account kind for a verified file.
+	switch strings.ToLower(strings.TrimSpace(item.AccountType)) {
+	case "", "oauth", "oauth2":
+		return true
+	default:
+		return false
+	}
 }
 
 func validCatalogModels(models []string) bool {
@@ -313,38 +333,21 @@ func (h *NativeHost) Release(ctx context.Context, _ Action) error {
 	return unsupportedQuality()
 }
 func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
-	if e.ManagedProbe != nil {
-		if e.ManagedProbe.ProviderMechanism != "" {
-			return h.executeProvider(ctx, e)
+	if e.ObjectType != "" && e.ObjectType != objectProvider && e.ObjectType != objectOAuth {
+		return Sample{Model: e.Model, ExecutionStatus: "skipped", QualityVerdict: "unknown", Error: "无法核实对象来源，未执行探测。"}
+	}
+	family := familyOfProviderID(e.AuthID)
+	if e.ObjectType == objectProvider || family != "" || e.ManagedProbe != nil && e.ManagedProbe.ProviderMechanism != "" {
+		if family != "codex" || e.Provider != "codex" || e.ObjectType == objectOAuth || e.ManagedProbe != nil && e.ManagedProbe.ProviderMechanism == "" {
+			return Sample{Model: e.Model, ExecutionStatus: "skipped", QualityVerdict: "unknown", Error: "未核实到匹配的 Codex AI 供应商配置，未执行探测。"}
 		}
+		return h.executeProvider(ctx, e)
+	}
+	if e.ManagedProbe != nil {
 		return h.executeManaged(ctx, e)
 	}
 	start := time.Now()
 	s = Sample{Model: e.Model, ExecutionStatus: "failed", QualityVerdict: "unknown", Evidence: Evidence{Reason: "official_host_evidence_unavailable"}}
-	if providerFamily(e.AuthID, e.Provider) != "" {
-		s.Evidence.Path = "provider_native_probe"
-		// The host owns native routing. Ensure arbitrary error strings and
-		// answers cannot echo this configured credential into history.
-		routes, err := h.providerDirectory(ctx)
-		var selected *providerRoute
-		for i := range routes {
-			if routes[i].id == e.AuthID && routes[i].executor == e.Provider && !routes[i].conflict {
-				selected = &routes[i]
-				break
-			}
-		}
-		if err != nil || selected == nil {
-			s.ExecutionStatus = "skipped"
-			s.Error = "无法核实供应商身份。"
-			return s
-		}
-		defer func() {
-			if selected.sensitiveText(s.Output) || selected.sensitiveText(s.ResponseModel) || selected.sensitiveText(s.Error) {
-				s.Output, s.ResponseModel, s.Error = "", "", "响应包含敏感配置内容，已隐藏。"
-				s.ExecutionStatus = "incomplete"
-			}
-		}()
-	}
 	defer func() {
 		s.TotalMS = time.Since(start).Milliseconds()
 		if ctx.Err() != nil {

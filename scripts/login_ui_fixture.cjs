@@ -97,7 +97,7 @@ function seed() {
 
 function seedQuality() {
   const target = (id, label, extra = {}) => ({
-    auth_id: id, auth_index: label, provider: 'openai', type: 'config_api_key',
+    auth_id: id, auth_index: label, provider: 'openai', object_type: 'oauth', type: 'oauth',
     models: ['fixture-reasoner', 'fixture-visual'],
     reasoning: { 'fixture-reasoner': { zero_allowed: true, levels: ['none', 'low', 'medium', 'high', 'max'] }, 'fixture-visual': null },
     identity_version: `synthetic-${id}`, payload_config_version: 'fixture-v1',

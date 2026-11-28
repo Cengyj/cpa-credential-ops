@@ -8,6 +8,7 @@ type ManagementRoute struct {
 
 func ManagementRoutes() []ManagementRoute {
 	return []ManagementRoute{
+		{"GET", "/tasks"}, {"GET", "/tasks/detail"},
 		{"GET", "/connection"}, {"PUT", "/connection"}, {"DELETE", "/connection"},
 		{"GET", "/presets"}, {"POST", "/presets"}, {"DELETE", "/presets"},
 		{"GET", "/targets"}, {"GET", "/questions"},

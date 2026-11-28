@@ -46,6 +46,7 @@ async function main() {
         assert.equal(url.origin, origin);
         const api = url.pathname.slice('/v0/management/plugins/model-quality'.length);
         if (request.method() === 'GET') {
+          if (api === '/rules/commands' && control.deletion?.idempotency_key === url.searchParams.get('idempotency_key')) return route.fulfill({ json: control.deletion });
           if (api === '/rules') {
             control.ruleReads++;
             if (control.failRules) return route.fulfill({ status: 503, json: { error: 'Synthetic rule read failure' } });
@@ -85,9 +86,15 @@ async function main() {
         if (api === '/rules' && request.method() === 'DELETE') {
           const deleted = control.rules.find(rule => rule.id === body.id && rule.revision === body.revision);
           assert(deleted);
-          control.orphans.push(...deleted.handling.filter(record => record.state === 'attention'));
-          control.rules = control.rules.filter(rule => rule !== deleted);
-          return route.fulfill({ json: { ok: true } });
+          assert.equal(typeof body.idempotency_key, 'string');
+          control.deletion = { idempotency_key: body.idempotency_key, kind: 'delete', rule_id: deleted.id, revision: body.revision,
+            state: 'running', deletion: { stage: 'draining', waiting_reason: 'waiting_for_runs', pending_runs: 1 } };
+          Object.assign(deleted, { status: 'deleting', deletion_command_id: body.idempotency_key });
+          control.finishDeletion = () => {
+            control.rules = control.rules.filter(rule => rule !== deleted);
+            control.deletion = { idempotency_key: body.idempotency_key, kind: 'delete', state: 'completed', deletion: { stage: 'completed' } };
+          };
+          return route.fulfill({ status: 202, json: control.deletion });
         }
         if (api === '/rules' && request.method() === 'PUT') {
           const rule = control.rules.find(rule => rule.id === body.id);
@@ -163,46 +170,24 @@ async function main() {
       return { acknowledgements: 1, staleSuccessDiscarded: true };
     }, [{ ...baseRule, handling: [records[0]] }]);
 
-    await scenario('deleted_rule_retains_handling', async ({ page, control, refresh, tick, capture }) => {
+    await scenario('deleted_rule_cleans_ordinary_handling', async ({ page, control, refresh, capture }) => {
       await page.click('[data-rule-delete=retained-rule]'); await page.click('#action-confirm');
       await page.waitForSelector('#action-dialog', { state: 'hidden' });
+      await page.locator('.rule-command-progress').filter({ hasText: '等待运行任务停止' }).waitFor();
+      assert.doesNotMatch(await page.locator('#notice').innerText(), /已删除/);
+      assert(await page.locator('[data-rule-run=retained-rule]').isDisabled());
+      control.finishDeletion(); await refresh();
+      await page.locator('.rule-command-progress').filter({ hasText: '已删除，关联记录已清理' }).waitFor();
       const panel = page.locator('#ops-orphaned-handling');
-      await panel.waitFor({ state: 'visible' });
-      assert.equal(control.rules.length, 0);
-      assert.match(await panel.innerText(), /已删除规则的待核对处置.*3/s);
-      await panel.locator('summary').click();
-      await panel.locator('[data-handling-ack=file-action]').waitFor();
+      assert(await panel.isHidden()); assert.equal(control.rules.length, 0); assert.equal(control.orphans.length, 0);
+      assert.equal(await page.locator('[data-handling-ack]').count(), 0);
       control.failRules = true; await refresh();
-      assert(await panel.locator('[data-handling-ack=file-action]').isDisabled());
-      assert.match(await panel.innerText(), /读取失败/);
-      control.failRules = false; control.failTargets = true; await refresh();
-      assert(await panel.locator('[data-handling-ack=file-action]').isDisabled());
-      control.failTargets = false; await refresh();
-      const member = panel.locator('.quality-handling-records > div').filter({ hasText: 'route-two' });
-      await member.locator('[data-handling-ack]').click(); await page.click('#action-cancel');
+      assert(await panel.isHidden()); assert.equal(await page.locator('[data-rule-select]').count(), 0);
+      control.failRules = false; await refresh(); await capture('cleaned');
       assert.equal(control.acknowledgements.length, 0);
-      await member.locator('[data-handling-ack]').click();
-      control.ackBlocked = true; await page.click('#action-confirm');
-      await page.locator('#action-error').getByText('对象当前仍停用', { exact: false }).waitFor();
-      assert.deepEqual(control.acknowledgements[0], { rule_id: '', auth_id: 'route-two', action_id: 'shared-action' });
-      assert.equal(control.orphans.length, 3);
-      await page.click('#action-cancel'); control.ackBlocked = false;
-      await tick(); await capture('retained');
-      await member.locator('[data-handling-ack]').click();
-      control.ackHold = { entered: gate(), finish: gate() }; const held = control.ackHold;
-      await page.click('#action-confirm'); await held.entered.wait;
-      await page.locator('#action-form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
-      await tick();
-      assert.equal(control.acknowledgements.length, 2);
-      assert(await page.locator('#action-confirm').isDisabled());
-      held.finish.release(); await page.waitForSelector('#action-dialog', { state: 'hidden' });
-      await member.waitFor({ state: 'detached' }); assert.equal(control.orphans.length, 1);
-      await panel.locator('[data-handling-ack=file-action]').click(); await page.click('#action-confirm');
-      await page.waitForSelector('#action-dialog', { state: 'hidden' }); await panel.waitFor({ state: 'hidden' });
-      assert.deepEqual(control.acknowledgements.at(-1), { rule_id: '', auth_id: 'file-one', action_id: 'file-action' });
       assert.equal(control.writes.filter(write => write.api === '/rules').length, 1);
       assert.equal(control.writes.filter(write => write.api === '/rules/run' || write.api === '/rules/timer').length, 0);
-      return { deletedRules: 1, acknowledgements: 3, blockedRetained: true, exactMember: true, duplicateBlocked: true, noCPAChanges: true };
+      return { deletedRules: 1, ordinaryRecordsRemoved: 3, acknowledgements: 0, pendingNotSuccess: true, noOrphanBarrier: true, noCPAChanges: true };
     }, [{ ...baseRule, handling: records }]);
 
     await scenario('orphan_read_paginated_and_reconnect', async ({ page, control, connect, tick, capture }) => {
@@ -232,7 +217,8 @@ async function main() {
         const toggle = page.locator('[data-rule-timer=retained-rule]');
         assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'Stored timer authorization must remain visible even when inactive');
         if (!patch.timer_active) {
-          assert.match(await toggle.innerText(), /定时未运行/);
+          assert.equal(await toggle.innerText(), patch.enabled === false ? '规则已停止' : '定时未运行');
+          assert.match(await toggle.getAttribute('title'), patch.enabled === false ? /规则已停止/ : /规则仍启用/);
           assert.match(await toggle.getAttribute('title'), /关闭已保存定时/);
         }
         await page.click('[data-rule-edit=retained-rule]');

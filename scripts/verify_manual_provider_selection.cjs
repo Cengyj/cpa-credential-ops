@@ -9,16 +9,27 @@ const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
 const shared = 'shared-model';
-const account = { auth_id: 'fixture-file', auth_index: 'credential-index', provider: 'codex', email: 'research@example.test',
+const account = { auth_id: 'fixture-file', auth_index: 'credential-index', provider: 'codex', object_type: 'oauth', email: 'research@example.test',
   runtime_status: 'active', effective_available: true, models: [shared, 'regular-only'] };
 const reindexedAccount = { ...account, auth_index: 'replacement-credential-index' };
 function provider(id, index, executor, name, models) {
   return { auth_id: id, auth_index: index, provider: executor, provider_name: name, models, is_provider: true,
+    object_type: 'provider', provider_family: 'codex',
     type: 'config_api_key', runtime_status: 'registered', effective_available: true, manual_disabled: false, quality_paused: false };
 }
-const northOne = provider('north-route-one', 'north-01', 'north-executor', '北辰云', [shared, 'north-first']);
-const northTwo = provider('north-route-two', 'north-02', 'north-executor', '北辰云', ['north-second', shared]);
-const west = provider('west-route', 'west-03', 'west-executor', '西岭云', [shared, 'west-only']);
+const northOne = provider('codex:apikey:000000000001', 'north-01', 'codex', '北辰云', [shared, 'north-first']);
+const northTwo = provider('codex:apikey:000000000002', 'north-02', 'codex', '北辰云', ['north-second', shared]);
+const west = provider('codex:apikey:000000000003', 'west-03', 'codex', '西岭云', [shared, 'west-only']);
+const unsupported = [
+  { ...northOne, auth_id: 'openai-compatibility:codex:000000000010', auth_index: 'compat-codex', provider: 'openai-compatible-codex', provider_family: 'openai-compatibility', provider_name: 'Codex' },
+  { ...northOne, auth_id: 'openai-compatibility:codex:000000000004', auth_index: 'compat', provider_family: 'openai-compatibility', provider_name: 'Codex' },
+  { ...northOne, auth_id: 'openai-compatibility:codex:000000000011', auth_index: 'contradictory-family', provider_name: 'Codex' },
+  { ...northTwo, auth_id: 'claude:apikey:000000000005', auth_index: 'claude', provider_family: 'claude', provider: 'claude' },
+  { ...west, auth_id: 'codex:apikey:000000000006', auth_index: 'ambiguous', object_type: 'unknown', reasons: ['identity_conflict'] },
+  { ...west, auth_id: 'codex:apikey:000000000009', auth_index: 'no-family', provider_family: undefined, provider_name: 'Codex' },
+  { ...account, auth_id: 'unverified-file', auth_index: 'unspecified', object_type: 'unknown' },
+  { ...account, auth_id: 'claude:apikey:000000000012', auth_index: 'provider-id-file' },
+];
 const question = { id: 'logic-candy', title: '糖果逻辑题', kind: 'logic', prompt: '共有多少颗糖？', answer: '21' };
 const out = process.env.UI_OUTPUT;
 const assets = require('../plugin/ui/public_assets.json');
@@ -36,7 +47,7 @@ async function test() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
     let statusWaiting = true;
-    let targets = [northOne,account,west,northTwo], settingsFail = false, targetReads = 0;
+    let targets = [northOne,account,west,northTwo,...unsupported], settingsFail = false, targetReads = 0;
     const runs = [], receipts = [], posted = [], captures = [], errors = [], unexpected = [], hashes = [];
     const finish = run => {
       run.status = 'completed';
@@ -145,7 +156,7 @@ async function test() {
     if(out)await fs.mkdir(out,{recursive:true});
     await el('body.connected').waitFor();await el('[data-page=manual]').click();
     await el('#target:enabled').waitFor();
-    assert.deepEqual(await el('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['OAuth 账户', 'AI 提供商 · 单条路由']);
+    assert.deepEqual(await el('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['OAuth 账户', 'Codex AI 供应商 · 单条路由']);
     assert.deepEqual((await choices('#target')).sort(), [account.auth_id,northOne.auth_id,northTwo.auth_id,west.auth_id].sort());
     await el('#target').selectOption(account.auth_id);await el('#models').selectOption('regular-only');await el('#question').selectOption(question.id);await ready();
     const replaceAccount = current => { targets = targets.map(target => target.auth_id === account.auth_id ? current : target); };
@@ -197,6 +208,8 @@ async function test() {
     assert.equal(posted.length, 3, 'A late OAuth index replacement must not submit the old selection');
     assert(await el('#run-submit').isDisabled());
     await select(reindexedAccount); await ready();
+    assert.equal(await el('#models').inputValue(), shared, 'The replacement index starts with its own model selection');
+    await el('#models').selectOption('regular-only');
     const third=await submit(reindexedAccount,'regular-only');finish(third);await ready();
     const swappedBindings = [
       account,
@@ -251,41 +264,53 @@ async function test() {
     const beforeReadmission = targetReads;
     const recovered = await submit(priorPause, shared);
     assert(targetReads > beforeReadmission, 'The submit itself must read CPA after external enablement');
-    assert.equal(await el('#target-summary').textContent(), '通过 CPA 原生路由测试');
+    assert.equal(await el('#target-summary').textContent(), '通过 Codex 供应商的 Responses 接口测试');
     finish(recovered);
     await ready();
     await showPolicyRoute({ ...priorPause, runtime_status: 'active' });
     await ready();
     const unavailableRoutes = [
       [{ runtime_status: 'disabled', manual_disabled: true, effective_available: false }, /供应商路由当前仍在 CPA 停用/],
-      [{ effective_available: false }, /原生路由尚未确认/],
+      [{ provider_probe_reason: '无法核实 Codex 配置映射' }, /无法核实 Codex 配置映射/],
+      [{ runtime_status:'disabled', manual_disabled:true, effective_available:false, provider_probe_reason:'无法核实 Codex 配置映射' }, /无法核实 Codex 配置映射/],
+      [{ effective_available: false }, /配置路由尚未确认/],
       [{ runtime_status: 'active', effective_available: false, reasons: ['native_cooldown'] }, /正在 CPA 冷却/],
       [{ runtime_status: 'error', effective_available: false, reasons: ['native_unavailable'] }, /CPA 标记为不可用/],
-      [{ runtime_status: 'unknown', effective_available: false, reasons: ['provider_route_unverified'] }, /原生路由尚未确认/],
+      [{ runtime_status: 'unknown', effective_available: false, reasons: ['provider_route_unverified'] }, /原选供应商或密钥索引已离开当前目录/],
       [{ auth_index: '' }, /原选供应商或密钥索引已离开当前目录/],
-      [{ effective_available: false, reasons: ['identity_conflict'] }, /路由标识不一致/],
+      [{ effective_available: false, reasons: ['identity_conflict'] }, /原选供应商或密钥索引已离开当前目录/],
       [{ models: [], reasons: ['provider_models_unavailable'] }, /暂无已注册模型/],
       [{ models: ['north-second'] }, /没有所选模型 shared-model/],
       [{ retained_pause: true }, /质量暂停/],
     ];
     for (const [patch, message] of unavailableRoutes) {
       await showPolicyRoute({ ...priorPause, ...patch });
-      assert.equal(await el('#run-submit').isEnabled(), patch.manual_disabled === true);
+      assert.equal(await el('#run-submit').isEnabled(), patch.manual_disabled === true && !patch.provider_probe_reason);
       assert.match(await el('#target-summary').textContent(), message);
       assert.equal(posted.length, 5);
     }
+    await select(west);
     targets=[northOne,account,northTwo,{...west,effective_available:false,runtime_status:'unknown',reasons:['provider_route_unverified']}];await refresh();
-    await select(west);assert(await el('#run-submit').isDisabled());
+    assert(await el('#target option:checked').evaluate(option=>option.disabled));assert(await el('#run-submit').isDisabled());
     targets=[account];await refresh();assert(await el('#run-submit').isDisabled());assert.equal(posted.length,5);
-    const namesake = provider('secondary-north','north-01','other-executor',northOne.provider_name,[shared]);
-    const otherGroup = provider('north-lab','lab-01',northOne.provider,'北辰试验组',[shared]);
-    targets=[namesake,account,northOne,northTwo,west,otherGroup];await refresh();
+    const namesake = provider('codex:apikey:000000000007','north-07','codex',northOne.provider_name,[shared]);
+    const otherGroup = provider('codex:apikey:000000000008','lab-01','codex','北辰试验组',[shared]);
+    targets=[namesake,account,northOne,northTwo,west,otherGroup,...unsupported];await refresh();
     const namesakes=await el('#target option').evaluateAll((opts,name)=>opts.filter(o=>o.value && o.textContent.includes(name)).map(o=>({id:o.value,label:o.textContent})),northOne.provider_name);
     assert.equal(namesakes.length,3);
     assert.equal(new Set(namesakes.map(option => option.label)).size,3);
-    assert(namesakes.find(option => option.id===namesake.auth_id).label.includes(namesake.provider));
+    assert(namesakes.find(option => option.id===namesake.auth_id).label.includes(namesake.auth_index));
     await select(namesake);assert.equal(await el('#target').inputValue(),namesake.auth_id);
     await select(otherGroup);assert.equal(await el('#target').inputValue(),otherGroup.auth_id);
+    const legacyRoute = unsupported[0];
+    runs.unshift({ ...first, id: 'historical-non-codex', config: { ...first.config, auth_id: legacyRoute.auth_id,
+      provider: legacyRoute.provider, subject_auth_index: legacyRoute.auth_index, provider_name: '旧兼容供应商' } });
+    await el('[data-manual-view=history]').click();
+    await el('#history-list [data-run="historical-non-codex"]').click();
+    await el('#run-meta .answer-run-supplier').filter({hasText:'旧兼容供应商'}).waitFor();
+    assert((await el('#run-meta .answer-run-supplier').innerText()).includes(legacyRoute.auth_index));
+    assert(await el('#run-rerun').isDisabled(), 'An unsupported historical supplier stays read-only');
+    assert.equal(posted.length,5);
     settingsFail=false;targets=[account,northOne,northTwo,west];await refresh();
     await select(northTwo);await el('#models').selectOption(shared);await ready();
     for(const [width,height] of [[1440,900],[390,844],[320,750]]){

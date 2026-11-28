@@ -24,8 +24,9 @@ import (
 
 // ManagementClient owns one loopback transport and one lifecycle-bound verifier.
 type ManagementClient struct {
-	mu   sync.RWMutex
-	edit sync.Mutex
+	mu           sync.RWMutex
+	edit         sync.Mutex
+	providerEdit sync.Mutex
 	connectionState
 	base   string
 	key    string
@@ -369,6 +370,10 @@ func (h *NativeHost) credentialProfile(ctx context.Context, id, index string) (C
 	if id == "" || index == "" {
 		return empty, runtime.Auth, nil, rejectScope("blocked: credential identity is missing", "identity_missing", "凭证标识或索引缺失，无法读取快照。")
 	}
+	const unsupportedFile = "unsupported: automatic handling requires one identifiable file credential"
+	if familyOfProviderID(id) != "" {
+		return empty, runtime.Auth, nil, rejectScope(unsupportedFile, "provider_route", "供应商配置仅支持通过对应的供应商接口检测。")
+	}
 	if err := h.call(ctx, "host.auth.get_runtime", pluginapi.HostAuthGetRequest{AuthIndex: index}, &runtime); err != nil {
 		return empty, runtime.Auth, nil, rejectScope("blocked: credential no longer exists", "snapshot_unavailable", "CPA 未能按索引返回该凭证的运行信息。")
 	}
@@ -377,14 +382,10 @@ func (h *NativeHost) credentialProfile(ctx context.Context, id, index string) (C
 	if provider == "" {
 		provider = a.Type
 	}
-	const unsupportedFile = "unsupported: automatic handling requires one identifiable file credential"
 	if a.ID != id || a.AuthIndex != index {
 		return empty, a, nil, rejectScope(unsupportedFile, "identity_conflict", "CPA 返回的凭证标识或索引与本轮目标不一致。")
 	}
-	if providerFamily(a.ID, provider) != "" {
-		return empty, a, nil, rejectScope(unsupportedFile, "provider_route", "供应商配置通过 CPA 原生路由检测，不能作为文件凭证处置。")
-	}
-	if a.RuntimeOnly || a.Source != "file" || a.Name == "" || filepath.Base(a.Name) != a.Name || strings.ContainsAny(a.Name, "/\\") || !strings.HasSuffix(strings.ToLower(a.Name), ".json") {
+	if !oauthFileEntry(a) || a.Name == "" || filepath.Base(a.Name) != a.Name || strings.ContainsAny(a.Name, "/\\") || !strings.HasSuffix(strings.ToLower(a.Name), ".json") {
 		return empty, a, nil, rejectScope(unsupportedFile, "unsupported_file", "管理探测需要可单独标识的 JSON 文件凭证。")
 	}
 	if a.UpdatedAt.IsZero() {
@@ -478,6 +479,9 @@ func (h *NativeHost) SetCredentialDisabled(ctx context.Context, expected Credent
 	if expected.ProviderMechanism != "" {
 		return h.setProviderDisabled(ctx, expected, disabled)
 	}
+	if familyOfProviderID(expected.AuthID) != "" {
+		return CredentialSnapshot{}, errCredentialPrecondition
+	}
 	current, err := h.CredentialSnapshot(ctx, expected.AuthID, expected.AuthIndex)
 	if err != nil || !sameSnapshot(current, expected) || current.Disabled == disabled {
 		return CredentialSnapshot{}, errCredentialPrecondition
@@ -529,7 +533,7 @@ func (h *NativeHost) SetCredentialDisabled(ctx context.Context, expected Credent
 
 func (h *NativeHost) DeleteCredential(ctx context.Context, expected CredentialSnapshot) error {
 	if expected.ProviderMechanism != "" || familyOfProviderID(expected.AuthID) != "" {
-		return fmt.Errorf("unsupported: provider configuration cannot be removed")
+		return h.deleteProviderRoute(ctx, expected)
 	}
 	current, err := h.CredentialSnapshot(ctx, expected.AuthID, expected.AuthIndex)
 	if err != nil || !sameSnapshot(current, expected) {
@@ -687,7 +691,7 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 	var terminal ojson.Result
 	var responseID, responseModel string
 	done := false
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event:") {
 			continue

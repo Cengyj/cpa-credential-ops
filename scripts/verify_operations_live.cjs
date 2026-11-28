@@ -30,8 +30,8 @@ async function main() {
     });
     const rows = [run('outside', 'other-rule'), ...Array.from({length: 21}, (_, i) => run('row-' + i))];
     let tokens = 10, hold, failActivity = false, failTargets = false;
-    let target = { auth_id: 'live-target', auth_index: 'live-route', provider: 'openai', provider_name: '合成供应商', is_provider: true,
-      object_type: 'provider', models: ['fixture-reasoner'], manual_disabled: true, runtime_status: 'disabled', effective_available: false,
+    let target = { auth_id: 'codex:apikey:000000000001', auth_index: 'live-route', provider: 'codex', provider_name: '合成供应商', object_type: 'provider', provider_family: 'codex', is_provider: true,
+      models: ['fixture-reasoner'], manual_disabled: true, runtime_status: 'disabled', effective_available: false,
       error_policy_block: { code: 'error_policy_disabled', reason: 'synthetic previous 401' } };
     page.on('pageerror', err => errors.push(err.message));
     await page.route(origin + prefix + '/**', async route => {
@@ -91,7 +91,7 @@ async function main() {
     assert(await el('[data-run=row-0]').evaluate(node => node === document.activeElement));
     const liveEndpoints = [...new Set(reads.slice(start).map(url => url.split('?')[0]))].sort();
     assert.deepEqual(liveEndpoints, ['/metrics', '/rules', '/runs', '/targets']);
-    assert.equal(await el('#target-summary').textContent(), '通过 CPA 原生路由测试');
+    assert.equal(await el('#target-summary').textContent(), '通过 Codex 供应商的 Responses 接口测试');
     assert(await el('#run-submit').isEnabled());
     await el('[data-rule-select=live-rule]').click();
     await displays('#ops-batch-summary', '1–20 / 22');

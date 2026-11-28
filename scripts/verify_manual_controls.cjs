@@ -1,6 +1,7 @@
 // Verify manual request controls with synthetic targets and receipts only.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -22,7 +23,8 @@ async function main() {
     if (out) await fs.mkdir(out, { recursive: true });
     const capture = name => out && page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' });
     const model = 'synthetic-model', prefix = '/v0/management/plugins/model-quality';
-    const provider = id => ({ auth_id: id, auth_index: 'index-' + id, provider: 'openai-compatible-fixture', provider_name: '合成供应商',
+    const routeID = name => 'codex:apikey:' + createHash('sha256').update(name).digest('hex').slice(0,12);
+    const provider = id => ({ auth_id: routeID(id), auth_index: 'index-' + id, provider: 'codex', provider_name: '合成供应商', object_type: 'provider', provider_family: 'codex',
       is_provider: true, type: 'config_api_key', models: [model], runtime_status: 'registered', effective_available: true });
     const definitions = [
       ['registered', { levels: ['low', 'medium', 'high'] }, ['', 'low', 'medium', 'high']],
@@ -34,7 +36,7 @@ async function main() {
       ['future-level-with-budget', { levels: ['future-effort'], min: 128, max: 8192 }, ['']],
     ];
     let targets = [
-      { auth_id: 'account', auth_index: 'account-index', provider: 'codex', email: 'fixture@example.test', models: [model], runtime_status: 'active', effective_available: true },
+      { auth_id: 'account', auth_index: 'account-index', provider: 'codex', object_type: 'oauth', email: 'fixture@example.test', models: [model], runtime_status: 'active', effective_available: true },
       provider('unknown'),
       ...definitions.map(([id, metadata]) => ({ ...provider(id), reasoning: { [model]: metadata } })),
     ];
@@ -65,11 +67,11 @@ async function main() {
     await page.click('[data-page=manual]'); await page.waitForSelector('#target:enabled');
     assert.equal(await page.locator('#manual-kind-credential,#manual-kind-provider,#manual-provider').count(), 0);
     assert(await page.locator('#reasoning').isDisabled());
-    assert.deepEqual(await page.locator('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['OAuth 账户', 'AI 提供商 · 单条路由']);
+    assert.deepEqual(await page.locator('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['OAuth 账户', 'Codex AI 供应商 · 单条路由']);
     assert.equal(await page.locator('#reasoning').evaluate(node => node.tagName), 'SELECT');
     const choices = () => page.locator('#reasoning option').evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node => node.value));
     const effort = () => page.locator('#reasoning').inputValue();
-    const select = id => page.selectOption('#target', id);
+    const select = id => page.selectOption('#target', id === 'account' ? id : routeID(id));
     const choose = async value => { if (await effort() !== value) await page.selectOption('#reasoning', value); };
     const ready = () => page.waitForSelector('#run-submit:enabled');
     const refresh = async () => { await page.click('#refresh'); await page.waitForSelector('#refresh:not([aria-busy=true])'); };
@@ -85,7 +87,7 @@ async function main() {
     await select('unknown');
     assert.equal(await effort(), '');
     assert.deepEqual(await choices(), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
-    assert.match(await page.locator('#reasoning-note').innerText(), /实际支持取决于 CPA 转换和上游/);
+    assert.match(await page.locator('#reasoning-note').innerText(), /所选档位将随请求发给供应商/);
     await ready(); await submit('');
     await choose('high'); await submit('high');
     await capture('unknown-provider-request');
@@ -96,10 +98,10 @@ async function main() {
       assert.equal(await effort(), '');
       assert.equal(await page.locator('#reasoning').isDisabled(), expected.length === 1);
       if (id === 'budget') {
-        assert.match(await page.locator('#reasoning-note').innerText(), /预算范围调整/);
+        assert.match(await page.locator('#reasoning-note').innerText(), /所选思考档位将随请求发给供应商/);
         await choose('max'); await submit('max'); await capture('budget-request-levels');
       }
-      if (id === 'empty-support') assert.match(await page.locator('#reasoning-note').innerText(), /未声明思考档位或预算限制/);
+      if (id === 'empty-support') assert.match(await page.locator('#reasoning-note').innerText(), /所选思考档位将随请求发给供应商/);
       if (id === 'no-thinking') assert.match(await page.locator('#reasoning-note').innerText(), /未提供思考参数/);
       report.push({ kind: id, requestLevels: expected });
     }
@@ -115,7 +117,7 @@ async function main() {
     await page.locator('#reasoning').focus(); await choose('medium');
     assert.equal(await effort(), 'medium', 'The native reasoning selection must update the current request');
     await choose('high');
-    targets = targets.map(target => target.auth_id === 'registered' ? { ...target, reasoning: { [model]: { levels: ['low'] } } } : target);
+    targets = targets.map(target => target.auth_id === routeID('registered') ? { ...target, reasoning: { [model]: { levels: ['low'] } } } : target);
     await refresh();
     assert.deepEqual(await page.locator('#reasoning').evaluate(node => ({ value: node.value, disabled: node.selectedOptions[0]?.disabled, unavailable: node.dataset.unavailable })),
       { value: 'high', disabled: true, unavailable: 'true' });
@@ -128,7 +130,7 @@ async function main() {
     assert.equal(await page.locator('#reasoning-error').count(), 0);
     assert.equal(await page.locator('#reasoning').getAttribute('aria-invalid'), null);
     await select('unknown'); await choose('high');
-    targets = targets.map(target => target.auth_id === 'unknown' ? { ...target, auth_index: 'replacement-index' } : target);
+    targets = targets.map(target => target.auth_id === routeID('unknown') ? { ...target, auth_index: 'replacement-index' } : target);
     const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === prefix + '/targets');
     await page.click('#run-submit'); await (await refreshed).finished(); await page.waitForTimeout(100);
     assert.equal(posted.length, beforeBlocked, 'The preflight must not silently redirect a selected provider to a replacement index');

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
@@ -84,26 +85,13 @@ type providerRoute struct {
 	keys                                                []providerObject
 	familyList                                          []providerObject
 	members                                             []string
+	registeredModels                                    []string
 	mapping                                             map[string]string
 	configModelsKnown, disabled, conflict, missingIndex bool
 	forcePrefix                                         bool
 	probeProblem                                        string
 	globalProxy                                         string
-	groupPosition                                       int
-}
-
-func familyOfProviderID(id string) string {
-	for _, family := range []string{"gemini", "gemini-interactions", "vertex", "claude", "codex", "meta", "xai"} {
-		if result := providerFamily(id, family); result != "" {
-			return result
-		}
-	}
-	if first, ok := strings.CutPrefix(id, "openai-compatibility:"); ok {
-		if i := strings.LastIndexByte(first, ':'); i > 0 {
-			return providerFamily(id, compatibilityExecutor(first[:i]))
-		}
-	}
-	return ""
+	groupPosition, keyPosition                          int
 }
 
 func configText(field any) string {
@@ -343,83 +331,95 @@ func (h *NativeHost) providerDirectory(ctx context.Context) ([]providerRoute, er
 	if h.Management == nil || !h.Management.ready() {
 		return nil, fmt.Errorf("management_session_required: CPA provider directory unavailable")
 	}
-	var all map[string][]providerObject
-	tag, present, err := h.Management.readProviderValue(ctx, providerConfigPath, &all)
+	var groups []providerObject
+	tag, present, err := h.Management.readProviderValue(ctx, providerConfigPath+"/codex", &groups)
 	if err != nil || !present {
 		return nil, err
 	}
-	if all == nil {
-		return nil, fmt.Errorf("management_unavailable: invalid CPA provider directory")
+	out, err := configuredCodexRoutes(groups, tag)
+	if err != nil {
+		return nil, err
+	}
+	var globalProxy string
+	var forcePrefix bool
+	needProxy, needPrefix := false, false
+	for _, r := range out {
+		if strongConfigTag.MatchString(tag) && r.base != "" {
+			needProxy = needProxy || r.proxy == ""
+			needPrefix = needPrefix || r.prefix != ""
+		}
+	}
+	proxyKnown, prefixKnown := true, true
+	if needProxy {
+		v, exists, err := h.Management.readProviderValue(ctx, "/v8/management/config/requests/proxy-url", &globalProxy)
+		proxyKnown = err == nil && (!exists || v == tag)
+	}
+	if needPrefix {
+		v, exists, err := h.Management.readProviderValue(ctx, "/v8/management/config/routing/force-model-prefix", &forcePrefix)
+		prefixKnown = err == nil && (!exists || v == tag)
+	}
+	for i := range out {
+		r := &out[i]
+		r.globalProxy = globalProxy
+		if r.proxy == "" {
+			r.proxy = globalProxy
+			if !proxyKnown {
+				r.probeProblem = "CPA 未能核实提供商使用的代理配置。"
+			}
+		}
+		r.forcePrefix = forcePrefix
+		if r.prefix != "" && !prefixKnown {
+			r.probeProblem = "CPA 未能核实此路由使用的模型前缀。"
+		}
+	}
+	return out, nil
+}
+
+// Keep configuration identity independent of the SDK and global probe settings.
+func configuredCodexRoutes(groups []providerObject, tag string) ([]providerRoute, error) {
+	if groups == nil {
+		return nil, fmt.Errorf("management_unavailable: invalid Codex provider directory")
 	}
 	var out []providerRoute
 	groupCounts, indexCounts, idCounts := map[string]int{}, map[string]int{}, map[string]int{}
-	for _, family := range slices.Sorted(maps.Keys(all)) {
-		groups := all[family]
-		switch family {
-		case "gemini", "interactions", "claude", "codex", "xai", "meta", "vertex", "openai-compatibility":
-		default:
-			continue
+	for position, group := range groups {
+		if !validProviderFields(group) {
+			return nil, fmt.Errorf("management_unavailable: invalid CPA provider group")
 		}
-		if groups == nil {
-			return nil, fmt.Errorf("management_unavailable: invalid CPA provider groups")
+		keys, complete := providerObjects(group["keys"])
+		if !complete {
+			return nil, fmt.Errorf("management_unavailable: invalid CPA provider members")
 		}
-		for position, group := range groups {
-			if !validProviderFields(group) {
-				return nil, fmt.Errorf("management_unavailable: invalid CPA provider group")
+		name := configText(group["name"])
+		if name == "" {
+			name = "codex"
+		}
+		base := configText(group["base-url"])
+		gid := "pg-" + fingerprint([3]string{"codex", strings.ToLower(name), base})[:32]
+		groupCounts[gid]++
+		for keyPosition, key := range keys {
+			if _, hasMemberBase := key["base-url"]; hasMemberBase || !validProviderFields(key) {
+				return nil, fmt.Errorf("management_unavailable: invalid CPA provider member")
 			}
-			keys, complete := providerObjects(group["keys"])
-			_, hasKeys := group["keys"]
-			// Older keyless compatible groups omit the array entirely.
-			if !complete && (family != "openai-compatibility" || hasKeys) {
-				return nil, fmt.Errorf("management_unavailable: invalid CPA provider members")
+			r := providerRoute{family: "codex", name: name, executor: "codex", unit: "route", groupID: gid, etag: tag, base: base, group: group, key: key, keys: keys, familyList: groups, groupPosition: position, keyPosition: keyPosition}
+			r.proxy = configText(r.effective("proxy-url"))
+			r.prefix = strings.Trim(configText(r.effective("prefix")), "/")
+			if strings.Contains(r.prefix, "/") {
+				r.prefix = ""
 			}
-			name := configText(group["name"])
-			if name == "" {
-				name = family
+			r.id, r.index = r.identity()
+			r.members = []string{r.id}
+			published := configText(key["auth_index"])
+			r.missingIndex = published == ""
+			if published != "" {
+				r.index = published
 			}
-			executor, unit := family, "route"
-			if family == "openai-compatibility" {
-				executor, unit = compatibilityExecutor(name), "group"
-			}
-			if family == "interactions" {
-				executor = "gemini-interactions"
-			}
-			base := configText(group["base-url"])
-			gid := "pg-" + fingerprint([3]string{family, strings.ToLower(name), base})[:32]
-			groupCounts[gid]++
-			entries := keys
-			if len(entries) == 0 && family == "openai-compatibility" {
-				entries = []providerObject{nil}
-			}
-			for _, key := range entries {
-				if key != nil && !validProviderFields(key) {
-					return nil, fmt.Errorf("management_unavailable: invalid CPA provider member")
-				}
-				r := providerRoute{family: family, name: name, executor: executor, unit: unit, groupID: gid, etag: tag, base: base, group: group, key: key, keys: keys, familyList: groups, groupPosition: position}
-				r.proxy = configText(r.effective("proxy-url"))
-				r.prefix = strings.Trim(configText(r.effective("prefix")), "/")
-				if strings.Contains(r.prefix, "/") {
-					r.prefix = ""
-				}
-				r.id, r.index = r.identity()
-				source := key
-				if key == nil {
-					source = group
-				}
-				published := configText(source["auth_index"])
-				r.missingIndex = published == ""
-				if published != "" {
-					r.index = published
-				}
-				r.disabled, _ = group["disabled"].(bool)
-				if unit == "route" {
-					r.disabled = r.disabled || hasProviderWildcard(configStrings(r.effective("excluded-models")))
-				}
-				r.computeModels()
-				out = append(out, r)
-				idCounts[r.id]++
-				indexCounts[r.index]++
-			}
+			r.disabled, _ = group["disabled"].(bool)
+			r.disabled = r.disabled || hasProviderWildcard(configStrings(r.effective("excluded-models")))
+			r.computeModels()
+			out = append(out, r)
+			idCounts[r.id]++
+			indexCounts[r.index]++
 		}
 	}
 	type location struct {
@@ -445,66 +445,7 @@ func (h *NativeHost) providerDirectory(ctx context.Context) ([]providerRoute, er
 			r.groupID += groupSuffixes[location{r.family, r.groupPosition}]
 		}
 	}
-	var globalProxy string
-	var forcePrefix bool
-	needProxy, needPrefix := false, false
-	for _, r := range out {
-		if strongConfigTag.MatchString(tag) && r.base != "" {
-			needProxy = needProxy || r.proxy == ""
-			needPrefix = needPrefix || r.prefix != ""
-		}
-	}
-	proxyKnown, prefixKnown := true, true
-	if needProxy {
-		v, exists, err := h.Management.readProviderValue(ctx, "/v8/management/config/requests/proxy-url", &globalProxy)
-		proxyKnown = err == nil && (!exists || v == tag)
-	}
-	if needPrefix {
-		v, exists, err := h.Management.readProviderValue(ctx, "/v8/management/config/routing/force-model-prefix", &forcePrefix)
-		prefixKnown = err == nil && (!exists || v == tag)
-	}
-	groupMembers := map[string][]string{}
-	groupConflicts := map[string]bool{}
-	for _, r := range out {
-		if r.unit == "group" {
-			groupMembers[r.groupID] = append(groupMembers[r.groupID], r.id)
-			groupConflicts[r.groupID] = groupConflicts[r.groupID] || r.conflict
-		}
-	}
-	for _, members := range groupMembers {
-		slices.Sort(members)
-	}
-	for i := range out {
-		r := &out[i]
-		r.globalProxy = globalProxy
-		if r.proxy == "" {
-			r.proxy = globalProxy
-			if !proxyKnown {
-				r.probeProblem = "CPA 未能核实提供商使用的代理配置。"
-			}
-		}
-		r.forcePrefix = forcePrefix
-		if r.prefix != "" && !prefixKnown {
-			r.probeProblem = "CPA 未能核实此路由使用的模型前缀。"
-		}
-		if r.unit == "group" {
-			// The in-memory directory shares an immutable list per group.
-			r.members = groupMembers[r.groupID]
-			r.conflict = groupConflicts[r.groupID]
-		} else {
-			r.members = []string{r.id}
-		}
-	}
 	return out, nil
-}
-
-func (h *NativeHost) configuredTargetForEntry(ctx context.Context, entry pluginapi.HostAuthModels) Target {
-	routes, err := h.providerDirectory(ctx)
-	target := configuredTarget(entry, routesByIndex(routes)[entry.AuthIndex])
-	if err != nil {
-		markProviderDirectoryUnavailable(&target, providerDirectoryFailureReason(err))
-	}
-	return target
 }
 
 func routesByIndex(routes []providerRoute) map[string]providerRoute {
@@ -550,6 +491,7 @@ func (r *providerRoute) computeModels() {
 	list := configList(r.effective("models"))
 	r.configModelsKnown = len(list) > 0
 	r.mapping = make(map[string]string)
+	aliases := make(map[string]string, len(list))
 	for _, m := range list {
 		wire := configText(m["name"])
 		if wire == "" {
@@ -560,24 +502,55 @@ func (r *providerRoute) computeModels() {
 		if alias == "" {
 			alias = wire
 		}
-		if r.family != "openai-compatibility" {
-			excluded := false
-			for _, p := range configStrings(r.effective("excluded-models")) {
-				if strings.TrimSpace(p) != "*" && matchesProviderPattern(alias, p) {
-					excluded = true
-					break
-				}
-			}
-			if excluded {
-				continue
-			}
-		}
-		if previous, exists := r.mapping[alias]; exists && previous != wire {
-			r.mapping[alias] = ""
+		if r.excludesModel(alias) {
 			continue
 		}
+		folded := strings.ToLower(alias)
+		if first, exists := aliases[folded]; exists {
+			if r.mapping[first] != wire {
+				r.mapping[first] = ""
+			}
+			continue
+		}
+		aliases[folded] = alias
 		r.mapping[alias] = wire
 	}
+}
+
+func (r providerRoute) excludesModel(alias string) bool {
+	for _, pattern := range configStrings(r.effective("excluded-models")) {
+		if strings.TrimSpace(pattern) != "*" && matchesProviderPattern(alias, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// An enabled Codex key with no model list uses CPA's registered Codex models
+// under their original names. A disabled route has no catalog to bind here.
+func (r *providerRoute) bindRegisteredModels(models []string) {
+	if r.family != "codex" || r.disabled || !validCatalogModels(models) || len(models) == 0 {
+		return
+	}
+	r.registeredModels = models
+	if len(configList(r.effective("models"))) != 0 {
+		return
+	}
+	r.mapping = make(map[string]string, len(models))
+	for _, model := range models {
+		wire := model
+		if r.prefix != "" {
+			wire = strings.TrimPrefix(model, r.prefix+"/")
+		}
+		if wire != "" && !r.excludesModel(wire) {
+			r.mapping[wire] = wire
+		}
+	}
+	r.configModelsKnown = len(r.mapping) != 0
+}
+
+func (r providerRoute) matchesRegistration(models []string) bool {
+	return validCatalogModels(models) && r.disabled == (len(models) == 0)
 }
 
 func (r providerRoute) models() []string {
@@ -596,14 +569,31 @@ func (r providerRoute) models() []string {
 
 func (r providerRoute) wireModel(model string) string {
 	if r.prefix != "" {
-		model = strings.TrimPrefix(model, r.prefix+"/")
+		wire, prefixed := strings.CutPrefix(model, r.prefix+"/")
+		if r.forcePrefix && !prefixed && model != r.prefix {
+			return ""
+		}
+		model = wire
 	}
 	return r.mapping[model]
 }
 
+func (r providerRoute) probeModel(model string) string {
+	if !r.disabled && !slices.Contains(r.registeredModels, model) {
+		return ""
+	}
+	return r.wireModel(model)
+}
+
 func (r providerRoute) probeReason() string {
+	if r.family != "codex" {
+		return "当前只支持 Codex AI 供应商配置的定向探测。"
+	}
 	if r.probeProblem != "" {
 		return r.probeProblem
+	}
+	if !strongConfigTag.MatchString(r.etag) {
+		return "CPA 未提供可核实的供应商配置版本。"
 	}
 	if _, err := proxyutil.Parse(r.proxy); err != nil {
 		return "无法核实此提供商配置的代理地址。"
@@ -618,11 +608,6 @@ func (r providerRoute) probeReason() string {
 	if !r.configModelsKnown {
 		return "此提供商没有可核实的配置模型映射。"
 	}
-	switch r.family {
-	case "openai-compatibility", "codex", "claude", "gemini", "vertex", "xai", "meta", "interactions":
-	default:
-		return "此提供商的定向探测协议暂不可核实。"
-	}
 	if strings.HasPrefix(configText(r.key["api-key"]), "dca:") {
 		return "此提供商密钥需要 CPA 原生认证。"
 	}
@@ -636,9 +621,13 @@ func (r providerRoute) probeReason() string {
 // persisted group settings or part of a member's configuration fingerprint.
 func withoutProviderIndex(m providerObject) providerObject {
 	out := maps.Clone(m)
-	delete(out, "auth_index")
-	delete(out, "auth-index")
+	stripProviderIndex(out)
 	return out
+}
+
+func stripProviderIndex(m providerObject) {
+	delete(m, "auth_index")
+	delete(m, "auth-index")
 }
 
 func withoutWildcard(patterns []string) []string {
@@ -690,22 +679,32 @@ func (r providerRoute) snapshot() CredentialSnapshot {
 		ProviderExclusionSource: source, Disabled: r.disabled, Fingerprint: fingerprint([]any{content, r.forcePrefix && r.prefix != ""})}
 }
 
+func (s CredentialSnapshot) providerIdentityVersion() string {
+	return fingerprint([2]string{s.ProviderGroupID, s.Fingerprint})
+}
+
 func (h *NativeHost) pinnedConfiguredRoute(ctx context.Context, id, index string) (providerRoute, error) {
+	if familyOfProviderID(id) != "codex" || index == "" {
+		return providerRoute{}, rejectScope("blocked: unsupported provider family or missing index", "provider_route_unverified", "当前只支持可核实索引的 Codex AI 供应商配置。")
+	}
 	routes, err := h.providerDirectory(ctx)
 	if err != nil {
 		return providerRoute{}, err
 	}
 	for _, r := range routes {
-		if r.id != id || r.index != index {
+		if r.family != "codex" || r.id != id || r.index != index {
 			continue
 		}
 		if r.conflict {
 			return providerRoute{}, rejectScope("blocked: ambiguous provider identity", "identity_conflict", "CPA 配置目录内的供应商路由或索引冲突。")
 		}
+		if r.missingIndex {
+			return providerRoute{}, rejectScope("blocked: provider route index unavailable", "provider_route_unverified", "CPA 未发布此 Codex 配置路由的密钥索引。")
+		}
 		if !strongConfigTag.MatchString(r.etag) {
 			return providerRoute{}, rejectScope("blocked: unknown provider revision", "provider_revision_unavailable", "CPA 未提供有效的配置 ETag。")
 		}
-		if err := h.confirmProviderRuntime(ctx, r); err != nil {
+		if err := h.confirmProviderRuntime(ctx, &r); err != nil {
 			return providerRoute{}, err
 		}
 		return r, nil
@@ -713,7 +712,7 @@ func (h *NativeHost) pinnedConfiguredRoute(ctx context.Context, id, index string
 	return providerRoute{}, rejectScope("blocked: provider route unavailable", "provider_route_unverified", "CPA 配置目录中找不到身份和索引一致的目标路由。")
 }
 
-func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r providerRoute) error {
+func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRoute) error {
 	var all pluginapi.HostAuthModelsResponse
 	var files struct {
 		Files []pluginapi.HostAuthFileEntry `json:"files"`
@@ -722,8 +721,14 @@ func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r providerRoute
 		return rejectScope("unavailable: CPA provider origin unavailable", "provider_runtime_unavailable", "无法从 CPA 文件目录确认提供商身份。")
 	}
 	for _, file := range files.Files {
-		if file.Source == "file" && (file.ID == r.id || file.AuthIndex == r.index) {
+		if file.ID != r.id && file.AuthIndex != r.index {
+			continue
+		}
+		if file.Source == "file" || file.ID != r.id || file.AuthIndex != r.index || file.Provider != "" && file.Provider != r.executor {
 			return rejectScope("blocked: provider identity conflict", "identity_conflict", "供应商路由与 CPA 文件凭证的标识发生冲突。")
+		}
+		if !r.disabled && (file.Disabled || file.Unavailable || file.Status != "" && file.Status != "active" || file.NextRetryAfter.After(time.Now())) {
+			return rejectScope("blocked: provider runtime unavailable", "provider_unavailable", "CPA 运行时当前不允许使用这条供应商路由。")
 		}
 	}
 	// An empty successful full catalog establishes absence. Failure to read
@@ -740,11 +745,12 @@ func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r providerRoute
 			return rejectScope("blocked: provider identity conflict", "identity_conflict", "提供商配置与运行时的目标身份或索引冲突。")
 		}
 		count++
-		if !validCatalogModels(entry.Models) || r.disabled && len(entry.Models) > 0 || !r.disabled && len(entry.Models) == 0 {
+		if !r.matchesRegistration(entry.Models) {
 			return rejectScope("blocked: CPA provider runtime pending", "provider_runtime_pending", "CPA 配置与运行时模型目录尚未同步。")
 		}
+		r.bindRegisteredModels(entry.Models)
 	}
-	if !r.disabled && count != 1 || r.unit == "route" && count != 1 {
+	if count != 1 {
 		return rejectScope("blocked: CPA provider runtime pending", "provider_runtime_pending", "CPA 未注册所选路由，无法确认启停状态。")
 	}
 	return nil

@@ -2,14 +2,17 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
+import shutil
 import zipfile
 
 ROOT = Path('/src')
 OUT = Path('/out')
 OUT.mkdir()
 ARCH = subprocess.check_output(['go', 'env', 'GOARCH'], text=True).strip()
+HOST_BUILD = json.loads((ROOT / 'host-build.json').read_text())
 
 
 def run(args, cwd=None):
@@ -35,11 +38,16 @@ archive = OUT / f'model-quality-v{builder.PLUGIN_VERSION}-linux-{ARCH}.zip'
 with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as package:
     package.write(library, library.name)
 checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (library, archive)}
+shutil.copy2(ROOT / 'build-inputs.json', OUT / 'build-inputs.json')
 (OUT / 'SHA256SUMS').write_text(''.join(f'{value}  {name}\n' for name, value in checksums.items()))
 (OUT / 'build-manifest.json').write_text(json.dumps({
-    'host_version': '8.0.76', 'plugin_version': builder.PLUGIN_VERSION, 'runtime_version': builder.RUNTIME_VERSION,
+    'host_version': HOST_BUILD['version'], 'host_source': HOST_BUILD,
+    'plugin_version': builder.PLUGIN_VERSION, 'runtime_version': builder.RUNTIME_VERSION,
     'platform': 'linux', 'arch': ARCH, 'embedded_archive_sha256': checksum,
+    'embedded_login_runtime': True, 'release_build': True,
+    'input_manifest_sha256': hashlib.sha256((OUT / 'build-inputs.json').read_bytes()).hexdigest(),
     'go_version': subprocess.check_output(['go', 'version'], text=True).strip(),
+    'dependency_source': os.environ.get('GOPROXY', ''), 'checksum_database': os.environ.get('GOSUMDB', ''),
     'checksums': checksums,
     'ui_version': json.loads((ROOT / 'plugin/ui/index.html').read_text().split('<script type="application/json" id="build-info">', 1)[1].split('</script>', 1)[0])['ui_version'],
     'ui_source_sha256': {name: hashlib.sha256((ROOT / 'plugin/ui' / name).read_bytes()).hexdigest() for name in json.loads((ROOT / 'plugin/ui/public_assets.json').read_text())},

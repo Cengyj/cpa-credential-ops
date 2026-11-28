@@ -1,6 +1,10 @@
-FROM golang:1.26-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build-base
+ARG GO_IMAGE=golang:1.26-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+FROM ${GO_IMAGE} AS build-base
 ENV CGO_ENABLED=1 GOARM64=v8.0
 WORKDIR /src
+
+# An optional named build context supplies an already verified Go download cache.
+FROM scratch AS module-downloads
 
 FROM build-base AS host-build
 COPY host/ /src/host/
@@ -24,8 +28,13 @@ COPY plugin/ /src/plugin/
 COPY login-runtime-go/ /src/login-runtime-go/
 COPY scripts/build_official_plugin.py /src/scripts/build_official_plugin.py
 COPY build_plugin.py /src/build_plugin.py
+COPY host-build.json /src/host-build.json
+COPY build-inputs.json /src/build-inputs.json
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    python3 /src/build_plugin.py
+    --mount=type=bind,from=module-downloads,target=/offline,readonly \
+    GOPROXY="$GOPROXY" GOSUMDB="$GOSUMDB" python3 /src/build_plugin.py
 
 FROM scratch AS plugin-artifacts
 COPY --from=plugin-build /out/ /

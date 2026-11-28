@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { auditLabel, credentialBlock, frozenRunIdentity, previewLimit, previewSource, providerRouteReady, questionTestSelection, reasonLabel, renderHistoryResult, renderQualityDetail, renderQualityRuns, renderRuleActivityContext, renderRuleRows, renderRunEvidence, renderSampleEvidence, ruleScopeDescription, statusTag, verdictTag } from '../plugin/ui/view.js';
+import { auditLabel, credentialBlock, frozenRunIdentity, previewLimit, previewSource, providerRouteReady, questionTestSelection, reasonLabel, renderHistoryResult, renderQualityDetail, renderQualityRuns, renderRuleActivityContext, renderRuleRows, renderRunEvidence, renderSampleEvidence, ruleScopeDescription, ruleTargetType, statusTag, verdictTag } from '../plugin/ui/view.js';
 
 const question = { id: 'logic-candy', title: '糖果逻辑测试', kind: 'logic', answer: '21', prompt: 'Only this exact prompt owns the reference answer.', version: 'v1' };
 assert.deepEqual(questionTestSelection(question, question.prompt), { question_id: 'logic-candy' });
@@ -9,17 +9,29 @@ for (const prompt of [`${question.prompt} `, question.prompt.replace('exact', 'c
 assert.deepEqual(questionTestSelection(undefined, 'My question'), { question_id: 'custom', prompt: 'My question' });
 
 const fixedRule = { target_scope: 'single', object_types: ['oauth','provider'], target_object_type: 'provider', target_auth_index: 'saved-index',
-  auth_id: 'saved-id', provider: 'codex' };
-const fixedRoute = { auth_id: 'saved-id', provider: 'codex', auth_index: 'saved-index', object_type: 'provider', is_provider: true, provider_name: '原供应商' };
-const replacingFile = { ...fixedRoute, object_type: 'oauth', is_provider: false, email: 'replacement@example.test' };
+  auth_id: 'codex:apikey:000000000001-2', provider: 'codex' };
+const fixedRoute = { auth_id: fixedRule.auth_id, provider: 'codex', auth_index: 'saved-index', object_type: 'provider', is_provider: true, provider_family: 'codex', provider_name: '原供应商' };
+const replacingFile = { auth_id: fixedRule.auth_id, provider: 'codex', auth_index: 'saved-index', object_type: 'oauth', email: 'replacement@example.test' };
+assert.equal(ruleTargetType({ ...replacingFile, auth_id: 'saved-file.json' }), 'oauth');
+assert.equal(ruleTargetType(fixedRoute), 'provider');
+for (const unverified of [
+  replacingFile, { ...fixedRoute, auth_id: 'claude:apikey:000000000001' }, { ...fixedRoute, auth_id: 'file.json' },
+  { ...fixedRoute, auth_id: 'openai-compatibility:codex:000000000001' }, { ...fixedRoute, auth_id: 'codex:apikey:000000000001-0' },
+  { ...replacingFile, object_type: 'unknown' }, { ...replacingFile, object_type: undefined },
+  { ...replacingFile, type: 'config_api_key' }, { ...replacingFile, auth_index: '' },
+  { ...fixedRoute, provider_family: 'openai-compatibility', provider_name: 'Codex' },
+  { ...fixedRoute, provider_family: 'claude' }, { ...fixedRoute, provider_family: undefined },
+  { ...fixedRoute, object_type: 'oauth' }, { ...fixedRoute, reasons: ['identity_conflict'] },
+  { ...fixedRoute, reasons: ['provider_route_unverified'] }, { ...fixedRoute, provider: 'other' },
+]) assert.equal(ruleTargetType(unverified), 'unknown');
 assert.match(ruleScopeDescription(fixedRule, [fixedRoute]), /原供应商/);
 for (const directory of [[replacingFile], [], [{ ...fixedRoute, auth_index: 'new-index', provider_name: '替换名称' }]]) {
   const label = ruleScopeDescription(fixedRule, directory);
-  assert.match(label, /供应商路由.*saved-id.*saved-index.*原绑定待核实/);
+  assert(label.includes(fixedRule.auth_id)); assert.match(label, /供应商路由.*saved-index.*原绑定待核实/);
   assert.doesNotMatch(label, /replacement@example|替换名称/);
 }
 const oldUnclassified = { ...fixedRule, target_object_type: '' };
-assert.match(ruleScopeDescription(oldUnclassified, []), /对象.*saved-id.*原绑定待核实/);
+assert.match(ruleScopeDescription(oldUnclassified, []), /对象.*原绑定待核实/);
 
 const waitingTimer = { id: 'fixture-rule', name: 'fixture', enabled: true, scheduling_enabled: true, timer_active: true,
   timer_wait_reason: '部分对象等待管理目录。', next_run_local: '2026-11-22T08:00:00+08:00', pending_schedule: { due: '2026-11-21T00:00:00Z' } };
@@ -51,16 +63,24 @@ assert.equal(credentialBlock(config, [{ ...external, error_policy_block: null }]
 assert.equal(credentialBlock({ control_auth_id: external.auth_id }, [external], manual), '');
 assert.equal(credentialBlock({ judge: { mode: 'llm', auth_id: external.auth_id } }, [external], manual), '');
 assert.equal(credentialBlock(config, [external]), '');
-const registered = { ...external, is_provider: true, provider: 'openai', auth_index: 'provider-route', runtime_status: 'registered' };
+const registered = { ...external, auth_id: fixedRoute.auth_id, is_provider: true, provider: 'codex', provider_family: 'codex', object_type: 'provider', auth_index: 'provider-route', runtime_status: 'registered' };
+const providerConfig = { ...config, auth_id: registered.auth_id };
 assert(providerRouteReady(registered));
-assert.equal(credentialBlock(config, [registered], manual), '');
+assert.equal(credentialBlock(providerConfig, [registered], manual), '');
 assert.equal(credentialBlock({ control_auth_id: registered.auth_id }, [registered]), '');
+const probeReason = 'CPA 未提供可核实的供应商配置版本。';
+for (const manual_disabled of [false, true]) {
+  const blockedRoute = { ...registered, provider_probe_reason: probeReason, manual_disabled };
+  assert.equal(ruleTargetType(blockedRoute), 'provider');
+  assert.equal(providerRouteReady(blockedRoute), false);
+  assert.equal(credentialBlock(providerConfig, [blockedRoute], manual), probeReason);
+}
 assert.equal(providerRouteReady(undefined), false);
 for (const patch of [{ manual_disabled: true }, { runtime_status: 'disabled' }, { effective_available: false }, { retained_pause: true }]) {
   assert.equal(providerRouteReady({ ...registered, ...patch }), false);
-  assert.notEqual(credentialBlock(config, [{ ...registered, ...patch }], manual), '');
+  assert.notEqual(credentialBlock(providerConfig, [{ ...registered, ...patch }], manual), '');
 }
-assert.notEqual(credentialBlock(config, [{ ...registered, credential_handling: 'attention' }], manual), '');
+assert.notEqual(credentialBlock(providerConfig, [{ ...registered, credential_handling: 'attention' }], manual), '');
 assert.equal(credentialBlock(config, [{ ...external, handling_state_reason: 'CPA 管理连接不可用' }], manual), 'CPA 管理连接不可用');
 const disposition = { action_id: 'fake-action', auth_id: 'fake-current', state: 'disabled', rule_id: 'answer-rule', answer_owner_rule_id: 'answer-rule',
   error_source: { rule_id: 'error-rule', condition: 'unauthorized', model: 'example-model' } };

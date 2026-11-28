@@ -574,7 +574,7 @@ func TestSnapshotsDetachNestedRunAndRuleState(t *testing.T) {
 	}
 }
 
-func TestRuleDeletionAndAuditShareOneTransaction(t *testing.T) {
+func TestRuleDeletionErasesOwnedAuditAtomically(t *testing.T) {
 	en, _, owner := manualOnlyFixture(t)
 	if err := en.DeleteRule(context.Background(), owner.ID, owner.Revision); err != nil {
 		t.Fatal(err)
@@ -589,8 +589,8 @@ func TestRuleDeletionAndAuditShareOneTransaction(t *testing.T) {
 			found = true
 		}
 	}
-	if !found || en.rules[owner.ID] != nil {
-		t.Fatal("deletion missing its audit")
+	if found || en.rules[owner.ID] != nil {
+		t.Fatal("deletion retained its business audit")
 	}
 	second, err := en.SaveRule(context.Background(), Rule{RunConfig: lifeConfig(), Enabled: true}, false)
 	if err != nil {

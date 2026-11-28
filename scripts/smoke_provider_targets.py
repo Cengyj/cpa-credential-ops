@@ -1,6 +1,5 @@
 """Check configured-provider selection through an isolated, unmodified CPA."""
 import http.client
-import difflib
 import threading
 import hashlib
 import json
@@ -8,9 +7,11 @@ import shutil
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 
 MODEL = 'fixture-shared-alias'
+MIXED_MODELS = ('gpt-6.1-sol', 'gpt-6-astra', 'gpt-5.5', 'gpt-6.2-sol')
 ANSWERS = {'alpha-1': '11', 'alpha-2': '21', 'beta-1': '31'}
 PELICAN_HTML = '''<!doctype html>
 <html lang="en">
@@ -87,34 +88,51 @@ class ProviderFixture:
         self.calls_path = root / 'provider-calls.jsonl'
         self.calls_path.touch()
         shutil.copyfile(__file__, root / 'provider-fixture.py')
-        auth = {'type': 'codex', 'email': 'ordinary@example.test', 'account_id': 'fixture-file',
-                'access_token': 'fixture-file-only', 'expired': '2099-01-01T00:00:00Z'}
+        auth = {'type': 'codex', 'email': 'ordinary@example.test', 'account_id': 'fixture-file', 'disabled': False,
+                'access_token': 'fixture-file-only', 'base_url': 'http://127.0.0.1:18887/oauth/v1', 'expired': '2099-01-01T00:00:00Z'}
         (root / 'auths/ordinary.json').write_text(json.dumps(auth))
+        kimi = {'type':'kimi', 'email':'second@example.test', 'access_token':'fixture-file-kimi', 'disabled':False,
+                'base_url':'http://127.0.0.1:18887/kimi'}
+        (root / 'auths/second.json').write_text(json.dumps(kimi))
         self.credential_hashes = self.file_hashes()
+        self.initial_files = {name: json.loads((root / 'auths' / name).read_text()) for name in self.credential_hashes}
         config['api-keys'] = {
-            'openai-compatibility': [
+            'codex': [
                 {'name': name, 'base-url': f'http://127.0.0.1:18887/{name}/v1',
                  'headers': {'X-Fixture-Channel': f'channel-{name}'},
                  'models': [{'name': f'{name}-wire-model', 'alias': MODEL,
                              **({'thinking': {'levels': ['low', 'medium', 'high', 'xhigh', 'max']}} if name == 'alpha' else {})},
-                            {'name': f'{name}-business', 'alias': f'{name}-business'}],
+                            {'name': f'{name}-business', 'alias': f'{name}-business'}] +
+                           [{'name': f'{name}-mixed-{i}', 'alias': alias} for i, alias in enumerate(MIXED_MODELS)],
                  'keys': [{'api-key': 'fixture-key-' + key} for key in ANSWERS if key.startswith(name + '-')]}
                 for name in ('alpha', 'beta')
             ],
-            'codex': [{'base-url': 'http://127.0.0.1:18887/codex/v1',
-                       'models': [{'name': 'fixture-codex-only', 'alias': 'fixture-codex-only'}],
-                       'keys': [{'api-key': 'fixture-key-codex'}]}],
+            'openai-compatibility': [{'name': 'Codex', 'base-url': 'http://127.0.0.1:18887/compat/v1',
+                       'models': [{'name': 'compat-wire', 'alias': MODEL}], 'keys': [{'api-key': 'fixture-key-compat'}]}],
+            'claude': [{'name': 'Other family', 'base-url': 'http://127.0.0.1:18887/claude',
+                       'models': [{'name': 'claude-wire', 'alias': MODEL}], 'keys': [{'api-key': 'fixture-key-claude'}]}],
         }
-        self.rule = None
-        self.checks = []
         self.manual_runs = {}
         self.manual_history = {}
         self.long_streams = []
         self.results = []
         self.batches = []
+        self.rejected_bindings = 0
 
     def file_hashes(self):
         return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (self.root / 'auths').glob('*.json')}
+
+    def check_files(self):
+        current = self.file_hashes()
+        if current != self.credential_hashes:
+            changes = {}
+            for name in set(current) | set(self.credential_hashes):
+                if current.get(name) == self.credential_hashes.get(name):
+                    continue
+                before = self.initial_files.get(name, {})
+                after = json.loads((self.root / 'auths' / name).read_text()) if name in current else {}
+                changes[name] = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+            raise AssertionError(('Synthetic credential files changed', changes))
 
     def calls(self):
         return [json.loads(line) for line in self.calls_path.read_text().splitlines()]
@@ -132,68 +150,57 @@ class ProviderFixture:
                 return json.loads(data)
 
             targets = fetch(prefix + '/targets')['items']
-            assert len(targets) == 5
-            file, = [t for t in targets if not t.get('is_provider')]
+            files = {t['provider']: t for t in targets if t.get('object_type') == 'oauth'}
+            assert set(files) == {'codex', 'kimi'}
+            file = files['codex']
             assert (file['auth_id'], file['provider']) == ('ordinary.json', 'codex')
-            assert file['effective_available'] and file['runtime_status'] == 'active'
+            assert file['effective_available'] and file['runtime_status'] == 'active' and file['models']
             configured = [t for t in targets if t.get('is_provider')]
-            for target in configured:
-                assert target['provider_name']
-                if phase == 'restart' and target['provider_name'] == 'alpha':
-                    assert target['runtime_status'] == 'disabled' and target['manual_disabled'] and not target['effective_available'], target
-                else:
-                    assert target['runtime_status'] == 'registered' and target['effective_available'], target
-            codex, = [t for t in configured if t['provider'] == file['provider']]
-            assert codex['auth_id'] != file['auth_id'] and 'fixture-codex-only' in codex['models']
+            assert len(configured) == len(ANSWERS) and len(targets) == len(configured) + len(files)
+            assert all(t['object_type'] == 'provider' and t['provider_family'] == t['provider'] == 'codex' for t in configured)
+            assert not any(f'fixture-key-{suffix}' in json.dumps(targets) for suffix in [*ANSWERS, 'compat', 'claude'])
             full_config = fetch('/v8/management/config/api-keys')
-            routes_digest = hashlib.sha256(json.dumps(full_config, sort_keys=True).encode()).hexdigest()
             by_index = {t['auth_index']: t for t in configured}
             routes = {}
-            for group in full_config['openai-compatibility']:
+            for group in full_config['codex']:
                 for key in group['keys']:
                     suffix = key['api-key'].removeprefix('fixture-key-')
-                    if 'auth_index' in key:
-                        t = by_index[key['auth_index']]
-                    else:
-                        assert phase == 'restart' and group['name'] == 'alpha' and group.get('disabled'), (phase, group['name'], suffix)
-                        # CPA omits runtime-only index decoration for disabled
-                        # compatible groups. Verify the exact identity recorded
-                        # before this fixture disabled the same unchanged key.
-                        previous = self.routes[suffix]
-                        t = by_index[previous['auth_index']]
-                        assert t['auth_id'] == previous['auth_id'] and t['provider_group_id'] == previous['provider_group_id']
-                    assert t['provider_name'] == group['name'] and MODEL in t['models']
-                    expected_levels = ['low', 'medium', 'high', 'xhigh', 'max'] if group['name'] == 'alpha' else ['low', 'medium', 'high']
-                    assert t['reasoning'][MODEL]['levels'] == expected_levels, (group['name'], t.get('reasoning'))
-                    routes[suffix] = t
+                    target = by_index[key['auth_index']]
+                    assert target['provider_name'] == group['name'] and target['provider_disable_unit'] == 'route' and MODEL in target['models']
+                    routes[suffix] = target
             assert set(routes) == set(ANSWERS)
-            assert not any(f'fixture-key-{suffix}' in json.dumps(targets) for suffix in [*ANSWERS, 'codex'])
+
+            def entries(name):
+                path = self.root / name
+                return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+            def finished(run_id):
+                until = time.monotonic() + 25
+                while time.monotonic() < until:
+                    row = fetch(prefix + '/runs/detail?id=' + run_id)
+                    if row['status'] not in ('queued', 'running', 'cancelling'):
+                        return row
+                    time.sleep(.1)
+                raise AssertionError('Synthetic run did not finish')
 
             def check_manual_run(key, question_id='logic-candy'):
                 source, target, before = 'manual_test', routes[key], len(self.calls())
                 long_html = question_id == 'visual-pelican-html'
                 expected_answer = PELICAN_HTML if long_html else ANSWERS[key]
-                if long_html:
-                    before_writes = len(config_writes())
-                    before_config = fetch('/v8/management/config/api-keys')
-                effort = 'max' if phase == 'restart' else 'high' if key.startswith('alpha-') else 'low'
+                effort = 'max' if phase == 'restart' else 'high'
+                accesses = entries('credential-access.jsonl')
                 receipt = request('/runs', {'auth_id': target['auth_id'], 'provider': target['provider'], 'models': [MODEL],
+                                            'expected_object_type': 'provider', 'expected_auth_index': target['auth_index'],
                                             'samples': 1, 'question_id': question_id, 'judge': {'mode': 'manual'},
                                             'parameters': {'stream': True, 'reasoning_effort': effort}})
-                deadline = time.monotonic() + 20
-                while True:
-                    run = fetch(prefix + '/runs/detail?id=' + receipt['run_id'])
-                    if run['status'] not in ('queued', 'running', 'cancelling'):
-                        break
-                    if time.monotonic() >= deadline:
-                        raise AssertionError('Provider test did not finish')
-                    time.sleep(.1)
+                run = finished(receipt['run_id'])
+                assert entries('credential-access.jsonl') == accesses, 'Provider manual test touched a file credential endpoint'
                 assert run['status'] == 'completed' and run['source'] == source, (run['status'], run.get('error'), run.get('block_reason'))
                 sample, = run['samples']
                 channel = key.split('-')[0]
                 call, = self.calls()[before:]
                 stream_fields = {'answer_bytes', 'answer_sha256', 'wire_bytes', 'sse_frames'} if long_html else set()
-                assert {k: v for k, v in call.items() if k not in stream_fields} == {'key': key, 'path': f'/{channel}/v1/chat/completions', 'model': channel + '-wire-model',
+                assert {k: v for k, v in call.items() if k not in stream_fields} == {'key': key, 'path': f'/{channel}/v1/responses', 'model': channel + '-wire-model',
                                 'channel_header': 'channel-' + channel, 'stream': source == 'manual_test',
                                 'reasoning_effort': effort}, (target['auth_id'], call)
                 if long_html:
@@ -201,10 +208,11 @@ class ProviderFixture:
                     assert call['answer_bytes'] == len(expected_answer.encode())
                     assert call['answer_sha256'] == hashlib.sha256(expected_answer.encode()).hexdigest()
                     assert call['wire_bytes'] > 256 * 1024 and call['sse_frames'] == len(expected_answer) + 2, call
-                    assert sample['evidence']['path'] == 'provider_native_probe', sample['evidence']
+                    assert sample['evidence']['path'] == 'provider_config_probe', sample['evidence']
                     assert run['action_status'] == 'not_applicable' and not run.get('credential_action'), run
-                    assert len(config_writes()) == before_writes and fetch('/v8/management/config/api-keys') == before_config
-                    assert self.file_hashes() == self.credential_hashes and len(self.calls()) == before + 1
+                    assert not entries('config-writes.jsonl') and fetch('/v8/management/config/api-keys') == full_config
+                    self.check_files()
+                    assert len(self.calls()) == before + 1
                 assert sample['execution_status'] == 'completed' and sample['output'].encode() == expected_answer.encode(), {
                     'question_id': question_id, 'execution_status': sample['execution_status'], 'error': sample.get('error'),
                     'reason': sample.get('reason'), 'output_bytes': len(sample['output'].encode()),
@@ -221,184 +229,109 @@ class ProviderFixture:
                                                'subject_auth_index': target['auth_index']}
                 self.results.append({'phase': phase, 'source': source, **call})
 
-            def config_writes():
-                path = self.root / 'config-writes.jsonl'
-                return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+            def rule(**scope):
+                return dict(name='Synthetic routing check', target_scope='all_enabled', enabled=True, object_types=['provider'],
+                            models=[MODEL], question_id='logic-candy', samples=1, action='observe_only') | scope
 
-            group = routes['alpha-1']['provider_group_id']
-            def body(**overrides):
-                return dict({'name': 'group test', 'enabled': True, 'object_types': ['provider'],
-                        'target_scope': 'single', 'target_group': group, 'models': [MODEL], 'samples': 1,
-                        'question_id': 'logic-candy', 'action': 'disable_credential', 'auto_restore': True},
-                        **overrides)
-
-            def dispatch(saved, *, calls, writes, conflict=False):
-                start, initial_writes = len(self.calls()), len(config_writes())
+            def run_rule(draft, expect_routes, omitted=()):
+                start = len(self.calls())
+                before = entries('credential-access.jsonl')
+                saved = request('/rules', draft)
                 receipt = request('/rules/run', {'id': saved['id'], 'revision': saved['revision']})
-                assert receipt.get('scope_batch_id') or receipt.get('run_id'), receipt
-                url = ('/runs?scope_batch_id=' + receipt['scope_batch_id']) if receipt.get('scope_batch_id') else None
-                end = time.monotonic() + 25
-                while time.monotonic() < end:
-                    rows = fetch(prefix + url)['items'] if url else [fetch(prefix + '/runs/detail?id=' + receipt['run_id'])]
-                    if rows and all(r.get('completed_at') for r in rows) and len(config_writes()) >= initial_writes + writes and not any(r['action_status'].endswith('_pending') for r in rows):
-                        break
-                    time.sleep(.1)
-                actual_calls = self.calls()[start:]
-                assert sorted(x['key'] for x in actual_calls) == sorted(calls), (actual_calls, [(r['status'],r['action_status'],r.get('error'),r.get('skip_detail'), r.get('preflight_detail')) for r in rows])
-                actual_writes = config_writes()[initial_writes:]
-                assert len(actual_writes) == writes and all(x['conditional'] and x['status'] == (412 if conflict else 200) for x in actual_writes), (actual_writes, [(r['config']['auth_id'],r['action_status']) for r in rows])
-                return rows, receipt
-
-            def business_models():
-                status, reply = get('/v1/models')
-                assert status == 200, status
-                return {m['id'] for m in json.loads(reply)['data']}
-
-            def operator_state(disabled):
-                groups = fetch('/v8/management/config/api-keys/openai-compatibility')
-                next(g for g in groups if g['name'] == 'alpha')['disabled'] = disabled
-                status, _ = get('/v8/management/config/api-keys/openai-compatibility', True, groups, method='PUT')
-                assert status == 200
-                deadline = time.monotonic() + 8
-                while ('alpha-business' in business_models()) == disabled:
-                    if time.monotonic() >= deadline:
-                        raise AssertionError('CPA business route did not reflect operator change')
-                    time.sleep(.1)
-
-            def read_group():
-                return next(g for g in fetch('/v8/management/config/api-keys')['openai-compatibility'] if g['name'] == 'alpha')
+                if receipt.get('scope_batch_id'):
+                    rows = fetch(prefix + '/runs?scope_batch_id=' + receipt['scope_batch_id'])['items']
+                    rows = [finished(row['id']) for row in rows]
+                else:
+                    rows = [finished(receipt['run_id'])]
+                calls = self.calls()[start:]
+                assert sorted(call['key'] for call in calls) == sorted(expect_routes), (calls, [(r['status'], r.get('error')) for r in rows])
+                skipped = [r for r in rows if r['config']['auth_id'] in omitted]
+                assert {r['config']['auth_id'] for r in skipped} == set(omitted), (omitted, rows)
+                assert all(r.get('skip_detail') or r.get('preflight_detail') or r.get('block_reason') for r in skipped)
+                executed = [r for r in rows if r not in skipped]
+                assert len(executed) == len(expect_routes) and all(r['status'] == 'completed' for r in executed)
+                paths = [r['samples'][0]['evidence']['path'] for r in executed]
+                accesses = entries('credential-access.jsonl')[len(before):]
+                if 'oauth' in expect_routes:
+                    probes = [a for a in accesses if a['path'] == '/v8/management/requests/api-call']
+                    assert [a['auth_index'] for a in probes] == [file['auth_index']], accesses
+                    for row in executed:
+                        expected = 'cpa_management_probe' if row['config']['auth_id'] == file['auth_id'] else 'provider_config_probe'
+                        assert row['samples'][0]['evidence']['path'] == expected
+                else:
+                    assert set(paths) == {'provider_config_probe'} and not accesses, (paths, accesses)
+                self.batches.append({'calls': expect_routes, 'paths': paths, 'skipped':list(omitted), 'credential_accesses': accesses})
 
             if phase == 'load':
-                self.routes = routes
-                self.routes_digest = routes_digest
-                for objects, counts in [(['oauth'],(1,0)), (['provider'],(0,4)), (['oauth','provider'],(1,4))]:
-                    preview = request('/rules/scope-preview', body(object_types=objects, target_scope='all_enabled', target_group='', action='observe_only', auto_restore=False))
-                    assert preview['verified'] and (preview['candidates']['oauth'],preview['candidates']['provider']) == counts, preview
-                blocked = request('/rules', body(auto_restore=False))
-                self.rule = request('/rules', body(name='authorized alpha', target_scope='all_enabled', target_group='', authorized_groups=[group]))
-                assert not self.calls() and not config_writes()
+                for kinds, counts in [(['oauth'], (2, 0)), (['provider'], (0, 3)), (['oauth', 'provider'], (2, 3))]:
+                    preview = request('/rules/scope-preview', rule(object_types=kinds))
+                    assert preview['verified'] and (preview['candidates']['oauth'], preview['candidates']['provider']) == counts, preview
+                before = self.calls()
+                invalid = []
+                for family, kind, provider in [('openai-compatibility','openai-compatibility:codex','openai-compatible-codex'),('claude','claude:apikey','claude')]:
+                    group, = full_config[family]
+                    key, = group['keys']
+                    parts = [kind, key['api-key'], group['base-url'], '']
+                    if family == 'claude':
+                        parts.extend(['',''])
+                    expected_id = kind + ':' + hashlib.sha256(chr(0).join(parts).encode()).hexdigest()[:12]
+                    invalid.append((expected_id, key['auth_index'], provider, 'provider'))
+                    if family == 'openai-compatibility':
+                        invalid.append((expected_id, key['auth_index'], 'codex', 'provider'))
+                exact = routes['alpha-2']
+                invalid.extend([(exact['auth_id'], file['auth_index'], 'codex', 'provider'),
+                                (exact['auth_id'], exact['auth_index'], 'codex', 'oauth'),
+                                (file['auth_id'], file['auth_index'], 'codex', 'provider')])
+                for auth_id, index, provider, kind in invalid:
+                    model = file['models'][0] if auth_id == file['auth_id'] else MODEL
+                    subject = {'auth_id': auth_id, 'provider': provider, 'models': [model], 'samples': 1, 'question_id': 'logic-candy'}
+                    request('/runs', dict(subject, expected_object_type=kind, expected_auth_index=index),
+                            expected=(400, 404, 409, 422))
+                    if auth_id.startswith(('openai-compatibility:', 'claude:apikey:')):
+                        request('/runs', subject, expected=(400, 404, 409, 422))
+                    request('/rules', rule(**subject, target_scope='single', target_auth_index=index,
+                                          expected_target_object_type=kind, object_types=[kind]), expected=(400, 404, 409, 422))
+                assert self.calls() == before and not entries('config-writes.jsonl')
+                self.rejected_bindings = len(invalid)
                 for key in ('alpha-2', 'beta-1'):
                     check_manual_run(key)
                 check_manual_run('alpha-2', 'visual-pelican-html')
-                self.checks.append('manual visual HTML preserved every byte across more than 256 KiB of SSE framing with one native call and no handling')
-                rows, _ = dispatch(blocked, calls=['alpha-1','alpha-2'], writes=0)
-                assert not read_group().get('disabled')
-                self.checks.append('two group members tested with zero writes before explicit group permission')
-                rows, _ = dispatch(self.rule, calls=['alpha-1','alpha-2','beta-1'], writes=1)
-                assert read_group()['disabled'] and 'alpha-business' not in business_models() and 'beta-business' in business_models()
-                self.checks.append('one wrong route disabled the complete group after all its answers')
-                disabled = [t for t in fetch(prefix + '/targets')['items'] if t.get('provider_group_id') == group]
-                assert len(disabled) == 2 and all(t['manual_disabled'] for t in disabled)
-                preview = request('/rules/scope-preview', self.rule)
-                assert preview['recovery_count'] == 2, (preview, [(t['auth_id'],t.get('credential_handling'),t['auth_index']) for t in disabled], [(r['config']['auth_id'],r['action_status']) for r in rows], [a for a in fetch(prefix + '/history')['items'] if 'uncertain' in str(a)])
-                rows, receipt = dispatch(self.rule, calls=['alpha-1','alpha-2','beta-1'], writes=0)
-                assert receipt['recovery_count'] == 2 and read_group()['disabled']
-                assert any(s['evidence']['path'] == 'provider_config_probe' for r in rows for s in r['samples'])
-                self.checks.append('single passing key left disabled group unchanged; both keys probed while disabled')
-                (self.root/'all-alpha-pass').touch()
-                rows, _ = dispatch(self.rule, calls=['alpha-1','alpha-2','beta-1'], writes=1)
-                assert not read_group().get('disabled')
-                self.checks.append('all keys passed and one conditional write restored the group')
-                assert {'alpha-business','beta-business'} <= business_models()
-
-                all_objects = request('/rules', body(name='manually disabled', target_scope='all_credentials', target_group='', authorized_groups=[group]))
-                observer = request('/rules', body(name='observe manually disabled', target_scope='all_credentials', target_group='', action='observe_only', auto_restore=False))
-                operator_state(True)
-                rows, receipt = dispatch(observer, calls=['alpha-1','alpha-2','beta-1'], writes=0)
-                assert receipt.get('recovery_count',0) == 0 and read_group()['disabled'] and 'alpha-business' not in business_models()
-                rows, receipt = dispatch(all_objects, calls=['alpha-1','alpha-2','beta-1'], writes=1)
-                assert receipt.get('recovery_count',0) == 2 and not read_group().get('disabled')
-                self.checks.append('manual group disable probed in all scope with zero writes; authorized all-pass round restored it')
-
-                (self.root/'all-alpha-pass').unlink()
-                (self.root/'competing-write').touch()
-                rows, _ = dispatch(self.rule, calls=['alpha-1','alpha-2','beta-1'], writes=1, conflict=True)
-                assert any(r['action_status']=='provider_config_conflict' for r in rows) and not read_group().get('disabled')
-                self.checks.append('concurrent CPA config edit rejected the conditional write with 412; no retry')
-                error_rule = request('/rules', body(name='group upstream errors', authorized_groups=[group], auto_restore=False,
-                    action='observe_only', upstream_error_actions={'unauthorized':'disable_credential', 'quota_exhausted':'disable_credential'}))
-                self.error_rule = error_rule
-                limited = self.root / 'daily-request-limit'
-                limited.touch()
-                rows, _ = dispatch(error_rule, calls=['alpha-1','alpha-2'], writes=0)
-                limited.unlink()
-                limited_row, = [row for row in rows if row['config']['auth_id'] == routes['alpha-1']['auth_id']]
-                sample, = limited_row['samples']
-                assert sample['error'] == 'upstream HTTP 429' and sample['quality_verdict'] == 'unknown'
-                assert not sample.get('upstream_condition') and not read_group().get('disabled')
-                self.checks.append('daily request rate limit kept the real HTTP 429, called both group members and made zero writes')
-                (self.root/'upstream-unauthorized').touch()
-                # Group-wide HTTP evidence can stop a sibling before it starts.
-                receipt = request('/rules/run', {'id':error_rule['id'],'revision':error_rule['revision']})
-                deadline = time.monotonic()+12
-                while time.monotonic() < deadline:
-                    rows = fetch(prefix + '/runs?scope_batch_id='+receipt['scope_batch_id'])['items']
-                    if any(r['action_status']=='credential_suspended' for r in rows): break
-                    time.sleep(.1)
-                assert any(r['action_status']=='credential_suspended' and r.get('upstream_condition')=='unauthorized' for r in rows)
-                assert read_group()['disabled']
-                operator_state(False)
-                (self.root/'upstream-unauthorized').unlink()
-                for _ in range(2):
-                    rows, receipt = dispatch(error_rule, calls=['alpha-1','alpha-2'], writes=0)
-                    assert receipt['count'] == 2 and receipt['recovery_count'] == 0 and not read_group().get('disabled')
-                self.checks.append('CPA manual enable retired old group error source; current rule scope resumed with no acknowledgement')
-                (self.root/'upstream-unauthorized').touch()
-                receipt = request('/rules/run', {'id':error_rule['id'],'revision':error_rule['revision']})
-                deadline = time.monotonic()+12
-                while time.monotonic() < deadline:
-                    rows = fetch(prefix + '/runs?scope_batch_id='+receipt['scope_batch_id'])['items']
-                    if any(r['action_status']=='credential_suspended' for r in rows): break
-                    time.sleep(.1)
-                assert read_group()['disabled'] and any(r.get('upstream_condition')=='unauthorized' for r in rows)
-                self.checks.append('new group upstream error after external enable created a fresh suspension')
+                target = files['kimi']
+                before = len(self.calls())
+                oauth_receipt = request('/runs', {'auth_id':target['auth_id'], 'provider':'kimi', 'expected_object_type':'oauth',
+                                      'expected_auth_index':target['auth_index'], 'models':['kimi-k2.5'],
+                                      'question_id':'logic-candy', 'samples':1, 'judge':{'mode':'manual'}, 'parameters':{'stream':False}})
+                oauth_run = finished(oauth_receipt['run_id'])
+                assert oauth_run['status'] == 'completed' and oauth_run['samples'][0]['output'] == '21', oauth_run['status']
+                oauth_call, = self.calls()[before:]
+                assert oauth_call['key'] == 'oauth-kimi' and oauth_call['path'].endswith('/chat/completions'), oauth_call
+                assert oauth_run['samples'][0]['evidence'].get('path') != 'provider_config_probe'
+                self.results.append({'source':'manual_test', 'phase':phase, **oauth_call})
+                run_rule(rule(target_scope='single', target_group=routes['alpha-1']['provider_group_id']), ['alpha-1','alpha-2'])
+                run_rule(rule(target_scope='single', auth_id=exact['auth_id'], provider='codex',
+                              expected_target_object_type='provider', target_auth_index=exact['auth_index']), ['alpha-2'])
+                run_rule(rule(target_scope='single', auth_id=file['auth_id'], provider='codex', target_auth_index=file['auth_index'],
+                              expected_target_object_type='oauth', object_types=['oauth'], models=[file['models'][0]],
+                              action='disable_credential'), ['oauth'])
+                shared = next(model for model in MIXED_MODELS if model in file['models'])
+                run_rule(rule(object_types=['oauth','provider'], models=[shared], upstream_error_actions={'unauthorized':'disable_credential'}),
+                         ['oauth', *ANSWERS], omitted=[files['kimi']['auth_id']])
             else:
-                assert read_group().get('disabled')
-                before = len(self.calls()), len(config_writes())
-                receipt = request('/rules/run', {'id': self.error_rule['id'], 'revision': self.error_rule['revision']})
-                assert receipt['count'] == receipt['skipped'] == 0
-                assert before == (len(self.calls()), len(config_writes()))
-                operator_state(False)
-                (self.root/'upstream-unauthorized').unlink()
-                check_manual_run('alpha-1')
-                preview = request('/rules/scope-preview', self.rule)
-                assert preview['verified'] and preview['recovery_count'] == 0
-                self.checks.append('restart preserved error exclusion; direct CPA enable restored native manual admission')
-            self.batches = self.checks
-            history = fetch(prefix + '/runs?source=manual_test&view=summary')
-            assert history['total'] == len(self.manual_runs)
-            assert {row['id'] for row in history['items']} == set(self.manual_runs)
-            for row in history['items']:
-                expected = self.manual_runs[row['id']]
-                detail = fetch(prefix + '/runs/detail?id=' + row['id'])
+                check_manual_run('alpha-2', 'visual-pelican-html')
+            history = {r['id']: r for r in fetch(prefix + '/runs?limit=100')['items']}
+            for run_id, expected in self.manual_runs.items():
+                detail = finished(run_id)
+                for source in (history[run_id], detail):
+                    assert source['source'] == 'manual_test'
+                    assert all(source['config'].get(field) == value for field, value in expected.items())
                 if detail['config']['question_id'] == 'visual-pelican-html':
-                    sample, = detail['samples']
-                    assert sample['execution_status'] == 'completed' and sample['output'].encode() == PELICAN_HTML.encode()
-                    assert sample['evidence']['path'] == 'provider_native_probe' and not sample['comparable']
-                    assert detail['action_status'] == 'not_applicable' and not detail.get('credential_action')
-                for record in (row, detail):
-                    assert record['source'] == 'manual_test' and record['id'] == row['id']
-                    identity = {field: record['config'].get(field) for field in expected}
-                    assert identity == expected, (phase, row['id'], expected, identity)
+                    assert detail['samples'][0]['output'] == PELICAN_HTML
             self.manual_history[phase] = dict(self.manual_runs)
-            assert self.file_hashes() == self.credential_hashes
-            after_config = fetch('/v8/management/config/api-keys')
-            for cfg in (after_config, full_config):
-                for entry in cfg['openai-compatibility']:
-                    if entry['name'] == 'alpha':
-                        for key in entry['keys']:
-                            suffix = key['api-key'].removeprefix('fixture-key-')
-                            published_index = key.pop('auth_index', None)
-                            expected_index = None if entry.get('disabled') else self.routes[suffix]['auth_index']
-                            assert published_index == expected_index, ('CPA runtime index decoration', phase, suffix, published_index, expected_index)
-                        entry.pop('disabled', None)
-            assert after_config == full_config, 'unrelated configuration or routes changed:\n' + '\n'.join(difflib.unified_diff(
-                json.dumps(full_config, indent=2, sort_keys=True).splitlines(),
-                json.dumps(after_config, indent=2, sort_keys=True).splitlines(),
-                fromfile='synthetic-before', tofile='synthetic-after'))
-            return {'tested_calls': self.results, 'directory_scopes': self.batches, 'config_writes': config_writes(), 'manual_history': self.manual_history,
-                    'long_streams': self.long_streams,
-                    'credential_hashes_unchanged': True, 'upstream_config_unchanged': True}
+            assert not entries('config-writes.jsonl') and fetch('/v8/management/config/api-keys') == full_config
+            self.check_files()
+            return {'tested_calls': self.results, 'directory_scopes': self.batches, 'manual_history': self.manual_history,
+                    'long_streams': self.long_streams, 'rejected_bindings': self.rejected_bindings, 'credential_hashes_unchanged': True,
+                    'upstream_config_unchanged': True}
         finally:
             docker('rm', '-f', mock)
 
@@ -406,45 +339,54 @@ class ProviderFixture:
 class MockUpstream(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        key = self.headers.get('Authorization', '').removeprefix('Bearer fixture-key-')
-        key = key if key in ANSWERS else 'unknown'
-        answer = '21' if key.startswith('alpha-') and Path('/probe/all-alpha-pass').exists() else ANSWERS.get(key, '')
-        if key.startswith('alpha-') and Path('/probe/all-alpha-pass').exists() and request.get('stream'):
-            answer = ANSWERS[key]
+        token = self.headers.get('Authorization', '')
+        if token == 'Bearer fixture-file-kimi' and self.path.endswith('/chat/completions'):
+            with Path('/probe/provider-calls.jsonl').open('a') as calls:
+                print(json.dumps({'key':'oauth-kimi', 'path':self.path, 'model':request['model']}), file=calls)
+            if request.get('stream'):
+                chunk = {'id':'fixture', 'object':'chat.completion.chunk', 'model':request['model']}
+                frames = [json.dumps({**chunk, 'choices':[{'index':0,'delta':{'content':'21'},'finish_reason':None}]}),
+                          json.dumps({**chunk, 'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]}), '[DONE]']
+                data = ''.join('data: ' + frame + '\n\n' for frame in frames).encode()
+                content_type = 'text/event-stream'
+            else:
+                data = json.dumps({'model':request['model'], 'choices':[
+                    {'index':0, 'message':{'role':'assistant','content':'21'}, 'finish_reason':'stop'}]}).encode()
+                content_type = 'application/json'
+            self.send_response(200)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        key = 'oauth' if token == 'Bearer fixture-file-only' else token.removeprefix('Bearer fixture-key-')
+        key = key if key in (*ANSWERS, 'oauth') else 'unexpected'
+        answer = '21' if key == 'oauth' else ANSWERS.get(key, '')
         stream = request.get('stream') is True
-        long_html = stream and any(isinstance(message.get('content'), str) and '鹈鹕' in message['content'] and 'HTML' in message['content']
-                                   for message in request.get('messages', []))
+        prompt = json.dumps(request.get('input'), ensure_ascii=False)
+        long_html = '鹈鹕' in prompt and 'HTML' in prompt
         if long_html:
             answer = PELICAN_HTML
-        record = {'path': self.path, 'key': key, 'model': request.get('model'), 'channel_header': self.headers.get('X-Fixture-Channel'), 'stream': stream}
-        if 'reasoning_effort' in request:
-            record['reasoning_effort'] = request['reasoning_effort']
-        response = {'id': 'fixture', 'model': request.get('model')}
-        if stream:
-            response['object'] = 'chat.completion.chunk'
-            frames = []
+        response = {'status': 'completed', 'model': request.get('model'), 'output': [
+            {'type': 'message', 'role': 'assistant', 'status': 'completed', 'content': [{'type': 'output_text', 'text': answer}]}]}
+        frames = []
+        if long_html:
             for text in answer:
-                choice = {'index': 0, 'delta': {'content': text}, 'finish_reason': None}
-                frames.append(json.dumps({**response, 'choices': [choice]}))
-            last = {'index': 0, 'delta': {}, 'finish_reason': 'stop'}
-            frames.extend([json.dumps({**response, 'choices': [last]}), '[DONE]'])
-            data = ''.join('data: ' + frame + '\n\n' for frame in frames).encode()
-            if long_html:
-                record.update({'answer_bytes': len(answer.encode()), 'answer_sha256': hashlib.sha256(answer.encode()).hexdigest(),
-                               'wire_bytes': len(data), 'sse_frames': len(frames)})
-        else:
-            response['object'] = 'chat.completion'
-            response['choices'] = [{'index': 0, 'message': {'role': 'assistant', 'content': answer}, 'finish_reason': 'stop'}]
-            data = json.dumps(response).encode()
+                frames.append(json.dumps({'type': 'response.output_text.delta', 'item_id': 'fixture-message', 'output_index': 0,
+                                          'content_index': 0, 'delta': text}))
+        frames.extend([json.dumps({'type': 'response.completed', 'response': response}), '[DONE]'])
+        data = ''.join('data: ' + frame + '\n\n' for frame in frames).encode()
+        record = {'path': self.path, 'key': key, 'model': request.get('model'),
+                  'channel_header': self.headers.get('X-Fixture-Channel'), 'stream': stream}
+        if request.get('reasoning', {}).get('effort'):
+            record['reasoning_effort'] = request['reasoning']['effort']
+        if long_html:
+            record.update({'answer_bytes': len(answer.encode()), 'answer_sha256': hashlib.sha256(answer.encode()).hexdigest(),
+                           'wire_bytes': len(data), 'sse_frames': len(frames)})
         with Path('/probe/provider-calls.jsonl').open('a') as calls:
-            calls.write(json.dumps(record) + '\n')
-        status = 200 if key in ANSWERS else 401
-        if key == 'alpha-1' and Path('/probe/upstream-unauthorized').exists():
-            status, data = 401, b'{"error":{"code":"unauthorized"}}'
-        elif key == 'alpha-1' and Path('/probe/daily-request-limit').exists():
-            status, data = 429, b'{"error":{"code":"quota_exceeded","message":"Requests per day quota reached."}}'
-        self.send_response(status)
-        self.send_header('Content-Type', 'text/event-stream' if stream else 'application/json')
+            print(json.dumps(record), file=calls)
+        self.send_response(200 if key != 'unexpected' and self.path.endswith('/responses') else 400)
+        self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -468,9 +410,20 @@ class AuditManagement(BaseHTTPRequestHandler):
             upstream.request(self.command, self.path, body or None, dict(self.headers))
             response = upstream.getresponse()
             payload = response.read()
+            path = urlsplit(self.path)
+            target = None
+            if path.path == '/v8/management/requests/api-call' and self.command == 'POST':
+                target = {'auth_index': json.loads(body).get('auth_index')}
+            elif path.path == '/v8/management/credentials/download' and self.command == 'GET':
+                target = {'name': parse_qs(path.query).get('name', [''])[0]}
+            elif path.path.startswith('/v8/management/credentials') and self.command != 'GET':
+                target = {}
+            if target is not None:
+                with Path('/probe/credential-access.jsonl').open('a') as output:
+                    print(json.dumps({'path': path.path, 'method': self.command, **target}), file=output)
             if self.command in ('PUT', 'PATCH', 'DELETE') and '/config/' in self.path:
                 with Path('/probe/config-writes.jsonl').open('a') as output:
-                    print(json.dumps({'method':self.command,'status':response.status,'conditional':bool(self.headers.get('If-Match'))}), file=output)
+                    print(json.dumps({'method':self.command, 'path':path.path, 'status':response.status,'conditional':bool(self.headers.get('If-Match'))}), file=output)
             self.send_response(response.status)
             for name, value in response.getheaders():
                 if name.lower() in ('etag','content-type','content-encoding'):

@@ -100,7 +100,6 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #data-state { white-space: nowrap; }
 #data-state.stale { color: var(--warn); }
 #refresh { gap: 6px; }
-body:not(.connected) #refresh { opacity: 1; }
 #refresh svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #theme-toggle { width: 76px; min-height: 34px; padding: 5px 8px; font-size: 12px; }
 .connection-button { min-height: 34px; padding: 6px 10px; white-space: nowrap; font-size: 12px; color: var(--ink); border-color: var(--border); border-radius: 99px; background: var(--record-surface); }
@@ -116,7 +115,7 @@ body.connected #login-workbench:not([data-accounts-loaded]) #account-empty { vis
 body.connected .connection-dot { background: var(--warn); }
 body.connected [data-backend="ready"] .connection-dot { background: #10b981; }
 .connection-button:hover:not(:disabled) { border-color: var(--control-border); background: var(--hover); }
-body:not(.connected) :is(#data-state, #connection-top), body.connected #connection-open { display: none; }
+body:not(.connected) :is(.data-freshness, #theme-toggle, #connection-top), body.connected #connection-open { display: none; }
 .embedded .app-header { padding-right: 216px; }
 .embedded .brand, .embedded #data-state { display: none; }
 .workspace { width: 100%; max-width: 1600px; padding: 0 var(--gutter) 32px; margin: 0 auto; }
@@ -906,16 +905,12 @@ body:has(#rule-dialog[open]) { overflow: hidden; }
 @media (forced-colors: active) {
   .rule-scope-options :checked + span::after { background: Highlight; forced-color-adjust: none; }
 }
-.rule-group-option input, #rule-legacy-effort input { width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ink); box-shadow: none; cursor: pointer; }
+#rule-legacy-effort input { width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ink); box-shadow: none; cursor: pointer; }
 #rule-legacy-effort input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 #rule-target-field { grid-column: 1/-1; min-width: 0; color: var(--muted); font-size: 12px; }
 #rule-target { display: block; width: 100%; margin: 4px 0 0; min-height: 36px; text-overflow: ellipsis; }
 #rule-scope-note { margin: 10px 0 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.rule-group-access, .rule-legacy-scope { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-.rule-group-access h3 { margin: 0; font-size: 13px; font-weight: 600; }
-#rule-group-options { display: grid; gap: 4px; max-height: 180px; margin-top: 5px; overflow: auto; }
-.rule-group-option { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: baseline; gap: 3px 8px; padding-block: 5px; font-size: 13px; cursor: pointer; }
-.rule-group-option small { grid-column: 2; margin: 0; overflow-wrap: anywhere; }
+.rule-legacy-scope { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 #rule-hold-note { margin: 12px 0 0; }
 #rule-form > .dialog-message { flex: none; margin: 12px 24px 0; max-height: 100px; overflow: auto; }
 #rule-hold-note { color: var(--warn); }
@@ -2432,4 +2427,92 @@ html:has(.account-workspace-dialog[open]) { overflow: hidden; }
   #manual-result-footer { align-items: baseline; }
   #manual-result-footer button, #manual-result-footer .task-actions > summary { min-height: 44px; }
   #manual-result-footer .task-actions > summary { width: fit-content; margin-left: auto; color: var(--ink); }
+}
+
+/* Service tasks and immutable run details share the existing console palette. */
+.rule-command-progress { display: grid; gap: 6px; padding-block: 10px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.rule-command-progress + .rule-command-progress { border-top: 1px solid var(--border); }
+.rule-command-progress strong { color: var(--ink); font-weight: 550; }
+.rule-command-progress details { font-size: 12px; }
+.draft-source { margin-inline-start: auto; color: var(--muted); font-size: 12px; }
+.run-execution-summary { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 12px; font-size: 13px; line-height: 1.65; }
+.run-execution-summary strong { font-weight: 550; }
+.run-execution-summary[data-tone="warn"] strong { color: var(--warn); }
+.run-execution-summary > span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-stage-note { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.run-config-dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; }
+.run-config-dialog[open] { display: flex; flex-direction: column; }
+.run-config-dialog .dialog-heading { flex: none; padding: 18px 22px; margin: 0; border-bottom: 1px solid var(--border); }
+.run-config-dialog .dialog-heading h2 { font-size: 17px; }
+.run-config-dialog .dialog-heading p { margin: 6px 0 0; }
+.run-config-dialog .run-config-body { min-height: 0; overflow: auto; padding: 20px 22px; }
+.run-config-dialog > footer { flex: none; padding: 12px 22px; border-top: 1px solid var(--border); }
+.run-config-dialog .answer-test-config dt, .run-config-dialog .run-identifier { font-size: 12px; }
+.run-config-dialog .answer-test-prompt .condition-text { max-height: none; overflow: visible; }
+.run-config-dialog .answer-test-prompt > summary { font-size: 13px; }
+#page-tasks { min-width: 0; padding-bottom: 24px; }
+.tasks-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.tasks-heading h2 { margin: 0; font-size: 18px; }
+.tasks-heading p { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.tasks-heading > button { flex: none; }
+.task-freshness, .task-counts { min-height: 20px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.task-freshness { margin: 12px 0; overflow-wrap: anywhere; }
+.tasks-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 16px 10px; }
+.tasks-filters label { min-width: 0; margin: 0; flex: 0 1 145px; }
+.tasks-filters .tasks-search { flex: 1 1 240px; }
+.tasks-filters :is(input,select) { margin: 0; min-height: 38px; font-size: 13px; }
+.tasks-list { border: 1px solid var(--border); border-radius: 10px; background: var(--record-surface); overflow: hidden; }
+.task-row { padding: 16px 20px; min-width: 0; }
+.task-row + .task-row { border-top: 1px solid var(--border); }
+.task-row-heading { display: flex; align-items: baseline; gap: 12px; justify-content: space-between; }
+.task-title { min-width: 0; color: var(--ink); font-size: 14px; font-weight: 550; text-decoration: none; overflow-wrap: anywhere; }
+.task-title:hover { text-decoration: underline; }
+.task-state { flex: none; color: var(--muted); font-size: 12px; font-weight: 550; }
+.task-state.attention { color: var(--warn); }
+.task-row-summary { margin: 7px 0; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.task-row-summary > span { margin-inline-start: 12px; color: var(--muted); }
+.task-row-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.task-empty { padding: 28px 20px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.8; }
+.tasks-pager { display: flex; gap: 16px; justify-content: flex-end; align-items: center; padding-top: 16px; font-size: 13px; }
+.task-back { display: inline-block; padding: 8px 0 16px; font-size: 13px; color: var(--ink); }
+.task-detail { padding: 20px 24px; border: 1px solid var(--border); border-radius: 10px; background: var(--record-surface); }
+.task-detail-heading { display: flex; align-items: baseline; gap: 16px; justify-content: space-between; }
+.task-detail-heading h3 { font-size: 17px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.task-detail-summary { font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.task-detail-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 18px 28px; margin: 24px 0; }
+.task-detail-facts > div { min-width: 0; }
+.task-detail-facts dt { color: var(--muted); font-size: 12px; }
+.task-detail-facts dd { margin: 4px 0 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.task-reference { margin-top: 24px; font-size: 12px; color: var(--muted); }
+.task-reference summary { cursor: pointer; }
+.task-batch-results { margin-top: 24px; min-width: 0; }
+.task-batch-results h4 { margin-bottom: 10px; font-size: 14px; }
+.task-batch-results table { table-layout: fixed; width: 100%; }
+.task-batch-results th, .task-batch-results td { font-size: 12px; padding: 10px; white-space: normal; overflow-wrap: anywhere; }
+.task-batch-results code { font-size: 12px; }
+.task-batch-results .tasks-pager { flex-wrap: wrap; font-size: 12px; }
+.task-related { margin-top: 20px; }
+.task-related ul { padding-inline-start: 20px; font-size: 13px; line-height: 2; }
+.task-reference dd { margin: 4px 0 12px; overflow-wrap: anywhere; }
+.button-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 14px; border: 1px solid var(--control-border); border-radius: 8px; color: var(--ink); font-size: 13px; font-weight: 550; text-decoration: none; }
+.button-link.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.account-empty .button-link { margin-bottom: 16px; }
+.account-empty > div { min-width: 0; }
+.account-empty p { max-width: 500px; }
+#page-manual .result-actions button, #page-manual #history-pagination button, #manual-result-summary { font-size: 12px; }
+@media (max-width: 600px) {
+  .header-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .draft-source { max-width: 48%; overflow-wrap: anywhere; }
+  .tasks-heading { flex-wrap: wrap; }
+  .tasks-heading > button { margin-left: auto; }
+  .tasks-filters label { flex: 1 1 calc(50% - 8px); }
+  .tasks-filters .tasks-search { flex-basis: 100%; }
+  .tasks-filters :is(input,select), .tasks-pager button, .button-link { min-height: 44px; }
+  .task-row { padding: 14px; }
+  .task-row-heading { align-items: start; }
+  .task-state { max-width: 100px; text-align: right; white-space: normal; }
+  .task-detail { padding: 18px 16px; }
+  .run-config-dialog { width: calc(100% - 24px); max-height: calc(100dvh - 24px); }
+  .run-config-dialog .dialog-heading, .run-config-dialog .run-config-body { padding: 16px; }
+  .run-config-dialog > footer { padding: 12px 16px; }
 }

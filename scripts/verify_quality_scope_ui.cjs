@@ -350,7 +350,7 @@ async function main() {
     const handlingRule=rules.at(-1);await click(`[data-rule-edit="${handlingRule.id}"]`);
     assert(await handling('disable_credential').isChecked());assert(await el('#rule-auto-restore').isChecked());
     await el('#rule-scope-directory').check();await text('#rule-restore-detail','人工停用');
-    assert.equal(await el('#rule-scope-note').innerText(),'候选对象 · OAuth 账户 0 个 · AI 提供商 0 条路由。');
+    assert.equal(await el('#rule-scope-note').innerText(),'候选对象 · OAuth 账户 0 个 · Codex AI 供应商 0 条路由。');
     await click('#rule-form button[type=submit]');await el('#rule-dialog').waitFor({state:'hidden'});
     assert.equal(writes.at(-1).b.target_scope,'all_credentials');assert(!writes.at(-1).b.auth_id);assert(writes.at(-1).b.auto_restore);
     handlingRule.last_manual_skips=['operator-fixture'];await click('#refresh');

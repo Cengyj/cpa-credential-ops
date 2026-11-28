@@ -363,8 +363,9 @@ async function test() {
       assert.deepEqual(await details.boundingBox(), before);
       assert.deepEqual(await page.locator('#run-meta').boundingBox(), meta);
       const panel = await page.locator('#run-frozen-data').boundingBox();
-      assert(panel.y >= meta.y + meta.height - 1 && panel.width > meta.width);
-      await page.keyboard.press('Space');
+      const dialog = await page.locator('#run-config-dialog').boundingBox();
+      assert(panel.width > 0 && dialog.x >= 0 && dialog.y >= 0 && dialog.x + dialog.width <= width + 1);
+      await page.keyboard.press('Escape');
       assert(await page.locator('#run-frozen-data').isHidden());
       assert(await details.evaluate(el => document.activeElement === el));
       assert.deepEqual(await details.boundingBox(), before);

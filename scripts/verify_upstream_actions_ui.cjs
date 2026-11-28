@@ -49,7 +49,7 @@ async function main() {
       upstream_error_actions: defaultActions,
       handling: [...errorPauses, { auth_id: 'quality', action_id: 'quality-action', state: 'disabled' }] };
     rules.push(recovery, { ...old, id: 'foreign', handling: [{ auth_id: 'foreign-disabled', action_id: 'foreign-action', state: 'disabled', upstream_condition: 'unauthorized' }] });
-    const disabled = [...errorPauses.map(record => record.auth_id), 'quality', 'operator', 'foreign-disabled'].map(auth_id => ({ auth_id, auth_index: auth_id, email: auth_id + '@example.test', provider: 'codex', runtime_status: 'disabled', manual_disabled: true, reasons: ['operator_disabled'], models: [] }));
+    const disabled = [...errorPauses.map(record => record.auth_id), 'quality', 'operator', 'foreign-disabled'].map(auth_id => ({ auth_id, auth_index: auth_id, email: auth_id + '@example.test', object_type: 'oauth', provider: 'codex', runtime_status: 'disabled', manual_disabled: true, reasons: ['operator_disabled'], models: [] }));
     const causes = ['上游返回 HTTP 401 未授权', '上游返回 HTTP 402 需要付款', '上游返回 HTTP 429，确认账户额度耗尽',
       '上游明确不支持所选模型（HTTP 400 或 404）', 'CPA 注册目录缺少所选模型'];
     const skipped = errorPauses.map((record, i) => ({ id: 'skip-' + i, created_at: runs[0].created_at,

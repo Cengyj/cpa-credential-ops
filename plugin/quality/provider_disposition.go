@@ -6,10 +6,10 @@ import (
 	"slices"
 )
 
-// New routes in a retained group cannot escape an unresolved group action by
-// receiving a new ID. Existing members also carry their own exact snapshot.
+// Group guards apply only to current group-level mechanisms. Current independent
+// routes do not inherit an obsolete group's ordinary suspension or recovery right.
 func groupGuard(records map[string]*CredentialDisposition, t Target) *CredentialDisposition {
-	if t.ProviderGroupID == "" {
+	if t.ProviderGroupID == "" || t.ProviderDisableUnit == "route" {
 		return nil
 	}
 	var confirmed *CredentialDisposition
@@ -25,8 +25,8 @@ func groupGuard(records map[string]*CredentialDisposition, t Target) *Credential
 }
 
 // A group enablement is observed as one local transition. Check the complete
-// current group independently of the old recovery plan. Unmatched historical
-// routes keep their records; they never grant new members recovery authority.
+// current group independently of the old recovery plan. Old members are retired
+// locally, including keys replaced since the historical group action.
 func (en *Engine) observeEnabledProviderGroupLocked(ctx context.Context, targets []Target, old *CredentialDisposition, read snapshotReader) error {
 	if read == nil || !en.Capabilities().ManagementSession {
 		return errors.New("management_session_required: background management connection is not ready")
@@ -39,22 +39,31 @@ func (en *Engine) observeEnabledProviderGroupLocked(ctx context.Context, targets
 		byID[t.AuthID] = t
 	}
 	anchor, present := byID[old.AuthID]
-	if !present || !anchor.identityVerified || anchor.identityConflict || !ruleSubjectEnabled(anchor) {
+	if !present {
+		for _, t := range targets {
+			if t.ProviderGroupID == old.Snapshot.ProviderGroupID {
+				anchor, present = t, true
+				break
+			}
+		}
+	}
+	if !present || !anchor.identityVerified || anchor.identityConflict || !ruleSubjectEnabled(anchor) || anchor.ProviderDisableUnit == "route" {
 		return errors.New("blocked: current provider group identity cannot be verified")
 	}
 	current, err := read(ctx, anchor.AuthID, anchor.AuthIndex)
 	if err != nil {
 		return err
 	}
-	if current.Disabled || len(current.ProviderMembers) == 0 || !sameCredentialEntry(current, old.Snapshot) || !contains(current.ProviderMembers, anchor.AuthID) {
+	if current.Disabled || len(current.ProviderMembers) == 0 || current.ProviderMechanism != "group_disabled" ||
+		current.ProviderGroupID != old.Snapshot.ProviderGroupID || current.Fingerprint == "" || !contains(current.ProviderMembers, anchor.AuthID) {
 		return errors.New("blocked: current provider group identity or enablement cannot be verified")
 	}
 	for _, d := range en.managed {
-		if activeDisposition(d) && d.Snapshot.ProviderGroupID == current.ProviderGroupID && d.State != "disabled" {
-			return errors.New("blocked: provider group contains an unconfirmed credential action")
+		if activeDisposition(d) && d.Snapshot.ProviderGroupID == current.ProviderGroupID &&
+			(!ordinaryDisposition(d) || en.credentialWriteInFlightLocked(d)) {
+			return errors.New("blocked: provider group contains an in-flight or independent credential action")
 		}
 	}
-	update := changes()
 	for _, id := range current.ProviderMembers {
 		t, present := byID[id]
 		if !present || !t.identityVerified || t.identityConflict || !ruleSubjectEnabled(t) ||
@@ -65,27 +74,23 @@ func (en *Engine) observeEnabledProviderGroupLocked(ctx context.Context, targets
 		if err != nil {
 			return err
 		}
-		if s.Disabled || !sameProviderGroupPlan(s, current) {
+		if s.Disabled || s.AuthID != t.AuthID || s.AuthIndex != t.AuthIndex || s.Provider != t.Provider ||
+			!sameProviderGroupPlan(s, current) {
 			return errors.New("blocked: provider group identity, membership or enablement changed during the read")
 		}
-		d := en.managed[id]
-		if !activeDisposition(d) {
-			continue
+		if hold := en.loginWaitLocked(RunConfig{AuthID: id}); hold != nil {
+			return errors.New("blocked: provider group member login is not reconciled")
 		}
-		if d.State != "disabled" || !sameCredentialEntry(s, d.Snapshot) {
-			return errors.New("blocked: current provider entry has an unresolved association")
+	}
+	update := changes()
+	for id, d := range en.managed {
+		if !activeDisposition(d) || d.Snapshot.ProviderGroupID != current.ProviderGroupID || d.Snapshot.ProviderMechanism != "group_disabled" {
+			continue
 		}
 		next := *d
 		next.State, next.UpdatedAt = "externally_enabled", en.now()
 		update.dispositions = append(update.dispositions, &next)
-		en.cancelManagedRuns(update, id, "")
-		for ruleID, r := range en.rules {
-			if ruleID == d.RuleID || usesCredential(r.RunConfig, id) {
-				copy := cloneRule(r)
-				copy.FailCount, copy.EvidenceSignature = 0, ""
-				update.rules[ruleID] = copy
-			}
-		}
+		en.expireCredentialEvidenceLocked(update, id)
 	}
 	update.audits = append(update.audits, en.audit("credential_external_enable", old.RuleID, old.RunID, old.ActionID,
 		"CPA enablement confirmed for the complete current provider group; matching ordinary sources retired without a CPA write"))
@@ -96,49 +101,8 @@ func providerWriteAllowed(r *Rule, s CredentialSnapshot) bool {
 	if r == nil || r.LegacyProviderObservation || !contains(r.ObjectTypes, "provider") {
 		return false
 	}
-	switch s.ProviderMechanism {
-	case "excluded_models":
-		return true
-	case "group_disabled":
-		return s.ProviderGroupID != "" && contains(r.AuthorizedGroups, s.ProviderGroupID)
-	}
-	return false
-}
-
-// For ordinary answer decisions the entire group must have received the same
-// plan in this dispatch. A skipped or missing route prevents both operations.
-func (en *Engine) providerRoundVerdict(run *Run, snap CredentialSnapshot) string {
-	if snap.ProviderMechanism != "group_disabled" || len(snap.ProviderMembers) == 1 {
-		return managedRoundVerdict(run)
-	}
-	if run.Config.ScopeBatchID == "" || len(snap.ProviderMembers) == 0 {
-		return "unknown"
-	}
-	found := make(map[string]bool, len(snap.ProviderMembers))
-	verdict := "correct"
-	for _, child := range en.runs {
-		cfg := &child.Config
-		if cfg.RuleID != run.Config.RuleID || cfg.RuleRevision != run.Config.RuleRevision || cfg.ScopeBatchID != run.Config.ScopeBatchID || !contains(snap.ProviderMembers, cfg.AuthID) {
-			continue
-		}
-		s := cfg.ManagedProbe
-		if found[cfg.AuthID] || s == nil || !sameProviderGroupPlan(*s, snap) || cfg.Samples != run.Config.Samples ||
-			!slices.Equal(cfg.Models, run.Config.Models) || cfg.Question != run.Config.Question || child.CancelRequested || child.BlockReason != "" {
-			return "unknown"
-		}
-		found[cfg.AuthID] = true
-		switch managedRoundVerdict(child) {
-		case "incorrect":
-			verdict = "incorrect"
-		case "correct":
-		default:
-			return "unknown"
-		}
-	}
-	if len(found) != len(snap.ProviderMembers) {
-		return "unknown"
-	}
-	return verdict
+	return s.Provider == "codex" && s.ProviderMechanism == "excluded_models" &&
+		len(s.ProviderMembers) == 1 && s.ProviderMembers[0] == s.AuthID
 }
 
 func sameProviderGroupPlan(a, b CredentialSnapshot) bool {
@@ -147,51 +111,36 @@ func sameProviderGroupPlan(a, b CredentialSnapshot) bool {
 		slices.Equal(a.ProviderMembers, b.ProviderMembers)
 }
 
-// Even an early upstream error requires authority over every affected route.
-// Read back exact membership and identities immediately before journaling.
-func (en *Engine) providerWriteSnapshots(ctx context.Context, h managedHost, expected CredentialSnapshot, r *Rule, errorUpgrade bool) ([]CredentialSnapshot, bool) {
-	targets, err := en.host.Targets(ctx)
+// Recheck the selected route and its current rule binding before journaling a write.
+func (en *Engine) providerWriteSnapshotMatches(ctx context.Context, h managedHost, expected CredentialSnapshot, run *Run, r *Rule, errorUpgrade bool) bool {
+	targets, err := decisionReadLocked(en, ctx, run, r, func() ([]Target, error) { return en.host.Targets(ctx) })
 	if err != nil {
-		return nil, false
+		return false
 	}
-	ids := []string{expected.AuthID}
-	if expected.ProviderMechanism == "group_disabled" {
-		ids = expected.ProviderMembers
-	}
-	if len(ids) == 0 || !contains(ids, expected.AuthID) {
-		return nil, false
-	}
-	current := make([]CredentialSnapshot, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
+	var current *Target
 	for _, t := range targets {
-		if !contains(ids, t.AuthID) {
+		if t.AuthID != expected.AuthID {
 			continue
 		}
-		if seen[t.AuthID] || !t.IsProvider || providerBindingProblem(t) != nil || t.ProviderGroupID != expected.ProviderGroupID ||
-			t.QualityPaused || t.RetainedPause || en.localPause(RunConfig{AuthID: t.AuthID}) != "" {
-			return nil, false
+		if current != nil || providerBindingProblem(t) != nil || t.ProviderGroupID != expected.ProviderGroupID ||
+			t.QualityPaused || t.RetainedPause || en.localPause(RunConfig{AuthID: t.AuthID}) != "" || r.subjectBindingProblem(t) != nil {
+			return false
 		}
-		if t.AuthID == expected.AuthID && r.subjectBindingProblem(t, targets) != nil {
-			return nil, false
-		}
-		seen[t.AuthID] = true
-		s, err := h.CredentialSnapshot(ctx, t.AuthID, t.AuthIndex)
-		if err != nil || s.AuthID != t.AuthID || s.AuthIndex != t.AuthIndex || s.Disabled != t.ManualDisabled || !sameProviderGroupPlan(s, expected) {
-			return nil, false
-		}
-		if s.AuthID == expected.AuthID && !sameSnapshot(s, expected) {
-			return nil, false
-		}
-		if d := en.managed[t.AuthID]; activeDisposition(d) {
-			if d.State != "disabled" || errorPolicyDisabled(d).Code != "" || !sameCredentialEntry(s, d.Snapshot) || !errorUpgrade && answerOwner(d) != r.ID {
-				return nil, false
-			}
-		} else if groupTargetBlocked(en.managed, t) {
-			return nil, false
-		}
-		current = append(current, s)
+		current = &t
 	}
-	return current, len(current) == len(ids)
+	if current == nil {
+		return false
+	}
+	snapshot, err := decisionReadLocked(en, ctx, run, r, func() (CredentialSnapshot, error) {
+		return h.CredentialSnapshot(ctx, current.AuthID, current.AuthIndex)
+	})
+	if err != nil || snapshot.Disabled != current.ManualDisabled || !sameSnapshot(snapshot, expected) {
+		return false
+	}
+	if d := en.managed[snapshot.AuthID]; activeDisposition(d) {
+		return d.State == "disabled" && errorPolicyDisabled(d).Code == "" && sameCredentialEntry(snapshot, d.Snapshot) && (errorUpgrade || answerOwner(d) == r.ID)
+	}
+	return !groupTargetBlocked(en.managed, *current)
 }
 
 func (en *Engine) decideProviderLocked(run *Run, r *Rule, c *changeSet, verdict, operation, condition string) {
@@ -199,19 +148,16 @@ func (en *Engine) decideProviderLocked(run *Run, r *Rule, c *changeSet, verdict,
 	snapshot := *run.Config.ManagedProbe
 	finish := func(status string) {
 		out.ActionStatus = status
-		_ = en.commitLocked(c)
+		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
 	}
-	if !providerWriteAllowed(r, snapshot) || operation == deleteCredential {
+	if !providerWriteAllowed(r, snapshot) || condition != "" && operation != disableCredential {
 		finish("observe_only")
 		return
-	}
-	if condition == "" {
-		verdict = en.providerRoundVerdict(run, snapshot)
 	}
 	prior := en.managed[snapshot.AuthID]
 	restore := snapshot.Disabled && condition == "" && verdict == "correct" && canRecoverDisabled(r, prior)
 	errorOnDisabled := snapshot.Disabled && condition != "" && operation == disableCredential
-	if !restore && !errorOnDisabled && (snapshot.Disabled || operation != disableCredential || condition == "" && verdict != "incorrect") {
+	if !restore && !errorOnDisabled && (snapshot.Disabled || !credentialMutation(operation) || condition == "" && verdict != "incorrect") {
 		status := "observe_only"
 		if snapshot.Disabled {
 			status = "credential_kept_disabled"
@@ -226,109 +172,95 @@ func (en *Engine) decideProviderLocked(run *Run, r *Rule, c *changeSet, verdict,
 		finish("management_session_required")
 		return
 	}
-	members, ok := en.providerWriteSnapshots(en.ctx, h, snapshot, r, errorOnDisabled)
-	if !ok {
+	if !en.providerWriteSnapshotMatches(en.ctx, h, snapshot, run, r, errorOnDisabled) {
+		if !en.decisionCurrentLocked(run, r) {
+			return
+		}
 		finish("credential_changed")
 		return
 	}
 	if run.Config.CatalogMissingModel != "" && !en.confirmCatalogActionLocked(run, r) {
+		if !en.decisionCurrentLocked(run, r) {
+			return
+		}
 		finish("catalog_action_unconfirmed")
 		return
 	}
+	now := en.now()
+	intent := CredentialDisposition{AuthID: snapshot.AuthID, RuleID: r.ID, RuleRevision: r.Revision, ActionID: ID(),
+		RunID: run.ID, TriggerAuthID: run.Config.AuthID, TriggerRunID: run.ID, Operation: operation, Snapshot: snapshot, Models: slices.Clone(r.Models),
+		UpstreamCondition: condition, CatalogMissingModel: run.Config.CatalogMissingModel, CreatedAt: now, UpdatedAt: now}
+	if condition != "" {
+		en.setErrorSource(&intent, run, condition)
+	}
 	if errorOnDisabled {
-		actionID := ID()
-		for _, s := range members {
-			next := CredentialDisposition{AuthID: s.AuthID, RuleID: r.ID, RuleRevision: r.Revision, ActionID: actionID, RunID: run.ID,
-				State: "disabled", Operation: disableCredential, Snapshot: s, CreatedAt: en.now(), UpdatedAt: en.now()}
-			if old := en.managed[s.AuthID]; activeDisposition(old) {
-				next = *old
-				next.AnswerOwnerRuleID = answerOwner(old)
-			}
-			en.setErrorSource(&next, run, condition)
-			c.dispositions = append(c.dispositions, &next)
-			en.cancelManagedRuns(c, s.AuthID, run.ID)
+		intent.State = "disabled"
+		if activeDisposition(prior) {
+			intent = *prior
+			intent.AnswerOwnerRuleID = answerOwner(prior)
+			en.setErrorSource(&intent, run, condition)
 		}
-		c.audits = append(c.audits, en.audit("error_policy_disabled", r.ID, run.ID, actionID, "Confirmed upstream condition on a disabled provider; original answer owners retained; no CPA write"))
+		c.disposition = &intent
+		en.cancelManagedRuns(c, snapshot.AuthID, run.ID)
+		c.audits = append(c.audits, en.audit("error_policy_disabled", r.ID, run.ID, intent.ActionID, "Confirmed upstream condition on a disabled route; original answer ownership retained without a CPA write"))
 		finish("credential_kept_disabled")
 		return
 	}
 
-	state := "disable_pending"
-	if restore {
-		state, operation = "restore_pending", "restore_credential"
-	}
-	now, actionID := en.now(), ID()
-	previous := make(map[string]*CredentialDisposition, len(members))
-	for _, s := range members {
-		previous[s.AuthID] = en.managed[s.AuthID]
-		d := &CredentialDisposition{AuthID: s.AuthID, RuleID: r.ID, RuleRevision: r.Revision, ActionID: actionID,
-			RunID: run.ID, TriggerAuthID: run.Config.AuthID, TriggerRunID: run.ID, State: state, Operation: operation, Snapshot: s, Models: slices.Clone(r.Models),
-			UpstreamCondition: condition, CatalogMissingModel: run.Config.CatalogMissingModel, CreatedAt: now, UpdatedAt: now}
-		if condition != "" {
-			en.setErrorSource(d, run, condition)
-		} else if !restore {
-			d.AnswerOwnerRuleID = r.ID
-		} else {
-			d.AnswerOwnerRuleID = answerOwner(previous[s.AuthID])
+	switch {
+	case restore:
+		intent.State, intent.Operation = "restore_pending", "restore_credential"
+		if activeDisposition(prior) && sameCredentialEntry(snapshot, prior.Snapshot) {
+			intent.AnswerOwnerRuleID = answerOwner(prior)
+			intent.Snapshot.ProviderExclusionSource = prior.Snapshot.ProviderExclusionSource
 		}
-		c.dispositions = append(c.dispositions, d)
-		if !restore {
-			en.cancelManagedRuns(c, s.AuthID, run.ID)
+	case operation == deleteCredential:
+		intent.State = "delete_pending"
+	default:
+		intent.State = "disable_pending"
+		if condition == "" {
+			intent.AnswerOwnerRuleID = r.ID
 		}
 	}
-	out.ActionStatus, out.CredentialAction = state, operation
-	c.audits = append(c.audits, en.audit(state, r.ID, run.ID, actionID, "Verified provider configuration, members and rule authority before conditional write"))
-	if err := en.commitLocked(c); err != nil {
+	c.disposition = &intent
+	if !restore {
+		en.cancelManagedRuns(c, snapshot.AuthID, run.ID)
+	}
+	out.ActionStatus, out.CredentialAction = intent.State, intent.Operation
+	c.audits = append(c.audits, en.audit(intent.State, r.ID, run.ID, intent.ActionID, "Verified the selected Codex route before a conditional configuration write"))
+	if err := en.commitManagedDecisionLocked(c, r.ID, run.ID); err != nil {
 		return
 	}
-	if restore && activeDisposition(prior) && sameCredentialEntry(snapshot, prior.Snapshot) {
-		snapshot.ProviderExclusionSource = prior.Snapshot.ProviderExclusionSource
+
+	next, err := en.applyCredentialIntentLocked(h, intent)
+	if err == nil && operation != deleteCredential && (!sameCredentialEntry(next.Snapshot, snapshot) || !sameCredential(next.Snapshot, snapshot) ||
+		next.Snapshot.Disabled == restore || !slices.Equal(next.Snapshot.ProviderMembers, snapshot.ProviderMembers)) {
+		err = errors.New("CPA provider state was not confirmed for the selected route")
 	}
-	en.mu.Unlock()
-	after, err := h.SetCredentialDisabled(en.ctx, snapshot, !restore)
-	verified := map[string]CredentialSnapshot{after.AuthID: after}
-	if err == nil {
-		for _, member := range members {
-			s := after
-			if member.AuthID != after.AuthID {
-				s, err = h.CredentialSnapshot(en.ctx, member.AuthID, member.AuthIndex)
-			}
-			if err != nil || !sameCredential(s, member) || s.Disabled == restore || !sameProviderGroupPlan(s, after) {
-				err = errors.New("CPA provider state was not confirmed for all affected routes")
-				break
-			}
-			verified[s.AuthID] = s
-		}
-	}
-	en.mu.Lock()
 	update := changes()
 	out = cloneRun(en.runs[run.ID])
 	update.runs[out.ID] = out
-	state, out.ActionStatus = "disabled", "credential_suspended"
-	if restore {
-		state, out.ActionStatus = "restored", "credential_restored"
+	out.ActionStatus = "credential_suspended"
+	switch next.State {
+	case "restored":
+		out.ActionStatus = "credential_restored"
+	case "deleted":
+		out.ActionStatus = "credential_removed"
 	}
+	detail := "Verified the resulting CPA configuration and runtime route"
 	if err != nil {
-		state, out.ActionStatus = "attention", "credential_action_uncertain"
-		if errors.Is(err, errProviderPrecondition) {
-			state, out.ActionStatus = "precondition_failed", "provider_config_conflict"
-		}
-	}
-	for _, intent := range c.dispositions {
-		next := *intent
-		next.State, next.UpdatedAt = state, en.now()
-		if err == nil {
-			next.Snapshot = verified[next.AuthID]
-		} else if state == "precondition_failed" && previous[next.AuthID] != nil {
-			next = *previous[next.AuthID]
-		}
-		update.dispositions = append(update.dispositions, &next)
-	}
-	detail := "Verified provider configuration and resulting CPA runtime membership"
-	if err != nil {
+		next.State, next.Snapshot, out.ActionStatus = "attention", snapshot, "credential_action_uncertain"
 		detail = scrubError(err)
+		if errors.Is(err, errProviderPrecondition) {
+			next.State, out.ActionStatus = "precondition_failed", "provider_config_conflict"
+			if prior != nil {
+				next = *prior
+			}
+		}
 	}
-	update.audits = append(update.audits, en.audit(out.ActionStatus, r.ID, run.ID, actionID, detail))
+	next.UpdatedAt = en.now()
+	update.disposition = &next
+	update.audits = append(update.audits, en.audit(out.ActionStatus, r.ID, run.ID, intent.ActionID, detail))
 	_ = en.commitLocked(update)
 }
 

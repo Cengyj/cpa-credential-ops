@@ -10,12 +10,20 @@ import (
 // The idempotency reservation, progress receipt and active index form one commit.
 func (j *journal) acceptAccountBatch(id, fingerprint string, view batchReceipt) error {
 	err := j.db.Update(func(tx *bolt.Tx) error {
+		if err := prepareAccountBatchStore(tx); err != nil {
+			return err
+		}
 		bucket, err := tx.CreateBucketIfNotExists([]byte(batchBucket))
 		if err != nil {
 			return err
 		}
 		if _, err = bucket.CreateBucketIfNotExists([]byte(activeBatchBucket)); err != nil {
 			return err
+		}
+		if bucket.Bucket([]byte(unconfirmedBatchBucket)) == nil {
+			if err := tx.Bucket([]byte("meta")).Put([]byte(accountBatchBucketsKey), []byte(batchBucket)); err != nil {
+				return err
+			}
 		}
 		if err = putGob(tx, "idempotency", id, idempotency{BatchVersion: 1, Fingerprint: fingerprint, Created: j.now()}); err != nil {
 			return err
@@ -88,6 +96,9 @@ func saveBatch(tx *bolt.Tx, id string, view batchReceipt) error {
 		if err != nil {
 			return err
 		}
+		if err := tx.Bucket([]byte("meta")).Put([]byte(accountBatchBucketsKey), []byte(unconfirmedBatchBucket)); err != nil {
+			return err
+		}
 		if held.Get([]byte(row.CommitRef)) == nil {
 			if err := held.Put([]byte(row.CommitRef), []byte(id)); err != nil {
 				return err
@@ -115,6 +126,12 @@ func (j *journal) updateBatch(id string, view batchReceipt) error {
 			if view.active() {
 				view.Status = "cancelling"
 			}
+		}
+		now := j.now()
+		view.UpdatedAt = &now
+		view.StartedAt = previous.StartedAt
+		if view.Status == "running" && view.StartedAt == nil {
+			view.StartedAt = &now
 		}
 		return saveBatch(tx, id, view)
 	})

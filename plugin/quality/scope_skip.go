@@ -8,6 +8,7 @@ import (
 )
 
 type ScopeSkipDetail struct {
+	State             string `json:"state,omitempty"`
 	waitingCredential string
 	NotExecuted       bool   `json:"not_executed,omitempty"`
 	RunID             string `json:"run_id,omitempty"`
@@ -34,6 +35,8 @@ func newScopedRun(rule *Rule, t Target, config RunConfig, question Question, bat
 		f.ProviderName = t.ProviderName
 		if snapshot == nil || rule.LegacyProviderObservation {
 			f.UpstreamErrorActions = nil
+		} else {
+			maps.DeleteFunc(f.UpstreamErrorActions, func(_, action string) bool { return action != disableCredential })
 		}
 	}
 	f.Fingerprint = fingerprint(f)
@@ -92,6 +95,9 @@ func providerRouteProblem(t Target, models []string) *scopeRejection {
 			return &scopeRejection{"blocked: provider model is not registered", ScopeSkipDetail{Code: "provider_model_unavailable", Model: model, Reason: "供应商未注册所选模型。"}}
 		}
 	}
+	if reason := providerPlanProbeReason(t, models); reason != "" {
+		return rejectScope("blocked: Codex provider probe unavailable", "provider_probe_unavailable", reason)
+	}
 	return nil
 }
 
@@ -147,6 +153,9 @@ func missingCredentialSkip() ScopeSkipDetail {
 }
 
 type ScopeDispatchSummary struct {
+	Waiting              int               `json:"waiting,omitempty"`
+	OutOfScope           int               `json:"out_of_scope,omitempty"`
+	OutOfScopeDetails    []ScopeSkipDetail `json:"out_of_scope_details,omitempty"`
 	DirectoryUnavailable bool              `json:"directory_unavailable,omitempty"`
 	Reason               string            `json:"reason,omitempty"`
 	RecoveryCount        int               `json:"recovery_count,omitempty"`
@@ -178,8 +187,14 @@ func (d *ruleDispatch) skip(t Target, detail ScopeSkipDetail) {
 	if detail.ObjectType == objectProvider {
 		detail.AuthIndex = t.AuthIndex
 	}
+	if detail.State == "" {
+		detail.State = scopeDetailState(detail)
+	}
 	d.SkipDetails = append(d.SkipDetails, detail)
 	d.Skipped++
+	if detail.State == "waiting" {
+		d.Waiting++
+	}
 }
 
 func (d *ruleDispatch) skipManaged(t Target, err error) {
@@ -248,6 +263,10 @@ func runtimeSkip(t Target) ScopeSkipDetail {
 		switch r {
 		case "operator_disabled", "manual_disabled":
 			reasons = append(reasons, "凭证已停用")
+		case "provider_group_disabled":
+			reasons = append(reasons, "提供商配置组开关已关闭")
+		case "provider_models_excluded":
+			reasons = append(reasons, "当前有效 excluded-models 通配规则屏蔽全部模型")
 		case "native_unavailable":
 			reasons = append(reasons, "宿主标记为不可用")
 		case "native_cooldown":
@@ -273,4 +292,48 @@ func runtimeSkip(t Target) ScopeSkipDetail {
 		text += "，" + strings.Join(reasons, "、")
 	}
 	return ScopeSkipDetail{Code: "runtime_unavailable", Reason: text + "。"}
+}
+
+// Membership describes selection only; historical handling is checked by admission.
+func scopeExclusion(r *Rule, t Target) ScopeSkipDetail {
+	if !r.acceptsSubject(t) {
+		return ScopeSkipDetail{Code: "object_type_excluded", Reason: "当前对象类型未在本规则中勾选。"}
+	}
+	if t.IsProvider && (contains(t.Reasons, "provider_group_disabled") || contains(t.Reasons, "provider_models_excluded")) {
+		detail := runtimeSkip(t)
+		detail.Code = "current_disabled"
+		return detail
+	}
+	return ScopeSkipDetail{Code: "current_disabled", Reason: "CPA 当前对象已停用，不属于全部已启用对象范围。"}
+}
+
+func (d *ruleDispatch) outside(t Target, detail ScopeSkipDetail) {
+	detail.State, detail.NotExecuted = "out_of_scope", true
+	detail.AuthID, detail.Email, detail.ObjectType = t.AuthID, t.Email, objectType(t)
+	if t.IsProvider {
+		detail.AuthIndex = t.AuthIndex
+	}
+	d.OutOfScope++
+	d.OutOfScopeDetails = append(d.OutOfScopeDetails, detail)
+}
+
+func scopeDetailState(detail ScopeSkipDetail) string {
+	if detail.waitingCredential != "" {
+		return "waiting"
+	}
+	switch detail.Code {
+	case "provider_directory_unavailable", "management_session_required", "snapshot_unavailable", "snapshot_runtime_conflict", "catalog_unavailable", "provider_runtime_unconfirmed", "credential_write_in_flight", "ownership_changed", "queue_full":
+		return "waiting"
+	default:
+		return "skipped"
+	}
+}
+
+func (d *ruleDispatch) countWaiting() {
+	d.Waiting = 0
+	for _, detail := range d.SkipDetails {
+		if detail.State == "waiting" {
+			d.Waiting++
+		}
+	}
 }

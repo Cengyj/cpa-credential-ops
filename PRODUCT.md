@@ -1,6 +1,8 @@
 # Product
 
-> The [CPA 8.0.76 panel on port 8317](http://127.0.0.1:8317/management.html#/plugin-pages/model-quality/0) runs UI 12.8.0, plugin 0.18.11 and Go+Sobek 2.1.3 as of 2026-11-18. This release removes the reset email row, distinguishes option hover and selected surfaces, and separates the bordered execution flow from the buttons. The connection dialog shows the loaded UI version. See the [dialog and UI checks](docs/UI_REWORK_12_8_0_CN.md) and [deployment record](artifacts/ui-rework-12.8.0/deployment.json). Port 18417 is a synthetic preview.
+> Current source: plugin 0.33.0, UI 14.1.2, embedded Go/Sobek 2.2.1. The current local acceptance target is the recorded CPA 8.1.4 fork at commit 83995b3 on port 8318 (Linux amd64). Source, synthetic tests and actual deployment are reported separately in [the current implementation record](docs/OPTIMIZATION_2026_11_28_CN.md). Versioned UI sections below describe historical decisions, not a current deployment inventory.
+
+The service owns accepted work independently of the page. A browser restores its own saved identity and authenticates every business request; the private background authorization is never returned to the browser. A task center queries existing account and quality records across workspaces, with bounded pages and stable references. Execution completion, answer quality and credential disposition remain distinct. Manual test results show their original frozen configuration; loading that configuration into a new draft never starts a new test.
 
 ## Platform
 

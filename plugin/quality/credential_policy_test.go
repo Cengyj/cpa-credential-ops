@@ -74,8 +74,8 @@ func managementTestFixture(t *testing.T) *managementFixture {
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + readinessPath:
 			write(map[string]int{"in_flight": 0})
-		case "GET /v8/management/config/api-keys":
-			write(map[string]any{})
+		case "GET /v8/management/config/api-keys/codex":
+			write([]any{})
 		case "POST /v8/management/requests/api-call":
 			var body struct {
 				AuthIndex         string `json:"auth_index"`
@@ -538,9 +538,15 @@ func TestManagedDeleteStopsDependentsAndDoesNotRecreate(t *testing.T) {
 	if !f.engine.rules[r.ID].Enabled || !f.engine.rules[observer.ID].Enabled {
 		t.Fatal("credential removal changed rule enablement")
 	}
+	if _, err := f.engine.PrepareCredentialLogin(context.Background(), CredentialLoginPrepareRequest{AuthID: "one", PreparationID: "missing-entry"}); err == nil {
+		t.Fatal("account preparation allowed recreating a still-missing deleted credential")
+	}
 	f.add("one")
-	if _, err := f.engine.PrepareCredentialLogin(context.Background(), CredentialLoginPrepareRequest{AuthID: "one", PreparationID: "recreate"}); err == nil {
-		t.Fatal("automatic login can recreate removed credential")
+	if reply, err := f.engine.PrepareCredentialLogin(context.Background(), CredentialLoginPrepareRequest{AuthID: "one", PreparationID: "current-entry"}); err != nil || !reply.Ready {
+		t.Fatal("historical deletion blocked the already enabled CPA entry", reply, err)
+	}
+	if f.deletes != 1 || len(f.patches) != 0 || activeDisposition(f.engine.managed["one"]) {
+		t.Fatal("account preparation replayed deletion or retained the old restriction")
 	}
 }
 

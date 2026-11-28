@@ -9,6 +9,59 @@ import (
 	"time"
 )
 
+func TestConflictingSourceNeverClassifiedAsFile(t *testing.T) {
+	for _, target := range []Target{
+		{ObjectType: objectOAuth, ProviderFamily: "codex"},
+		{ObjectType: objectOAuth, Type: "config_api_key"},
+		{ObjectType: objectOAuth, IsProvider: true},
+		{ObjectType: objectProvider},
+		{ObjectType: "unrecognized-source"},
+	} {
+		if got := objectType(target); got != objectUnknown {
+			t.Fatalf("contradictory source classified as %s: %+v", got, target)
+		}
+	}
+}
+
+func TestCodexGroupScopeSeparatesFileCredentialsAndConfiguredRoutes(t *testing.T) {
+	ctx := context.Background()
+	file := scopedTarget("codex-account.json", "a", "b")
+	file.Provider, file.ObjectType = "codex", objectOAuth
+	first := policyProvider()
+	first.ProviderGroupID, first.ProviderDisableUnit = "codex-group", "route"
+	second := first
+	second.AuthID, second.AuthIndex = "codex-route-2", "ix-2"
+	unrelated := first
+	unrelated.AuthID, unrelated.AuthIndex, unrelated.ProviderGroupID = "other-route", "ix-other", "other-group"
+	unrelated.ProviderName, unrelated.Provider, unrelated.ProviderFamily = "Codex", "openai-compatible-codex", "openai-compatibility"
+	conflict := second
+	conflict.identityConflict = true
+	if listedGroup([]Target{first, conflict}, first.ProviderGroupID) || listedGroup([]Target{conflict, first}, first.ProviderGroupID) {
+		t.Fatal("accepted a new group binding with a conflicting member")
+	}
+	en, _, base := scopeFixture(t, file, first, second, unrelated)
+	r := *base
+	r.ID, r.Revision = "", 0
+	r.ObjectTypes = []string{objectOAuth, objectProvider}
+	preview, err := en.previewRuleScope(ctx, r)
+	if err != nil || preview.Count != 3 || preview.Candidates[objectOAuth] != 1 || preview.Candidates[objectProvider] != 2 {
+		t.Fatalf("mixed enabled scope: %+v, %v", preview, err)
+	}
+	r.TargetScope, r.TargetGroup = "single", first.ProviderGroupID
+	saved, err := en.SaveRule(ctx, r, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := en.dispatchRule(ctx, saved.ID, saved.Revision, false)
+	if err != nil || receipt.Count != 2 || receipt.Candidates[objectOAuth] != 0 || receipt.Candidates[objectProvider] != 2 {
+		t.Fatalf("specified Codex group: %+v, %v", receipt, err)
+	}
+	r.TargetGroup = unrelated.ProviderGroupID
+	if _, err := en.SaveRule(ctx, r, false); err == nil {
+		t.Fatal("accepted an OpenAI-compatible group named Codex")
+	}
+}
+
 func TestPreviewAndDispatchMatchObjectTypes(t *testing.T) {
 	ctx := context.Background()
 	file := scopedTarget("file", "a", "b")
@@ -53,13 +106,11 @@ func TestPreviewAndDispatchMatchObjectTypes(t *testing.T) {
 	}
 	r.ObjectTypes = []string{objectProvider}
 	r.TargetScope, r.AuthID, r.TargetAuthIndex, r.Provider = "single", a.AuthID, a.AuthIndex, a.Provider
-	for _, want := range []int{1, 2} {
-		if want == 2 {
-			r.AuthorizedGroups = []string{a.ProviderGroupID}
-		}
+	for _, oldGrant := range [][]string{nil, {a.ProviderGroupID}} {
+		r.AuthorizedGroups = oldGrant
 		preview, err := en.previewRuleScope(ctx, r)
-		if err != nil || preview.Count != want {
-			t.Fatal(preview, err)
+		if err != nil || preview.Count != 1 {
+			t.Fatal("an obsolete group grant changed a single-route scope", preview, err)
 		}
 	}
 	r.AuthID, r.Provider, r.TargetAuthIndex, r.TargetGroup = "", "", "", a.ProviderGroupID
@@ -82,8 +133,9 @@ func TestPreviewAndDispatchMatchObjectTypes(t *testing.T) {
 		t.Fatal(p, err)
 	}
 	saved.AuthorizedGroups = []string{a.ProviderGroupID}
-	if _, err := en.SaveRule(ctx, *saved, true); err == nil {
-		t.Fatal("group-wide writes allowed for a per-route family")
+	updated, err := en.SaveRule(ctx, *saved, true)
+	if err != nil || len(updated.AuthorizedGroups) != 0 {
+		t.Fatal("obsolete group authorization was persisted", err)
 	}
 }
 

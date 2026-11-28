@@ -5,16 +5,15 @@ import "context"
 // An absent model is meaningful only on a verified catalog row for the same
 // enabled target. A disabled target's missing catalog is expected.
 func catalogMissingModelAction(rule *Rule, target Target, snapshot CredentialSnapshot, detail ScopeSkipDetail) bool {
-	if rule == nil || !credentialMutation(rule.UpstreamErrorActions["model_unsupported"]) {
+	if rule == nil {
 		return false
 	}
-	if rule.AuthID != "" && rule.AuthID != target.AuthID {
-		// providerWriteSnapshots revalidates this group's anchor and every member
-		// before a provider disposition can reach the final catalog confirmation.
-		if !rule.expandedProviderPeer(target.AuthID) || !rule.holdsGroup(target) || snapshot.ProviderMechanism != "group_disabled" ||
-			target.ProviderGroupID != snapshot.ProviderGroupID || !contains(snapshot.ProviderMembers, rule.AuthID) {
-			return false
-		}
+	action := rule.UpstreamErrorActions["model_unsupported"]
+	if !credentialMutation(action) || target.IsProvider && action != disableCredential {
+		return false
+	}
+	if rule.subjectBindingProblem(target) != nil || rule.AuthID != "" && rule.AuthID != target.AuthID {
+		return false
 	}
 	return (rule.AuthID == "" || rule.Provider == target.Provider) &&
 		detail.Code == "missing_model" && detail.Model != "" && contains(rule.Models, detail.Model) &&
@@ -42,6 +41,8 @@ func (en *Engine) confirmCatalogActionLocked(run *Run, rule *Rule) bool {
 	if !ok {
 		return false
 	}
-	target, err := host.pinnedTarget(en.ctx, f.AuthID, f.ManagedProbe.AuthIndex)
+	target, err := decisionReadLocked(en, en.ctx, run, rule, func() (Target, error) {
+		return host.pinnedTarget(en.ctx, f.AuthID, f.ManagedProbe.AuthIndex)
+	})
 	return err == nil && catalogMissingModelAction(rule, target, *f.ManagedProbe, ScopeSkipDetail{Code: "missing_model", Model: f.CatalogMissingModel})
 }

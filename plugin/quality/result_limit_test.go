@@ -352,53 +352,37 @@ func TestResultLimitIncludesLastDecisionAfterClockChanges(t *testing.T) {
 	}
 }
 
-func TestGroupEvidenceLivesThroughDecisionAndHistoryCleanup(t *testing.T) {
+func TestCodexEvidenceLivesThroughDecisionAndHistoryCleanup(t *testing.T) {
 	for _, outcome := range []string{"confirmed", "unconfirmed"} {
 		t.Run(outcome, func(t *testing.T) {
 			en, host, rule := retainedProviderGroup(t)
 			rule.Samples, rule.MaxResults = 2, 1
-			first := providerGroupRun(en, rule, host.snapshots["a"], "correct", "batch")
-			second := providerGroupRun(en, rule, host.snapshots["b"], "correct", "batch")
-			for _, run := range []*Run{first, second} {
-				run.Config.Samples = 2
-				next := run.Samples[0]
-				next.Index = 1
-				run.Samples = append(run.Samples, next)
-				run.Status = "running"
-			}
+			current := host.snapshots["a"]
+			current.ProviderMechanism, current.ProviderMembers = "excluded_models", []string{"a"}
+			host.snapshots["a"], en.managed["a"].Snapshot = current, current
+			run := providerGroupRun(en, rule, current, "correct", "batch")
+			run.Config.Samples = 2
+			second := run.Samples[0]
+			second.Index = 1
+			run.Samples = append(run.Samples, second)
+			run.Status = "running"
 			if outcome == "unconfirmed" {
 				host.writeErr = errors.New("offline write confirmation lost")
 			}
-			en.finish(first.ID, nil)
-			assertComplete := func(id string) {
-				t.Helper()
-				run := en.runs[id]
-				if run == nil || len(run.Samples) != 2 || run.PrunedSamples != 0 {
-					t.Fatalf("incomplete group evidence for %s", id)
-				}
+			en.finish(run.ID, nil)
+			got := en.runs[run.ID]
+			if !host.snapshots["b"].Disabled {
+				t.Fatal("history cleanup changed the sibling route")
 			}
-			assertComplete(first.ID)
-			if _, err := en.clearRuleHistory(); err != nil {
-				t.Fatal(err)
-			}
-			if err := en.Prune(en.now().AddDate(0, 0, 365)); err != nil {
-				t.Fatal(err)
-			}
-			assertComplete(first.ID)
-			en.finish(second.ID, nil)
 			if outcome == "confirmed" {
-				if len(host.writes) != 1 || host.writes[0] || en.runs[second.ID].ActionStatus != "credential_restored" {
-					t.Fatal("group decision missing", host.writes, en.runs[second.ID].ActionStatus)
-				}
-				for _, run := range []*Run{first, second} {
-					if got := en.runs[run.ID]; len(got.Samples) != 1 || got.PrunedSamples != 1 {
-						t.Fatal("completed group exceeded history window")
-					}
+				if len(host.writes) != 1 || host.writes[0] || got.ActionStatus != "credential_restored" ||
+					len(got.Samples) != 1 || got.PrunedSamples != 1 {
+					t.Fatal("the full route result was not used before pruning", got.ActionStatus)
 				}
 				return
 			}
-			if en.runs[second.ID].ActionStatus != "credential_action_uncertain" {
-				t.Fatal("expected unconfirmed group write")
+			if got.ActionStatus != "credential_action_uncertain" || len(got.Samples) != 2 {
+				t.Fatal("unconfirmed route write lost its complete evidence", got.ActionStatus)
 			}
 			if err := en.DeleteRule(t.Context(), rule.ID, rule.Revision); err != nil {
 				t.Fatal(err)
@@ -409,12 +393,9 @@ func TestGroupEvidenceLivesThroughDecisionAndHistoryCleanup(t *testing.T) {
 			if err := en.Prune(en.now().AddDate(0, 0, 365)); err != nil {
 				t.Fatal(err)
 			}
-			for _, run := range []*Run{first, second} {
-				assertComplete(run.ID)
-				var stored Run
-				if err := en.store.Get("runs", run.ID, &stored); err != nil || len(stored.Samples) != 2 {
-					t.Fatalf("orphaned group lost its persisted evidence: %s %v", run.ID, err)
-				}
+			var stored Run
+			if err := en.store.Get("runs", run.ID, &stored); !errors.Is(err, os.ErrNotExist) || en.managed[run.Config.AuthID] != nil {
+				t.Fatal("deleted route retained ordinary ownership or evidence", err)
 			}
 		})
 	}
@@ -588,9 +569,6 @@ func TestManualRetentionAndRuleDeletion(t *testing.T) {
 		result, err := en.dispatchRule(ctx, r.ID, r.Revision, false)
 		if err != nil || result.Count != 1 {
 			t.Fatal(result, err)
-		}
-		if err := en.DeleteRule(ctx, r.ID, r.Revision); err == nil {
-			t.Fatal("deleted active rule")
 		}
 		en.executeTask(en.nextRunnableLocked())
 	}

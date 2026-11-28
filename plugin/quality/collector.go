@@ -30,21 +30,24 @@ func newCollector(limit int) *collector {
 	return &collector{limit: limit, frameLimit: limit, transportLimit: limit}
 }
 
-// Native streams include repeated JSON envelopes, reasoning and SSE metadata.
+// Streams include repeated JSON envelopes, reasoning and SSE metadata.
 // The configured answer limit does not also measure these transport bytes.
+func streamTransportLimit(limit int) int {
+	const maximum = 64 << 20
+	if limit < maximum/64 {
+		return max(1<<20, max(0, limit)*64)
+	}
+	return maximum
+}
+
 func newNativeStreamCollector(limit int) *collector {
 	const frameOverhead = 16 << 10
 	const maxFrame = 16 << 20
-	const maxTransport = 64 << 20
 	frame := maxFrame
 	if limit <= (maxFrame-frameOverhead)/6 {
 		frame = max(0, limit)*6 + frameOverhead
 	}
-	transport := maxTransport
-	if limit < maxTransport/64 {
-		transport = max(1<<20, max(0, limit)*64)
-	}
-	return &collector{limit: limit, frameLimit: frame, transportLimit: transport, nativeStream: true}
+	return &collector{limit: limit, frameLimit: frame, transportLimit: streamTransportLimit(limit), nativeStream: true}
 }
 
 func (c *collector) receive(size int) error {

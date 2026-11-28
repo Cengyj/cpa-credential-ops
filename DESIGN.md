@@ -193,6 +193,12 @@ components:
 
 # Design System: Model Quality
 
+## Current service UI — 14.1.2
+
+The historical token table above remains the visual foundation. The current interface preserves the three business workspaces. The redundant upper-right background-task button and its badge are removed; task deep links and existing workspace history remain available. Task pages use compact rows with explicit execution results, filters, stable cursor navigation and links to original records. Refreshes retain useful content and identify stale reads. Counts appear inside the task list; hidden workspaces do not poll for a decorative badge.
+
+Manual results retain their frozen configuration in an accessible detail dialog, leaving the answer readable. The left editor is explicitly a new draft; loading an old configuration requires an action and never submits it. Terminal summaries include failed and unknown sample counts, elapsed time and cancellation limits. An empty plugin account library points to testing existing CPA credentials without requesting account secrets. Light, white and dark themes remain local assets, with narrow layouts and focus-return checks documented in [the current implementation record](docs/OPTIMIZATION_2026_11_28_CN.md).
+
 > **Current design:** [UI 12.8.0 reset confirmation](docs/UI_REWORK_12_8_0_CN.md) builds on [12.1.1's workspaces](docs/UI_REWORK_12_1_1_CN.md). The reset dialog separates account identity, authenticator impact, optional actions and the exact pending plan. The rest of the interface keeps its three themes, horizontal navigation, compact account rows, responsive answer comparisons and shared metrics band.
 
 > UI 11.18.0 / plugin 0.17.3 / Go+Sobek 2.1.3 puts Account management first and redesigns Login tasks around compact results and visible diagnostic logs. Offline checks, native packaging and 8317 deployment/restart verification passed with protected state preserved. The unchanged CPA foundation and toSub2 plan colors remain. [UI 11.18.0](docs/UI_REWORK_11_18_0_CN.md) tracks evidence; prior reports remain historical.

@@ -172,10 +172,11 @@ async function main() {
           if (control.badReceipt) return route.fulfill({ json: { deleted: 2, kept: 2, archived: 'invalid count' } });
           return route.fulfill({ json: receipt });
         });
-        await page.goto(url); await page.selectOption('#theme-toggle', theme);
+        await page.goto(url);
         report.ui_version=JSON.parse(await page.locator('#build-info').textContent()).ui_version;
         await page.click('#connection-open'); await page.fill('#management-key', management_key);
         await page.click('#connection-form button[type=submit]'); await page.waitForSelector('body.connected');
+        await page.selectOption('#theme-toggle', theme);
         await page.click('[data-page=operations]');
         await page.click('[data-rule-select=rule-a]');
         const confirm = async () => {
@@ -294,7 +295,12 @@ async function main() {
       assert.doesNotMatch(await page.locator('#page-operations').innerText(),/保留的凭证处置|处置记录已保留|核对人工处理/);
       return targets.map(t=>({auth_id:t.auth_id,runtime_status:t.runtime_status,plugin_error_policy_block:!!t.error_policy_block}));
     }
-    const deleteA = [{p:'/rules',body:{id:a,revision:3}}];
+    const assertDeleteA = writes => {
+      assert.equal(writes.length, 1);
+      assert.equal(typeof writes[0].body.idempotency_key, 'string');
+      assert(writes[0].body.idempotency_key.length > 0);
+      assert.deepEqual(writes, [{p:'/rules',body:{id:a,revision:3,idempotency_key:writes[0].body.idempotency_key}}]);
+    };
     await scenario('delete_rule_with_handling', async ({page,confirm,snapshot,screenshot,writes}) => {
       const description = await openOwnedDeletion(page); await page.click('#action-cancel');
       assert.deepEqual(writes,[]); await openOwnedDeletion(page); await screenshot('confirm'); await confirm();
@@ -307,7 +313,7 @@ async function main() {
       const end = await snapshot();
       assert.deepEqual(end.activity.sort(),['in-progress','protected','second']);
       assert.deepEqual(end.history.sort(),['manual','other-manual']);
-      assert.deepEqual(writes,deleteA); await page.click('[data-page=operations]'); await screenshot('refreshed');
+      assertDeleteA(writes); await page.click('[data-page=operations]'); await screenshot('refreshed');
       return {description,deleted,refreshed_targets:targets,end,cpa_writes:0};
     }, {confirmedHandling:true});
     await scenario('delete_rule_with_handling_read_failure', async ({page,control,confirm,snapshot,screenshot,writes}) => {
@@ -319,7 +325,7 @@ async function main() {
       const targets = await verifyDeletedAfterRefresh(page,[b],['fixture-quality-primary']);
       await page.waitForFunction(()=>!document.querySelector('#notice:not(.hidden)')?.textContent.includes('列表读取失败'));
       const end = await snapshot();
-      assert.deepEqual(end.activity.sort(),['in-progress','protected','second']); assert.deepEqual(writes,deleteA);
+      assert.deepEqual(end.activity.sort(),['in-progress','protected','second']); assertDeleteA(writes);
       await page.locator('#rules-list').scrollIntoViewIfNeeded();
       await screenshot('refreshed');
       return {failed,refreshed_targets:targets,end,cpa_writes:0};
@@ -328,7 +334,7 @@ async function main() {
       await openOwnedDeletion(page); await confirm();
       const targets = await verifyDeletedAfterRefresh(page,[],['route-one','route-two']);
       const end = await snapshot();
-      assert.equal(await page.locator('[data-rule-select]').count(),0); assert.deepEqual(end.activity,[]); assert.deepEqual(writes,deleteA);
+      assert.equal(await page.locator('[data-rule-select]').count(),0); assert.deepEqual(end.activity,[]); assertDeleteA(writes);
       await page.locator('#rules-list').scrollIntoViewIfNeeded();
       await screenshot('refreshed');
       return {refreshed_targets:targets,end,cpa_writes:0};
@@ -371,7 +377,9 @@ async function main() {
       assert(!end.selected);
       assert(await page.locator('[data-delete-run=active-manual]').isDisabled());
       assert(await page.locator('#history-pagination').isHidden());
-      assert.equal(await page.evaluate(storage => sessionStorage.getItem(storage), receiptStorage), 'synthetic-active-receipt');
+      assert.equal(await page.evaluate(storage => sessionStorage.getItem(storage), receiptStorage), null);
+      const activeReceipt = 'model-quality:manual-commands:' + prefix + ':pending:synthetic-active-receipt';
+      assert.equal(await page.evaluate(storage => localStorage.getItem(storage), activeReceipt), 'legacy');
       assert.equal(await page.locator('#run-submit').getAttribute('aria-busy'), 'true');
       assert.match(await page.locator('#manual-config-summary').textContent(), /测试中/);
       assert.match(end.notice, /\b13\b/);

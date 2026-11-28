@@ -160,7 +160,7 @@ type commercialConfigFailureTransport struct {
 }
 
 func (h commercialConfigFailureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Path == providerConfigPath {
+	if r.URL.Path == providerConfigPath+"/codex" {
 		return &http.Response{StatusCode: h.code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 	}
 	return h.base.RoundTrip(r)
@@ -189,7 +189,7 @@ func TestCommercialFileAcknowledgmentIsIndependentOfProviderConfig(t *testing.T)
 	}
 }
 
-func TestCommercialUncertainRecoveryRemainsQuarantinedUntilExplicitResolution(t *testing.T) {
+func TestCommercialEndedRecoveryConvergesFromCurrentCPAStateAfterRestart(t *testing.T) {
 	f := managementTestFixture(t)
 	rule := f.rule(t, disableCredential, true, true)
 	f.answers["a"] = "5"
@@ -203,26 +203,29 @@ func TestCommercialUncertainRecoveryRemainsQuarantinedUntilExplicitResolution(t 
 	}
 	before := f.probes
 	f.statusFailure = false
+	f.verifyManagement(t)
 	if err := f.engine.Close(); err != nil {
 		t.Fatal(err)
 	}
-	f.engine, err = New(f.engine.cfg, f.host)
+	cfg, clock := f.engine.cfg, f.engine.now
+	store, err := OpenStore(cfg.DataDir, cfg.MaxStorageBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.engine = &Engine{store: store, host: f.host, cfg: cfg, rules: map[string]*Rule{}, runs: map[string]*Run{},
+		active: map[string]context.CancelFunc{}, busyAuth: map[string]struct{}{}, queue: make(chan string, 32),
+		ctx: context.Background(), now: clock}
 	t.Cleanup(func() { _ = f.engine.Close() })
-	if _, err := f.engine.visibleTargets(context.Background()); err != nil {
+	if err := f.engine.load(); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := f.engine.dispatchRule(context.Background(), rule.ID, rule.Revision, false)
-	if err != nil || len(receipt.PreflightDetails) != 1 || receipt.PreflightDetails[0].Code != "handling_blocked" || f.engine.nextRunnableLocked() != nil || f.engine.managed["one"].State != "attention" || len(f.patches) != 2 || f.probes != before {
-		t.Fatal("restart, enabled observation or dispatch replayed an uncertain write", receipt, err)
+	if f.probes != before || len(f.patches) != 2 || f.engine.managed["one"].State != "attention" {
+		t.Fatal("startup replayed or prematurely resolved a historical write")
 	}
-	if err := f.engine.acknowledgeHandling(context.Background(), rule.ID, "one", f.engine.managed["one"].ActionID); err != nil {
-		t.Fatal("explicit verification could not resolve the enabled credential", err)
-	}
-	if activeDisposition(f.engine.managed["one"]) || len(f.patches) != 2 || f.probes != before {
-		t.Fatal("explicit verification made an extra model call or CPA write")
+	fresh, err := f.round(t, rule)
+	if err != nil || len(fresh) != 1 || fresh[0].Status != "completed" || fresh[0].ActionStatus != "observe_only" ||
+		activeDisposition(f.engine.managed["one"]) || len(f.patches) != 2 || f.probes != before+2 {
+		t.Fatal("current enabled state did not converge without an extra CPA write", fresh, err)
 	}
 }
 

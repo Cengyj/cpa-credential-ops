@@ -63,6 +63,30 @@ class PrivateSourceInventoryTests(unittest.TestCase):
         names = set(release_support.snapshot('plugin', self.root)) | set(release_support.snapshot('runtime', self.root))
         self.assert_source_only(names)
 
+    def test_explicit_host_baseline_is_recorded_in_build(self):
+        context = self.root.parent / 'context'
+        source = self.root.parent / 'host814'
+        source.mkdir()
+        baseline = self.root.parent / 'local-814.json'
+        baseline.write_text(json.dumps({'build_version': '8.1.4', 'git_commit': 'local-import',
+                                        'provenance': 'synthetic archive', 'sha256': {}}))
+        with patch.object(prepare_official_context, 'ROOT', self.root), contextlib.redirect_stdout(io.StringIO()):
+            prepare_official_context.prepare(context, source, baseline)
+        build = json.loads((context / 'host-build.json').read_text())
+        self.assertEqual(build['version'], '8.1.4')
+        self.assertEqual(build['source_commit'], 'local-import')
+        self.assertEqual(build['source_baseline'], baseline.name)
+        manifest = json.loads((context / 'build-inputs.json').read_text())
+        self.assertEqual(manifest['host_build'], build)
+
+    def test_unsafe_host_manifest_never_creates_context(self):
+        context = self.root.parent / 'context'
+        baseline = self.root.parent / 'unsafe.json'
+        baseline.write_text(json.dumps({'sha256': {'../escape': 'unused'}}))
+        with patch.object(prepare_official_context, 'ROOT', self.root), self.assertRaises(ValueError):
+            prepare_official_context.prepare(context, self.root, baseline)
+        self.assertFalse(context.exists())
+
     def test_git_ignores_only_runtime_records(self):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
         (self.root / '.gitignore').write_text((SCRIPTS.parent / '.gitignore').read_text())

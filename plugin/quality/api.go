@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -19,6 +20,8 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 	status := 200
 	headers := http.Header{"Content-Type": {"application/json; charset=utf-8"}, "Cache-Control": {"no-store"}, "X-Content-Type-Options": {"nosniff"}}
 	switch req.Method + " " + path {
+	case "GET /tasks", "GET /tasks/detail":
+		return taskquery.Handle(req, []taskquery.Provider{en.TaskProvider()})
 	case "GET /connection", "PUT /connection", "DELETE /connection":
 		native, ok := en.host.(*NativeHost)
 		if !ok || native.Management == nil {
@@ -187,9 +190,11 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 		var body struct {
 			ID       string `json:"id"`
 			Revision uint64 `json:"revision"`
+			Key      string `json:"idempotency_key,omitempty"`
 		}
 		if err = DecodeStrict(req.Body, &body); err == nil {
-			err = en.DeleteRule(ctx, body.ID, body.Revision)
+			result, err = en.acceptRuleDelete(ctx, body.Key, body.ID, body.Revision)
+			status = http.StatusAccepted
 		}
 	case "GET /actions":
 		var items []Action

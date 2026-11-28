@@ -101,9 +101,9 @@ func (en *Engine) PrepareCredentialLogin(ctx context.Context, request Credential
 	if !en.Capabilities().QualityPause && en.localPause(probe) != "" {
 		return reply, loginPreparationError{"retained_quality_pause", unsupportedQuality()}
 	}
-	// Only a confirmed ordinary disable can become stale after a CPA operator
-	// enables the entry. Pending writes and independent pauses need no query.
-	if record := en.managed[request.AuthID]; record != nil && record.State == "disabled" {
+	// Ended ordinary handling is reconciled against CPA before establishing a
+	// new account write reservation. Live writes retain their separate guard.
+	if record := en.managed[request.AuthID]; ordinaryDisposition(record) {
 		targets, err := en.readAdmissionTargetsLocked(ctx, en.host.Targets, probe, nil)
 		if err != nil {
 			return reply, loginPreparationError{"quality_authority_unavailable", err}

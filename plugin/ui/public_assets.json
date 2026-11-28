@@ -8,5 +8,7 @@
   "workspace.js",
   "commands.js",
   "conversion.js",
-  "markup.js"
+  "markup.js",
+  "tasks.js",
+  "run-state.js"
 ]

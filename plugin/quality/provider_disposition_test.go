@@ -10,6 +10,7 @@ type groupPolicyFixture struct {
 	Host
 	snapshots map[string]CredentialSnapshot
 	writes    []bool
+	deletes   []string
 	writeErr  error
 }
 
@@ -23,7 +24,10 @@ func (h *groupPolicyFixture) Targets(ctx context.Context) ([]Target, error) {
 		target.IsProvider, target.ProviderGroupID, target.AuthIndex, target.Provider = true, s.ProviderGroupID, s.AuthIndex, s.Provider
 		target.identityVerified, target.EffectiveAvailable = true, !s.Disabled
 		target.ManualDisabled = s.Disabled
-		target.ProviderDisableUnit = "group"
+		target.ProviderDisableUnit, target.ProviderFamily = "group", "codex"
+		if s.ProviderMechanism == "excluded_models" {
+			target.ProviderDisableUnit = "route"
+		}
 		if s.Disabled {
 			target.RuntimeStatus = "disabled"
 		}
@@ -44,85 +48,40 @@ func (h *groupPolicyFixture) SetCredentialDisabled(ctx context.Context, s Creden
 	}
 	h.writes = append(h.writes, disabled)
 	for id, entry := range h.snapshots {
-		if entry.ProviderGroupID == s.ProviderGroupID {
+		if id == s.AuthID || s.ProviderMechanism == "group_disabled" && entry.ProviderGroupID == s.ProviderGroupID {
 			entry.Disabled = disabled
 			h.snapshots[id] = entry
 		}
 	}
 	return h.snapshots[s.AuthID], nil
 }
-func (h *groupPolicyFixture) DeleteCredential(context.Context, CredentialSnapshot) error {
-	panic("provider deletion")
+func (h *groupPolicyFixture) DeleteCredential(_ context.Context, s CredentialSnapshot) error {
+	if h.writeErr != nil {
+		return h.writeErr
+	}
+	if s.ProviderMechanism != "excluded_models" {
+		panic("whole-group deletion")
+	}
+	h.deletes = append(h.deletes, s.AuthID)
+	delete(h.snapshots, s.AuthID)
+	return nil
 }
 
-func TestGroupDispositionRequiresEveryFrozenRoute(t *testing.T) {
-	for _, tc := range []struct {
-		name                string
-		authorize, disabled bool
-		first, second       string
-		want                int
-	}{
-		{"no group permission", false, false, "incorrect", "correct", 0},
-		{"unknown answer", true, false, "incorrect", "unknown", 0},
-		{"missing route", true, false, "incorrect", "", 0},
-		{"one incorrect", true, false, "incorrect", "correct", 1},
-		{"all correct on enabled", true, false, "correct", "correct", 0},
-		{"partial recovery", true, true, "incorrect", "correct", 0},
-		{"complete recovery", true, true, "correct", "correct", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			en, base, r := scopeFixture(t)
-			h := &groupPolicyFixture{Host: base, snapshots: map[string]CredentialSnapshot{}}
-			en.host = h
-			r = cloneRule(en.rules[r.ID])
-			r.TargetScope = scopeAllCredentials
-			r.Models = []string{"alias"}
-			r.Samples = 1
-			r.LegacyProviderObservation = false
-			r.ObjectTypes = []string{"provider"}
-			r.Action = disableCredential
-			r.AutoRestore = true
-			if tc.authorize {
-				r.AuthorizedGroups = []string{"group"}
+func TestLegacyGroupCannotWriteWithOldAuthorization(t *testing.T) {
+	for _, action := range []string{disableCredential, deleteCredential} {
+		t.Run(action, func(t *testing.T) {
+			en, host, rule := retainedProviderGroup(t)
+			en.managed = make(map[string]*CredentialDisposition)
+			rule.Action = action
+			for id, snapshot := range host.snapshots {
+				snapshot.Disabled = false
+				host.snapshots[id] = snapshot
 			}
-			for _, id := range []string{"a", "b", "other"} {
-				s := CredentialSnapshot{AuthID: id, AuthIndex: "ix-" + id, Name: "group", Provider: "executor", ProviderGroupID: "group", ProviderMechanism: "group_disabled", ProviderMembers: []string{"a", "b"}, Disabled: tc.disabled, Fingerprint: "digest"}
-				if id == "other" {
-					s.ProviderGroupID = "other"
-					s.ProviderMembers = []string{"other"}
-					s.Disabled = false
-				}
-				h.snapshots[id] = s
-			}
-			for i, v := range []string{tc.first, tc.second} {
-				if v == "" {
-					continue
-				}
-				id := []string{"a", "b"}[i]
-				s := h.snapshots[id]
-				f := Frozen{RunConfig: RunConfig{AuthID: id, Models: []string{"alias"}, Provider: s.Provider, Samples: 1, Judge: Judge{Mode: "deterministic"}}, ManagedProbe: &s, RuleID: r.ID, RuleRevision: r.Revision, ScopeBatchID: "batch"}
-				run := &Run{ID: id, Config: f, Source: "scheduled_probe", Status: "completed", Samples: []Sample{{Model: "alias", Index: 0, ExecutionStatus: "completed", QualityVerdict: v, Evidence: Evidence{Path: "provider_config_probe", AuthID: id, RequestedModel: "alias", ResolvedModel: "wire", PayloadFingerprint: "request"}}}}
-				en.runs[id] = run
-			}
-			run := en.runs["a"]
-			c := changes()
-			c.runs[run.ID] = cloneRun(run)
-			en.mu.Lock()
-			en.decideManagedLocked(run, r, c)
-			en.mu.Unlock()
-			if len(h.writes) != tc.want || h.snapshots["other"].Disabled {
-				t.Fatal(h.writes, en.runs["a"].ActionStatus)
-			}
-			if tc.want != 0 {
-				if h.writes[0] == tc.disabled || en.managed["a"].ActionID != en.managed["b"].ActionID {
-					t.Fatal("unexpected group ownership")
-				}
-				for _, id := range []string{"a", "b"} {
-					var stored CredentialDisposition
-					if err := en.store.Get("meta", dispositionPrefix+id, &stored); err != nil || stored.ActionID != en.managed[id].ActionID || stored.Snapshot.AuthID != id {
-						t.Fatal(stored, err)
-					}
-				}
+			run := providerGroupRun(en, rule, host.snapshots["a"], "incorrect", "batch")
+			providerGroupRun(en, rule, host.snapshots["b"], "incorrect", "batch")
+			decideProviderTestRun(en, rule, run)
+			if len(host.writes) != 0 || len(host.deletes) != 0 || len(en.managed) != 0 || en.runs[run.ID].ActionStatus != "observe_only" {
+				t.Fatal("historical group obtained mutation authority")
 			}
 		})
 	}
@@ -148,6 +107,7 @@ func TestRuleScopeRetainsProviderAndOAuthBlockers(t *testing.T) {
 				target.IsProvider = kind == objectProvider
 				target.ManualDisabled, target.RuntimeStatus, target.EffectiveAvailable = true, "disabled", false
 				if target.IsProvider {
+					target.Provider, target.ProviderFamily = "codex", "codex"
 					target.ProviderGroupID, target.ProviderDisableUnit = "group", "group"
 				}
 				d := tc.setup(&target)

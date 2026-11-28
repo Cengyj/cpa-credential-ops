@@ -22,16 +22,17 @@ func TestManualProviderRespectsUncertainGroupWrite(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				uncertain := &CredentialDisposition{AuthID: "previous-route", State: state,
+				uncertain := &CredentialDisposition{AuthID: "previous-route", ActionID: "live-write", State: state,
 					Snapshot: CredentialSnapshot{ProviderMechanism: "group_disabled", ProviderGroupID: provider.ProviderGroupID}}
 				en.managed = map[string]*CredentialDisposition{"previous-route": uncertain}
+				en.credentialWrites = map[string]CredentialDisposition{uncertain.ActionID: *uncertain}
 				if queued {
 					en.execute(run.ID)
 					stored, readErr := en.Run(run.ID)
-					if readErr != nil || stored.Status != "blocked" || !strings.Contains(stored.Error, "group") {
+					if readErr != nil || stored.Status != "blocked" || !strings.Contains(stored.Error, "in flight") {
 						t.Fatal("queued manual call bypassed uncertain group state", stored, readErr)
 					}
-				} else if _, err = en.Submit(context.Background(), config); err == nil || !strings.Contains(err.Error(), "group") {
+				} else if _, err = en.Submit(context.Background(), config); err == nil || !strings.Contains(err.Error(), "in flight") {
 					t.Fatal("manual submission bypassed uncertain group state", err)
 				}
 				if host.executeCalls != 0 || en.managed["previous-route"] != uncertain || uncertain.State != state {
@@ -44,7 +45,7 @@ func TestManualProviderRespectsUncertainGroupWrite(t *testing.T) {
 
 func TestManualCurrentEnabledRouteIgnoresOldConfirmedGroupSource(t *testing.T) {
 	provider := policyProvider()
-	provider.ProviderGroupID = "same-group"
+	provider.ProviderGroupID, provider.ProviderDisableUnit = "same-group", "route"
 	en, host, _ := scopeFixture(t, provider)
 	old := &CredentialDisposition{AuthID: "previous-route", State: "disabled", UpstreamCondition: "unauthorized",
 		Snapshot: CredentialSnapshot{ProviderMechanism: "group_disabled", ProviderGroupID: provider.ProviderGroupID}}

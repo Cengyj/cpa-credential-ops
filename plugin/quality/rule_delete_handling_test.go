@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,133 +12,87 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-func TestDeleteRuleRetainsErrorSourceWithoutGrantingRecovery(t *testing.T) {
+func TestDeleteRuleClearsErrorSourcesWithoutTouchingCPA(t *testing.T) {
 	ctx := context.Background()
 	f := managementTestFixture(t)
 	en := f.engine
-	r := f.rule(t, disableCredential, true, false)
-	r.UpstreamErrorActions = map[string]string{"unauthorized": disableCredential}
-	r, err := en.saveRule(ctx, *r, true, "start")
+	rule := f.rule(t, disableCredential, true, false)
+	rule.UpstreamErrorActions = map[string]string{"unauthorized": disableCredential}
+	rule, err := en.SaveRule(ctx, *rule, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.upstreamStatus = http.StatusUnauthorized
-	runs, err := f.round(t, r)
-	if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_suspended" || !f.entries["one"].Disabled {
+	runs, err := f.round(t, rule)
+	if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_suspended" {
 		t.Fatal(runs, err)
 	}
 	other := f.rule(t, "observe_only", true, false)
 	c := changes()
 	c.dispositions = []*CredentialDisposition{
-		{AuthID: "removed", RuleID: r.ID, State: "deleted"},
-		{AuthID: "restored", RuleID: r.ID, State: "restored"},
-		{AuthID: "missing", RuleID: r.ID, State: "entry_missing"},
+		{AuthID: "answer-edge", AnswerOwnerRuleID: rule.ID, RuleID: rule.ID, State: "attention"},
+		{AuthID: "error-edge", ErrorSource: &CredentialErrorSource{RuleID: rule.ID}, State: "attention"},
+		{AuthID: "removed", RuleID: rule.ID, State: "deleted"},
 		{AuthID: "unrelated", RuleID: other.ID, State: "disabled"},
 	}
 	if err := en.commitLocked(c); err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(map[string]any{"id": r.ID, "revision": r.Revision})
-	if err != nil {
-		t.Fatal(err)
-	}
 	before := f.probes + f.nativeCalls
+	body, _ := json.Marshal(map[string]any{"id": rule.ID, "revision": rule.Revision, "idempotency_key": "delete-error-rule"})
 	resp := en.Handle(ctx, pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/model-quality/rules", Body: body})
-	if resp.StatusCode != http.StatusOK || string(resp.Body) != `{"ok":true}` {
+	var receipt ruleCommandReceipt
+	if resp.StatusCode != http.StatusAccepted || json.Unmarshal(resp.Body, &receipt) != nil || receipt.Kind != "delete" {
 		t.Fatal(resp.StatusCode, string(resp.Body))
 	}
-	if en.rules[r.ID] != nil || en.rules[other.ID] == nil || en.timers[r.ID] || en.runs[runs[0].ID] == nil {
-		t.Fatal("rule deletion lost the retained error evidence")
-	}
-	for _, authID := range []string{"removed", "restored", "missing"} {
-		if err := en.store.Get("meta", dispositionPrefix+authID, &CredentialDisposition{}); en.managed[authID] != nil || !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(authID, err)
+	awaitRuleDeletion(t, en, receipt.Key)
+	for _, id := range []string{"one", "answer-edge", "error-edge", "removed"} {
+		if err := en.store.Get("meta", dispositionPrefix+id, &CredentialDisposition{}); en.managed[id] != nil || !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("retained owned disposition", id, err)
 		}
 	}
-	if errorPolicyDisabled(en.managed["one"]).Code == "" || en.managed["unrelated"] == nil || !f.entries["one"].Disabled || len(f.patches) != 1 || f.deletes != 0 || f.probes+f.nativeCalls != before {
-		t.Fatal("deletion touched CPA or another rule's handling")
+	if en.rules[rule.ID] != nil || en.runs[runs[0].ID] != nil || en.rules[other.ID] == nil || en.managed["unrelated"] == nil || !f.entries["one"].Disabled || len(f.patches) != 1 || f.deletes != 0 || f.probes+f.nativeCalls != before {
+		t.Fatal("incomplete or overbroad deletion")
 	}
-	if err := en.Close(); err != nil {
+	en.mu.Lock()
+	if err := en.load(); err != nil {
+		en.mu.Unlock()
 		t.Fatal(err)
 	}
-	en, err = New(en.cfg, f.host)
-	if err != nil {
-		t.Fatal(err)
+	en.mu.Unlock()
+	if en.managed["one"] != nil || en.runs[runs[0].ID] != nil {
+		t.Fatal("deleted source was recovered on restart")
 	}
-	t.Cleanup(func() { _ = en.Close() })
-	if en.rules[r.ID] != nil || en.timers[r.ID] || errorPolicyDisabled(en.managed["one"]).Code == "" || en.managed["unrelated"] == nil {
-		t.Fatal("error source isolation did not survive restart")
-	}
-	other.TargetScope, other.Action, other.AutoRestore = scopeAllCredentials, disableCredential, true
-	other.ID, other.Revision = "", 0
-	other, err = en.SaveRule(ctx, *other, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reply, err := en.dispatchRule(ctx, other.ID, other.Revision, false)
-	if err != nil || reply.Count != 0 || reply.RecoveryCount != 0 || f.probes+f.nativeCalls != before || len(f.patches) != 1 {
-		t.Fatal("deleting the error rule granted a peer permission to recover", reply, err)
+	f.mu.Lock()
+	entry := f.entries["one"]
+	entry.Disabled, entry.Status = false, "active"
+	f.entries["one"] = entry
+	f.upstreamStatus = 0
+	f.mu.Unlock()
+	result, err := en.dispatchRule(ctx, other.ID, other.Revision, false)
+	if err != nil || result.Count != 1 {
+		t.Fatal("old error owner still blocks the next rule", result, err)
 	}
 }
 
-func TestDeleteRuleLeavesUnknownWriteQuarantinedWithoutRule(t *testing.T) {
-	ctx := context.Background()
+func TestDeleteRuleClearsEndedUnknownWriteWithoutReplaying(t *testing.T) {
 	f := managementTestFixture(t)
 	en := f.engine
-	r := f.rule(t, disableCredential, true, true)
-	f.answers["a"] = "5"
-	f.statusFailure = true
-	runs, err := f.round(t, r)
+	rule := f.rule(t, disableCredential, true, true)
+	f.answers["a"], f.statusFailure = "5", true
+	runs, err := f.round(t, rule)
 	if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_action_uncertain" {
 		t.Fatal(runs, err)
 	}
-	evidence := runs[0].ID
-	intent := *en.managed["one"]
-	pending := intent
-	pending.State = "disable_pending"
-	c := changes()
-	c.disposition = &pending
-	if err := en.commitLocked(c); err != nil {
-		t.Fatal(err)
-	}
-	if err := en.DeleteRule(ctx, r.ID, r.Revision); err == nil || !strings.Contains(err.Error(), "写入尚在处理中") {
-		t.Fatal("accepted deletion during a write", err)
-	}
-	c = changes()
-	c.disposition = &intent
-	if err := en.commitLocked(c); err != nil {
-		t.Fatal(err)
-	}
-	if err := en.DeleteRule(ctx, r.ID, r.Revision); err != nil {
-		t.Fatal(err)
-	}
-	var retained CredentialDisposition
-	if err := en.store.Get("meta", dispositionPrefix+"one", &retained); err != nil || retained.State != "attention" ||
-		retained.RuleID != "" || retained.RuleRevision != 0 || retained.ActionID != intent.ActionID || !sameSnapshot(retained.Snapshot, intent.Snapshot) {
-		t.Fatal("uncertain write lost its identity, snapshot or isolation", err)
-	}
-	if result, err := en.clearRuleHistory(); err != nil || result.Kept != 1 {
-		t.Fatal("uncertain write lost its evidence", result, err)
-	}
-	if err := en.Prune(en.now().AddDate(0, 0, 365)); err != nil || en.runs[evidence] == nil {
-		t.Fatal("uncertain evidence expired", err)
-	}
 	before := f.probes
-	replacement := f.rule(t, disableCredential, true, true)
-	replacement.TargetScope = scopeAllCredentials
-	replacement, err = en.SaveRule(ctx, *replacement, true)
-	if err != nil {
+	if err := en.DeleteRule(t.Context(), rule.ID, rule.Revision); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := en.dispatchRule(ctx, replacement.ID, replacement.Revision, false)
-	if err != nil || reply.RecoveryCount != 0 || reply.Count != 0 || reply.Skipped != 1 {
-		t.Fatal(reply, err)
+	if en.managed["one"] != nil || en.runs[runs[0].ID] != nil || len(f.patches) != 1 || f.probes != before || !f.entries["one"].Disabled {
+		t.Fatal("deletion retained an ownerless barrier or repeated a write")
 	}
-	if _, err := en.PrepareCredentialLogin(ctx, CredentialLoginPrepareRequest{AuthID: "one", PreparationID: "attempt"}); err == nil {
-		t.Fatal("new credential authorization bypassed an unknown write")
-	}
-	if len(f.patches) != 1 || f.probes != before || !f.entries["one"].Disabled {
-		t.Fatal("replayed or altered an uncertain write")
+	if len(commercialOrphanedHandling(t, en)) != 0 {
+		t.Fatal("deleted ordinary action remains actionable")
 	}
 }
 

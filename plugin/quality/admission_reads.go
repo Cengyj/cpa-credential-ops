@@ -70,3 +70,59 @@ func admissionReadLocked[T any](en *Engine, ctx context.Context, config RunConfi
 func (en *Engine) readAdmissionTargetsLocked(ctx context.Context, read func(context.Context) ([]Target, error), config RunConfig, rule *Rule) ([]Target, error) {
 	return admissionReadLocked(en, ctx, config, rule, func() ([]Target, error) { return read(ctx) })
 }
+
+func (en *Engine) decisionCurrentLocked(run *Run, rule *Rule) bool {
+	if run == nil || rule == nil || en.closed || en.fault != nil {
+		return false
+	}
+	current, owner := en.runs[run.ID], en.rules[rule.ID]
+	return current != nil && !current.CancelRequested && !current.HandlingEvidenceExpired && current.BlockReason == "" &&
+		(current.Status == "completed" || current.Status == "skipped") && owner != nil && owner.Enabled &&
+		owner.Revision == rule.Revision && !ruleDeleting(owner) && !en.ruleRevokedLocked(rule.ID) && ruleStatus(owner) == "detecting"
+}
+
+// Final side-effect reads release the engine lock and then recheck both the
+// admission authorities and the specific completed evidence being consumed.
+func decisionReadLocked[T any](en *Engine, ctx context.Context, run *Run, rule *Rule, read func() (T, error)) (T, error) {
+	var zero T
+	if !en.decisionCurrentLocked(run, rule) {
+		return zero, fmt.Errorf("conflict: completed evidence is no longer admitted")
+	}
+	current := en.runs[run.ID]
+	status, action := current.Status, current.ActionStatus
+	result, err := admissionReadLocked(en, ctx, run.Config.RunConfig, en.rules[rule.ID], read)
+	if err == nil && (!en.decisionCurrentLocked(run, rule) || en.runs[run.ID] != current ||
+		current.Status != status || current.ActionStatus != action) {
+		err = fmt.Errorf("conflict: completed evidence changed during CPA verification")
+	}
+	if err != nil {
+		return zero, err
+	}
+	return result, nil
+}
+
+// A completed decision owns only its evidence counters and handling outcome.
+// Scheduling, dispatch summaries and human reviews can advance during a slow
+// authority read without changing the rule's configuration revision.
+func (en *Engine) commitManagedDecisionLocked(c *changeSet, ruleID, runID string) error {
+	if pending := c.rules[ruleID]; pending != nil {
+		current := en.rules[ruleID]
+		if current == nil || current.Revision != pending.Revision {
+			return fmt.Errorf("conflict: rule changed during handling decision")
+		}
+		merged := cloneRule(current)
+		merged.LastRun, merged.FailCount, merged.EvidenceSignature = pending.LastRun, pending.FailCount, pending.EvidenceSignature
+		if latest, deciding := en.runs[current.LastRun], en.runs[pending.LastRun]; latest != nil && deciding != nil &&
+			latest.CompletedAt != nil && deciding.CompletedAt != nil && !deciding.CompletedAt.After(*latest.CompletedAt) {
+			merged.LastRun = current.LastRun
+		}
+		c.rules[ruleID] = merged
+	}
+	if pending, current := c.runs[runID], en.runs[runID]; pending != nil && current != nil {
+		merged := cloneRun(current)
+		merged.ActionStatus, merged.CredentialAction, merged.UpstreamCondition = pending.ActionStatus, pending.CredentialAction, pending.UpstreamCondition
+		merged.HandlingEvidenceExpired = current.HandlingEvidenceExpired || pending.HandlingEvidenceExpired
+		c.runs[runID] = merged
+	}
+	return en.commitLocked(c)
+}

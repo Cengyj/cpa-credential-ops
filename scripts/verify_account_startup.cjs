@@ -31,6 +31,17 @@ async function checkShell(view) {
   assert.doesNotMatch(await view.locator('#page-login').innerText(), /连接后可|连接管理接口|未连接/);
 }
 
+async function checkGuestHeader(view) {
+  const controls = view.locator('.header-actions :is(button,select):visible');
+  assert.deepEqual(await controls.evaluateAll(items => items.map(item => item.id)), ['connection-open']);
+  const pill = view.getByRole('button', { name: '未连接', exact: true });
+  assert(await pill.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return box.x > innerWidth / 2 && box.top >= 0 && box.top < 100 && box.right <= innerWidth;
+  }), 'The disconnected identity control stays at the top right');
+  assert.equal(await view.locator('dialog[open]').count(), 0);
+}
+
 async function checkWaiting(view, restoring = false) {
   await checkShell(view);
   assert(await view.locator('#account-import-open').isDisabled());
@@ -38,6 +49,7 @@ async function checkWaiting(view, restoring = false) {
     assert(await view.getByRole('button', { name: /^(管理连接|已连接)$/ }).isVisible());
     assert(await view.locator('#account-import-empty').isHidden(), 'The empty directory invitation needs a confirmed empty account list');
   } else {
+    await checkGuestHeader(view);
     assert(await view.locator('#account-empty').isVisible());
     assert(await view.locator('#account-import-empty').isDisabled());
   }
@@ -50,6 +62,7 @@ async function checkReturning(view) {
   assert(await view.locator(accountRow).isVisible());
   assert.equal(await view.locator('#connection-state').innerText(), '已连接');
   assert(await view.locator('#connection-top .connection-dot').isVisible());
+  assert(await view.locator('#refresh').isVisible());
   assert(await view.locator('#connection-dialog').isHidden());
 }
 
@@ -75,7 +88,7 @@ async function emptyAccountLayout(view, connectionLabel) {
   const rects = { connection: await pill.boundingBox() };
   for (const selector of ['#login-workbench', '.account-toolbar',
     '#account-status-filter', '#account-search', '#account-import-open', '#account-convert-open',
-    '#account-inspect', '#account-history-open', '#account-settings-open', '#refresh']) {
+    '#account-inspect', '#account-history-open', '#account-settings-open']) {
     rects[selector] = await view.locator(selector).boundingBox();
     assert(rects[selector], selector + ' must be visible in the account workspace');
   }
@@ -450,16 +463,51 @@ async function main() {
       return { requestedExportCursorReads: 1, exportedEvents: 2, displayPollsWhileHidden: 0, writes: 0 };
     }, { failures: { 'GET /login/logs': exportPages } });
 
-    await scenario('account workspace in the first HTML paint', async page => {
+    await scenario('account workspace in the first HTML paint without JavaScript', async page => {
       await page.goto(origin);
       await checkWaiting(page);
-      assert(await page.getByRole('button', { name: '未连接', exact: true }).isVisible());
     }, { javaScriptEnabled: false });
 
-    await scenario('account controls, connection dialog and quality tabs stay still', async page => {
+    await scenario('account workspace in the first HTML paint before the iframe module starts', async (page, hold, reads, writes) => {
+      let resume;
+      const pending = new Promise(resolve => { resume = resolve; });
+      const requested = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/app.js'));
+      await page.route('**/app.js', async route => { await pending; await route.fallback(); });
+      await page.goto(origin + hostPage, { waitUntil: 'commit' });
+      const view = page.frameLocator('#fixture-plugin');
+      try {
+        await requested;
+        await checkWaiting(view);
+      } finally { resume(); }
+      await view.locator('body.embedded.host-themed').waitFor();
+      await checkWaiting(view);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await checkWaiting(view);
+      assert.deepEqual(reads, []);
+      assert.deepEqual(writes, []);
+    });
+
+    await scenario('account controls, connection dialog and quality tabs stay still', async (page, hold, reads, writes) => {
       await page.goto(origin + hostPage);
       const view = page.frameLocator('#fixture-plugin');
       await checkWaiting(view);
+      for (const section of ['manual', 'operations']) {
+        await view.locator('[data-page=' + section + ']').click();
+        await checkGuestHeader(view);
+        await view.locator('#connection-open').click();
+        await view.locator('#management-key:focus').waitFor();
+        assert.equal(await view.locator('#management-key').inputValue(), '');
+        assert(await view.locator('#disconnect').isHidden());
+        await view.locator('#management-key').fill('unsubmitted-fixture-key');
+        if (section === 'manual') await page.keyboard.press('Escape');
+        else await view.locator('[data-close=connection-dialog]').click();
+        await view.locator('#connection-open:focus').waitFor();
+        assert.equal(await view.locator('[data-page][aria-current=page]').getAttribute('data-page'), section);
+        assert(await view.locator('#page-' + section).isVisible());
+      }
+      assert.deepEqual(reads, []);
+      assert.deepEqual(writes, []);
+      await view.locator('[data-page=login]').click();
       await view.getByRole('button', { name: '未连接', exact: true }).click();
       await checkPluginMotion(view);
       await view.locator('#management-key').fill(key);
@@ -500,7 +548,7 @@ async function main() {
     });
 
     for (const expired of [false, true]) {
-      await scenario(expired ? 'expired key and manual reconnect' : 'first visit and manual connect', async (page, hold, reads) => {
+      await scenario(expired ? 'expired key and manual reconnect' : 'first visit and manual connect', async (page, hold, reads, writes) => {
         if (expired) await rememberKey(page, 'expired-fixture-key');
         const rejected = expired && page.waitForResponse(response => response.url().includes(api + '/') && response.status() === 401);
         await page.goto(expired ? origin : origin + hostPage);
@@ -511,14 +559,29 @@ async function main() {
         } else assert.deepEqual(reads, []);
         await checkWaiting(view);
         const pill = view.getByRole('button', { name: '未连接', exact: true });
-        assert.equal(await view.locator('#connection-open:visible,#connection-top:visible').count(), 1);
-        if (!expired) assert(await pill.evaluate(button => {
-          const box = button.getBoundingClientRect();
-          return box.x > innerWidth / 2 && box.top >= 0 && box.top < 100 && box.right <= innerWidth;
-        }), 'The embedded guest connection pill is visible at the top right');
+        if (!expired) await view.locator('[data-page=operations]').click();
         await pill.click();
+        if (!expired) {
+          const field = view.locator('#management-key');
+          await field.fill('expired-fixture-key');
+          await view.locator('#connection-submit').click();
+          await view.locator('#connection-dialog[open] [role=alert]').filter({ hasText: /密钥/ }).waitFor();
+          assert.equal(await field.getAttribute('aria-invalid'), 'true');
+          assert.equal(await field.inputValue(), '');
+          assert(await view.locator('#management-key:focus').isVisible());
+          assert.equal(await view.locator('[data-page][aria-current=page]').getAttribute('data-page'), 'operations');
+          assert.equal(await page.evaluate(name => localStorage.getItem(name), storedKey), null);
+          assert.deepEqual(reads, ['/connection']);
+          assert.deepEqual(writes, []);
+        }
         await view.locator('#management-key').fill(key);
         await view.locator('#connection-form button[type=submit]').click();
+        await view.locator('#connection-top:focus').waitFor();
+        if (!expired) {
+          await view.locator('[data-rule-select="fixture-rule-observe"]').waitFor({ state: 'attached' });
+          assert.equal(await view.locator('[data-page][aria-current=page]').getAttribute('data-page'), 'operations');
+          await view.locator('[data-page=login]').click();
+        }
         await view.locator(accountRow).waitFor();
         await view.locator('#account-import-open:enabled').waitFor();
         await checkReturning(view);

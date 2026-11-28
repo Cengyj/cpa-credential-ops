@@ -69,9 +69,8 @@ func (en *Engine) deleteManualRunsLocked(ids []string) error {
 		return nil
 	}
 	if err := en.store.Write(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte("runs"))
 		for _, id := range ids {
-			if err := b.Delete([]byte(id)); err != nil {
+			if err := deleteQualityTaskRow(tx, "runs", id); err != nil {
 				return err
 			}
 		}
@@ -128,12 +127,20 @@ func (en *Engine) Review(id string, index int, verdict, note string) error {
 }
 func (en *Engine) executeTask(task *executionTask) {
 	id, ctx, f, source := task.id, task.ctx, task.frozen, task.source
+	en.mu.Lock()
+	if en.executing == nil {
+		en.executing = make(map[string]bool)
+	}
+	en.executing[id] = true
+	en.mu.Unlock()
 	defer func() {
 		task.cancel()
 		en.mu.Lock()
 		for _, authID := range task.authIDs {
 			delete(en.busyAuth, authID)
 		}
+		delete(en.active, id)
+		delete(en.executing, id)
 		en.finishRuleChildLocked(f)
 		en.notifyWorkersLocked()
 		en.mu.Unlock()
@@ -163,6 +170,10 @@ func (en *Engine) executeTask(task *executionTask) {
 				}
 				if sample.ExecutionStatus != "" {
 					en.mu.Lock()
+					if en.runs[id] == nil || en.ruleRevokedLocked(f.RuleID) {
+						en.mu.Unlock()
+						return
+					}
 					// Append under the engine lock. Older samples are immutable here;
 					// the longer slice becomes visible only after its transaction commits.
 					current := *en.runs[id]
@@ -194,7 +205,8 @@ func (en *Engine) executeTask(task *executionTask) {
 	en.finish(id, ctx.Err())
 }
 func (en *Engine) evaluate(ctx context.Context, runID string, f Frozen, authID, provider, model, source string) (Sample, error) {
-	if err := en.checkExecution(ctx, runID, f); err != nil {
+	target, err := en.executionTarget(ctx, runID, f, authID)
+	if err != nil {
 		return Sample{}, err
 	}
 	day, err := en.reserve(f.Parameters.MaxTokens)
@@ -208,12 +220,14 @@ func (en *Engine) evaluate(ctx context.Context, runID string, f Frozen, authID, 
 	if authID != f.AuthID {
 		probe = nil
 	}
-	s := en.host.Execute(ctx, Execution{ManagedProbe: probe, ResponseLimit: responseLimit, AuthID: authID, Provider: provider, Model: model, Prompt: f.Question.Prompt, Source: source, Parameters: f.Parameters})
+	s := en.host.Execute(ctx, Execution{ObjectType: objectType(target), AuthIndex: target.AuthIndex, IdentityVersion: target.IdentityVersion, ManagedProbe: probe, ResponseLimit: responseLimit, AuthID: authID, Provider: provider, Model: model, Prompt: f.Question.Prompt, Source: source, Parameters: f.Parameters})
 	s.Model = model
 	s.QualityVerdict = "unknown"
 	if !en.Capabilities().VerifiedEvidence && probe == nil {
 		s.Evidence.Verified = false
-		s.Evidence.Reason = "official_host_evidence_unavailable"
+		if s.Evidence.Path != providerConfigProbe {
+			s.Evidence.Reason = "official_host_evidence_unavailable"
+		}
 	}
 	s.Comparable = s.ExecutionStatus == "completed" && s.Evidence.Verified && !s.Evidence.ConditionsChanged && s.Evidence.AuthID == authID && s.Evidence.RequestedModel == model && s.Evidence.ResolvedModel != "" && s.Evidence.PayloadFingerprint != "" && f.PayloadConfigVersion != "" && s.Evidence.PayloadConfigVersion == f.PayloadConfigVersion
 	if err := en.account(day, s.Usage); err != nil {
@@ -226,7 +240,8 @@ func (en *Engine) evaluate(ctx context.Context, runID string, f Frozen, authID, 
 		case "manual":
 			s.Reason = "manual assessment required"
 		case "llm":
-			if err := en.checkExecution(ctx, runID, f); err != nil {
+			judge, err := en.executionTarget(ctx, runID, f, f.Judge.AuthID)
+			if err != nil {
 				return s, err
 			}
 			if judgeDay, err := en.reserve(512); err != nil {
@@ -235,7 +250,7 @@ func (en *Engine) evaluate(ctx context.Context, runID string, f Frozen, authID, 
 				}
 				s.Reason = "judge_token_budget_exhausted"
 			} else {
-				j := en.host.Execute(ctx, Execution{ResponseLimit: min(responseLimit, 8192), AuthID: f.Judge.AuthID, Provider: f.Judge.Provider, Model: f.Judge.Model, Prompt: JudgePrompt(f.Question, s.Output), System: JudgeInstructions, Source: "judge", Parameters: Parameters{MaxTokens: 512}, Judge: true})
+				j := en.host.Execute(ctx, Execution{ObjectType: objectType(judge), AuthIndex: judge.AuthIndex, IdentityVersion: judge.IdentityVersion, ResponseLimit: min(responseLimit, 8192), AuthID: f.Judge.AuthID, Provider: f.Judge.Provider, Model: f.Judge.Model, Prompt: JudgePrompt(f.Question, s.Output), System: JudgeInstructions, Source: "judge", Parameters: Parameters{MaxTokens: 512}, Judge: true})
 				s.JudgeUsage = j.Usage
 				if err := en.account(judgeDay, j.Usage); err != nil {
 					return s, err

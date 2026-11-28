@@ -18,15 +18,15 @@ func TestMalformedProviderDirectoryCannotEstablishRoute(t *testing.T) {
 		status int
 		change func(string) string
 	}{
-		{"duplicate family", 200, func(s string) string { return strings.Replace(s, "{", `{"openai-compatibility":[],`, 1) }},
+		{"duplicate group name", 200, func(s string) string { return strings.Replace(s, "{", `{"name":"unexpected",`, 1) }},
 		{"duplicate key list", 200, func(s string) string { return strings.Replace(s, `"keys":`, `"keys":null,"keys":`, 1) }},
 		{"non-object key before valid key", 200, func(s string) string { return strings.Replace(s, `"keys":[`, `"keys":[null,`, 1) }},
 		{"malformed model before valid mapping", 200, func(s string) string {
 			return strings.Replace(s, `"name":"diagnostic"`, `"name":"diagnostic","models":[0,{"name":"a"}]`, 1)
 		}},
-		{"null family", 200, func(string) string { return `{"openai-compatibility":null}` }},
-		{"null group", 200, func(string) string { return `{"openai-compatibility":[null]}` }},
-		{"non-list keys", 200, func(string) string { return `{"openai-compatibility":[{"name":"diagnostic","keys":{}}]}` }},
+		{"null family", 200, func(string) string { return `null` }},
+		{"null group", 200, func(string) string { return `[null]` }},
+		{"non-list keys", 200, func(string) string { return `[{"name":"diagnostic","keys":{}}]` }},
 		{"ambiguous missing response", 404, func(string) string { return `{"error":"read_failed","error":"not_found"}` }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,18 +45,12 @@ func TestProviderWriteRequiresCompleteCurrentMembershipAndRuntime(t *testing.T) 
 	for _, scenario := range []string{"unidentified group member", "missing files array", "missing credentials array"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newConfigAdapterFixture(t)
-			group := f.groups["openai-compatibility"][0]
-			group["disabled"] = true
-			selected := f.routes()[0]
-			for _, r := range f.routes() {
-				if r.name == "Example" && r.unit == "group" {
-					selected = r
-					break
-				}
-			}
+			group := f.groups["codex"][0]
+			configList(group["keys"])[0]["excluded-models"] = []any{"*"}
+			selected := f.selectedCodex("single-key-one")
 			ctx := context.Background()
 			before, err := f.host.CredentialSnapshot(ctx, selected.id, selected.index)
-			if err != nil || !before.Disabled || len(before.ProviderMembers) != 2 {
+			if err != nil || !before.Disabled || len(before.ProviderMembers) != 1 {
 				t.Fatal("fixture snapshot unavailable", err)
 			}
 			if scenario == "unidentified group member" {
@@ -80,13 +74,7 @@ func TestProviderWriteRequiresCompleteCurrentMembershipAndRuntime(t *testing.T) 
 
 func TestProviderDirectoryRejectsCatalogExecutorMismatch(t *testing.T) {
 	f := newConfigAdapterFixture(t)
-	var selected providerRoute
-	for _, r := range f.routes() {
-		if r.name == "Example" && r.unit == "group" {
-			selected = r
-			break
-		}
-	}
+	selected := f.selectedCodex("single-key-one")
 	call := f.host.Call
 	f.host.Call = func(method string, in, out any) error {
 		if method == "host.auth.list" {
@@ -129,7 +117,7 @@ func BenchmarkProviderDirectoryLargeGroup(b *testing.B) {
 			for i := range keys {
 				keys[i] = providerObject{"api-key": fmt.Sprintf("synthetic-key-%d", i)}
 			}
-			raw, err := json.Marshal(map[string][]providerObject{"openai-compatibility": {{"name": "large", "keys": keys}}})
+			raw, err := json.Marshal([]providerObject{{"name": "large", "keys": keys}})
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -146,7 +134,7 @@ func BenchmarkProviderDirectoryLargeGroup(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				routes, err := h.providerDirectory(ctx)
-				if err != nil || len(routes) != n || len(routes[0].members) != n {
+				if err != nil || len(routes) != n || len(routes[0].members) != 1 {
 					b.Fatal("incomplete directory", err)
 				}
 			}
@@ -156,13 +144,7 @@ func BenchmarkProviderDirectoryLargeGroup(b *testing.B) {
 
 func TestIncompleteModelIDsCannotEstablishMissingModel(t *testing.T) {
 	f := newConfigAdapterFixture(t)
-	selected := f.routes()[0]
-	for _, r := range f.routes() {
-		if r.unit == "group" && r.name == "Example" {
-			selected = r
-			break
-		}
-	}
+	selected := f.selectedCodex("single-key-two")
 	rule := &Rule{RunConfig: RunConfig{Models: []string{"missing"}}, UpstreamErrorActions: map[string]string{"model_unsupported": disableCredential}}
 	snap, err := f.host.CredentialSnapshot(context.Background(), selected.id, selected.index)
 	if err != nil {
@@ -195,7 +177,7 @@ func TestIncompleteModelIDsCannotEstablishMissingModel(t *testing.T) {
 
 func TestMismatchedRouteCannotSupplyFrozenProviderName(t *testing.T) {
 	f := newConfigAdapterFixture(t)
-	row := f.routes()[0]
+	row := f.selectedCodex("single-key-one")
 	atIndex := row
 	atIndex.name = "different-config-name"
 	atIndex.id = "unrelated-config-id"
@@ -207,15 +189,9 @@ func TestMismatchedRouteCannotSupplyFrozenProviderName(t *testing.T) {
 
 func TestOccupiedProviderIndexRetainsConfiguredRouteAndOwnership(t *testing.T) {
 	f := newConfigAdapterFixture(t)
-	f.groups["openai-compatibility"][1]["disabled"] = true
+	configList(f.groups["codex"][0]["keys"])[1]["excluded-models"] = []any{"*"}
 	ctx := context.Background()
-	var selected providerRoute
-	for _, r := range f.routes() {
-		if r.name == "Other" {
-			selected = r
-			break
-		}
-	}
+	selected := f.selectedCodex("single-key-two")
 	snap, err := f.host.CredentialSnapshot(ctx, selected.id, selected.index)
 	if err != nil || !snap.Disabled {
 		t.Fatal("fixture group missing", err)

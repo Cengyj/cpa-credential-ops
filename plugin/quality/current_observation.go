@@ -49,12 +49,15 @@ func (en *Engine) reconcileDirectoryLocked(ctx context.Context, targets []Target
 	needed, groups := map[string]bool{}, map[string]bool{}
 	for _, t := range targets {
 		d := en.managed[t.AuthID]
-		if ids != nil && !contains(ids, t.AuthID) || d == nil || d.State != "disabled" || disabledObject(t) ||
+		if !activeDisposition(d) {
+			d = groupGuard(en.managed, t)
+		}
+		if ids != nil && !contains(ids, t.AuthID) || !ordinaryDisposition(d) || disabledObject(t) ||
 			!ruleSubjectEnabled(t) || !t.identityVerified && !t.catalogVerified || !en.currentDirectoryAuthority(ctx, t.AuthID) {
 			continue
 		}
 		needed[t.AuthID] = true
-		if d.Snapshot.ProviderMechanism == "group_disabled" && t.ProviderGroupID != "" {
+		if d.Snapshot.ProviderMechanism == "group_disabled" && t.ProviderDisableUnit != "route" && t.ProviderGroupID != "" {
 			groups[t.ProviderGroupID] = true
 		}
 	}

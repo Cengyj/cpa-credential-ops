@@ -52,6 +52,12 @@ def check_backend_connection(phase, get, fetch, prefix):
 def check(package, output, quality_scope=False, provider_targets=False, provider_fixture=None):
     manifest = json.loads((package / 'build-manifest.json').read_bytes())
     revalidates = validate_package_ui(manifest, ROOT)
+    routing_qa = manifest.get('qa_variant') == 'quality-routing'
+    installed_runtime = bool(manifest.get('local_installed_runtime'))
+    if routing_qa:
+        assert manifest['embedded_login_runtime'] is False and manifest['runtime_version'] is None
+    if installed_runtime:
+        assert not routing_qa and manifest['embedded_login_runtime'] is False and manifest['runtime_version']
     if manifest['platform'] != 'linux' or manifest['arch'] not in ('amd64', 'arm64'):
         raise ValueError('offline package check requires a supported Linux native build')
     archive = package / f'model-quality-v{manifest["plugin_version"]}-linux-{manifest["arch"]}.zip'
@@ -120,7 +126,7 @@ def check(package, output, quality_scope=False, provider_targets=False, provider
             from smoke_provider_targets import ProviderFixture
             suppliers = (provider_fixture or ProviderFixture)(root, config)
         if quality_scope:
-            config['api-keys'] = {'openai-compatibility': [{'name': 'catalog-only', 'base-url': 'http://127.0.0.1:18887/v1', 'keys': [{'api-key': 'fixture-catalog-only'}], 'models': [{'name': 'offline-model', 'alias': 'offline-model'}]}]}
+            config['api-keys'] = {'codex': [{'name': 'catalog-only', 'base-url': 'http://127.0.0.1:18887/v1', 'keys': [{'api-key': 'fixture-catalog-only'}], 'models': [{'name': 'offline-model', 'alias': 'offline-model'}]}]}
             for synthetic in ('fixture-one', 'fixture-two'):
                 (root / 'auths' / (synthetic + '.json')).write_text(json.dumps({'type':'kimi', 'access_token':synthetic, 'base_url':'http://127.0.0.1:18887'}))
         (root / 'config.yaml').write_text(json.dumps(config))
@@ -156,8 +162,12 @@ def check(package, output, quality_scope=False, provider_targets=False, provider
                     assert status == 200 and json.loads(cleared) == {'deleted': 0, 'kept': 0}
                 assert get('/v0/resource/plugins/model-quality/login/accounts')[0] == 404
                 capabilities = fetch(PREFIX + '/login/capabilities')
-                runtime = capabilities['runtime']
-                assert runtime['runtime_version'] == manifest['runtime_version']
+                if routing_qa:
+                    assert not capabilities.get('runtime') and not capabilities['methods']['password_totp']['available']
+                    runtime_version = None
+                else:
+                    runtime_version = capabilities['runtime']['runtime_version']
+                    assert runtime_version == manifest['runtime_version']
                 converted = False
                 if not provider_targets:
                     check_backend_connection(phase, get, fetch, PREFIX)
@@ -362,16 +372,25 @@ ThreadingHTTPServer(('127.0.0.1',18887),Mock).serve_forever()"""
                     for prerequisite, expected in ((current, 412), ('"old-package"', 412), ('*', 304)):
                         status, body, headers = get(index, headers=True, etag=current, if_match=prerequisite)
                         assert status == expected and not body and headers.get('ETag') == current
-                phases.append({'phase': phase, 'registered': True, 'effective_enabled': True, 'version': entry['metadata']['version'], 'runtime': runtime['runtime_version'], 'ui_source_sha256': hashes, 'unauthenticated_status': 401, 'accounts': 0, 'jobs': 0, 'synthetic_conversion_uploaded': converted, **({'synthetic_conversion_rows': len(receipts), 'conversion_result': expected_conversion} if converted else {}), 'scope_verified': quality_scope, 'rule_history_filter': quality_scope, **({'mock_calls':total_calls, 'models':registered_models, 'requested_to_wire':observed} if quality_scope and phase == 'load' else {})})
+                phases.append({'phase': phase, 'registered': True, 'effective_enabled': True, 'version': entry['metadata']['version'], 'runtime': runtime_version, 'ui_source_sha256': hashes, 'unauthenticated_status': 401, 'accounts': 0, 'jobs': 0, 'synthetic_conversion_uploaded': converted, **({'synthetic_conversion_rows': len(receipts), 'conversion_result': expected_conversion} if converted else {}), 'scope_verified': quality_scope, 'rule_history_filter': quality_scope, **({'mock_calls':total_calls, 'models':registered_models, 'requested_to_wire':observed} if quality_scope and phase == 'load' else {})})
             report = {'image': HOST, 'network': 'none', 'ui': manifest['ui_version'], 'zip_sha256': digest(archive.read_bytes()), 'phases': phases,
                       'all_public_assets_revalidated': revalidates, 'management_cache_control': 'no-store'}
             if provider_targets:
                 report['provider_targets'] = provider_report
+            if routing_qa:
+                report.update(qa_variant='quality-routing', embedded_login_runtime=False)
+            if installed_runtime:
+                report.update(runtime_source='existing_local_installation', embedded_login_runtime=False)
             logs = subprocess.run(['docker','logs',name], check=True, capture_output=True)
             assert key.encode() not in logs.stdout + logs.stderr
             report['management_key_absent_from_host_logs'] = True
             output.write_text(json.dumps(report, indent=2) + '\n')
-            print(f'Isolated CPA verified registration, {len(hashes)} embedded assets, authentication, runtime, and restart.')
+            runtime_check = 'embedded login runtime'
+            if routing_qa:
+                runtime_check = 'QA build without a login runtime'
+            elif installed_runtime:
+                runtime_check = 'existing local login runtime metadata'
+            print(f'Isolated CPA verified registration, {len(hashes)} embedded assets, authentication, {runtime_check}, and restart.')
         except BaseException:
             # Only this disposable, offline fixture can be inspected on failure.
             diagnostic = subprocess.run(['docker', 'logs', '--tail', '100', name], capture_output=True, text=True)

@@ -165,6 +165,7 @@ async function run() {
     report.manual_layouts.push({state:'short-screen',...await checkManual(find('.manual-workbench'))});
     await page.setViewportSize({width:1440,height:900});
     await click('[data-page=operations]'); await visible('.metric');
+    await find('.metric-value').nth(1).filter({ hasText: '0.0%' }).waitFor();
     assert.equal(await find('#ops-attention, .quality-disclosure, .capability-note, #targets-list, #actions-list, #operations-audit, #metrics-detail').count(), 0);
     assert(await find('#operations-main > :last-child').evaluate(node => node.classList.contains('quality-workspace')), 'Quality workspace ends after rules and run history');
     assert.equal(await find('.metric-value').first().innerText(), '—');

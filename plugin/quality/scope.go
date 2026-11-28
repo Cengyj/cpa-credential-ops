@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"time"
 )
 
 const scopeAll = "all_enabled"
@@ -18,17 +19,22 @@ func dynamicScope(scope string) bool {
 }
 
 type ruleDispatch struct {
-	PreflightDetails []ScopeSkipDetail `json:"preflight_details,omitempty"`
-	Verified         bool              `json:"verified"`
-	Reason           string            `json:"reason,omitempty"`
-	Candidates       map[string]int    `json:"candidates"`
-	RecoveryCount    int               `json:"recovery_count"`
-	SkipReasons      map[string]int    `json:"skip_reasons,omitempty"`
-	SkipDetails      []ScopeSkipDetail `json:"skip_details,omitempty"`
-	RunID            string            `json:"run_id,omitempty"`
-	BatchID          string            `json:"scope_batch_id,omitempty"`
-	Count            int               `json:"count"`
-	Skipped          int               `json:"skipped"`
+	CheckedAt         *time.Time        `json:"checked_at,omitempty"`
+	RetryAt           *time.Time        `json:"retry_at,omitempty"`
+	Waiting           int               `json:"waiting"`
+	OutOfScope        int               `json:"out_of_scope"`
+	OutOfScopeDetails []ScopeSkipDetail `json:"out_of_scope_details,omitempty"`
+	PreflightDetails  []ScopeSkipDetail `json:"preflight_details,omitempty"`
+	Verified          bool              `json:"verified"`
+	Reason            string            `json:"reason,omitempty"`
+	Candidates        map[string]int    `json:"candidates"`
+	RecoveryCount     int               `json:"recovery_count"`
+	SkipReasons       map[string]int    `json:"skip_reasons,omitempty"`
+	SkipDetails       []ScopeSkipDetail `json:"skip_details,omitempty"`
+	RunID             string            `json:"run_id,omitempty"`
+	BatchID           string            `json:"scope_batch_id,omitempty"`
+	Count             int               `json:"count"`
+	Skipped           int               `json:"skipped"`
 }
 
 // A batch is one fair queue entry, not an unbounded burst of queue reservations.
@@ -128,7 +134,16 @@ func (en *Engine) dispatchRulePlan(ctx context.Context, id string, revision uint
 		en.scanning = make(map[string]bool)
 	}
 	en.scanning[id] = true
-	defer delete(en.scanning, id)
+	if en.scanCancels == nil {
+		en.scanCancels = make(map[string]context.CancelFunc)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	en.scanCancels[id] = cancel
+	defer func() {
+		cancel()
+		delete(en.scanCancels, id)
+		delete(en.scanning, id)
+	}()
 	plan := cloneRule(rule)
 	result, matches, seen, err := en.collectScopeLocked(ctx, plan, inventory, false)
 	if scheduled && generation != en.scheduleGeneration {
@@ -163,6 +178,9 @@ func (en *Engine) dispatchRulePlan(ctx context.Context, id string, revision uint
 		if step.deferScan {
 			en.deferOccurrenceLocked(rule, covered, result.Reason, false)
 			result.Count = 0
+			if retry, ok := en.scheduleRetry[id]; ok {
+				result.RetryAt = &retry.after
+			}
 			ch := changes()
 			ch.ruleCommand = completedDispatch(command, result)
 			return result, en.commitLocked(ch)
@@ -246,6 +264,12 @@ func (en *Engine) dispatchRulePlan(ctx context.Context, id string, revision uint
 	var manualSkips []string
 	for i := range result.SkipDetails {
 		detail := &result.SkipDetails[i]
+		// A still-disabled source is visible in this scan's summary. Repeating
+		// that fact does not create another execution or duplicate its evidence.
+		if detail.Code == "error_policy_disabled" {
+			detail.NotExecuted = true
+			continue
+		}
 		t := seen[detail.AuthID]
 		if covered != nil && step.waitsFor(*detail) {
 			detail.NotExecuted = true
@@ -269,7 +293,7 @@ func (en *Engine) dispatchRulePlan(ctx context.Context, id string, revision uint
 	result.Count = len(ids)
 	result.classifyPreflight()
 	matched := result.Count
-	next.LastScopeDispatch = cloneScopeDispatch(&ScopeDispatchSummary{At: now, Reason: result.Reason, Matched: matched, Skipped: result.Skipped, Details: result.SkipDetails, Candidates: result.Candidates, RecoveryCount: result.RecoveryCount})
+	next.LastScopeDispatch = cloneScopeDispatch(&ScopeDispatchSummary{At: now, Reason: result.Reason, Matched: matched, Skipped: result.Skipped, Waiting: result.Waiting, OutOfScope: result.OutOfScope, OutOfScopeDetails: result.OutOfScopeDetails, Details: result.SkipDetails, Candidates: result.Candidates, RecoveryCount: result.RecoveryCount})
 	sort.Strings(manualSkips)
 	if len(manualSkips) > 0 {
 		if result.SkipReasons == nil {
@@ -371,10 +395,13 @@ func (en *Engine) readScopeProfiles(ctx context.Context, rule *Rule, targets []T
 	profiles := make([]scopeProfile, len(targets))
 	host, supported := en.host.(managedHost)
 	var wg sync.WaitGroup
-	group := selectedGroup(rule, targets)
+	group := rule.TargetGroup
 	for i, t := range targets {
 		d := owned[t.AuthID]
 		if rule.boundOriginChanged(t.AuthID, objectType(t)) {
+			continue
+		}
+		if t.IsProvider && providerBindingProblem(t) != nil {
 			continue
 		}
 		if !scopeMember(rule, t, d, group) || !needsScopeSnapshot(rule, t) || !rule.acceptsSubject(t) || t.identityConflict || t.QualityPaused || t.RetainedPause || t.ProviderProbeReason != "" && (disabledObject(t) || firstMissingModel(t, rule.Models) == "") || groupTargetBlocked(owned, t) && !activeDisposition(d) {

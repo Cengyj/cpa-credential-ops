@@ -82,7 +82,7 @@ async function main() {
         if (embedded) {
           await outer.waitForSelector('#fixture-plugin');
           page = outer.frames().find(frame => frame !== outer.mainFrame());
-        } else await page.selectOption('#theme-toggle', theme);
+        }
         const settle = async () => {
           await page.waitForFunction(() => !document.querySelector('#refresh[aria-busy=true], #connection-form [aria-busy=true]'));
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -92,6 +92,7 @@ async function main() {
           await page.fill('#management-key', management_key);
           await page.click('#connection-form button[type=submit]');
           await settle();
+          if (!embedded && await page.locator('body.connected').count()) await page.selectOption('#theme-toggle', theme);
         };
         const choose = async () => {
           await page.click('[data-page=manual]');

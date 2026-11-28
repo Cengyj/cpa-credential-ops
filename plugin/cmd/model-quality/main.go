@@ -83,6 +83,8 @@ var staticResources = []struct{ name, contentType string }{
 	{"commands.js", "application/javascript; charset=utf-8"},
 	{"conversion.js", "application/javascript; charset=utf-8"},
 	{"markup.js", "application/javascript; charset=utf-8"},
+	{"tasks.js", "application/javascript; charset=utf-8"},
+	{"run-state.js", "application/javascript; charset=utf-8"},
 	{"style.css", "text/css; charset=utf-8"},
 }
 

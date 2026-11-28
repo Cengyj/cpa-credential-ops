@@ -177,6 +177,7 @@ func (h *fixedRuleReadCounter) Targets(ctx context.Context) ([]Target, error) {
 
 func TestFixedRuleRequestVerifiesSelectionBeforeSaving(t *testing.T) {
 	file := scopedTarget("same-id", "a")
+	file.Provider = "codex"
 	route := policyProvider()
 	route.AuthID, route.AuthIndex, route.Provider = file.AuthID, file.AuthIndex, file.Provider
 	en, host, _ := scopeFixture(t, file)

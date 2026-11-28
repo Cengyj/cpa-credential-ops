@@ -47,15 +47,16 @@ func normalizedThinkingOptions(options *thinkingOptions) *thinkingOptions {
 // Names and secrets are never copied into the public reasoning map.
 func addConfiguredReasoning(target *Target, route providerRoute) {
 	models := configList(route.effective("models"))
-	if !target.identityVerified || target.identityConflict {
+	if route.family != "codex" || !target.identityVerified || target.identityConflict {
 		return
 	}
-	if route.family == "openai-compatibility" {
-		// Custom channel catalogs merge public aliases across credentials. They
-		// cannot establish capability for this route's upstream model.
-		target.reasoningModelIDs = make(map[string]string)
-	}
 	if len(models) == 0 {
+		if route.family == "codex" && route.configModelsKnown {
+			target.reasoningModelIDs = make(map[string]string, len(target.Models))
+			for _, id := range target.Models {
+				target.reasoningModelIDs[id] = route.wireModel(id)
+			}
+		}
 		return
 	}
 	byAlias := map[string]providerObject{}
@@ -106,14 +107,6 @@ func addConfiguredReasoning(target *Target, route providerRoute) {
 					reasoning[id] = normalized
 				}
 			}
-			continue
-		}
-		// Official compatibility routes use these defaults when thinking is nil.
-		if route.family == "openai-compatibility" && model["image"] != true {
-			reasoning[id] = &thinkingOptions{Levels: []string{"low", "medium", "high"}}
-			continue
-		}
-		if route.family == "openai-compatibility" {
 			continue
 		}
 		// CPA resolves configured capability from the suffix-free upstream name.

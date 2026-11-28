@@ -12,24 +12,35 @@ func isProviderTarget(t Target) bool { return t.IsProvider }
 
 var providerIDSuffix = regexp.MustCompile(`^[0-9a-f]{12}(-[1-9][0-9]*)?$`)
 
-// CPA uses kind:hash[-collision] IDs for configured routes. Match both the
-// generated ID and its executor. A file credential may use the same executor.
-func providerFamily(id, provider string) string {
+// CPA reserves kind:hash[-collision] IDs for configured routes. Unknown API
+// key families must never fall through to a file credential callback.
+func providerIDOrigin(id string) (family, executor string) {
 	pos := strings.LastIndexByte(id, ':')
 	if pos < 0 || !providerIDSuffix.MatchString(id[pos+1:]) {
-		return ""
+		return "", ""
 	}
 	kind := id[:pos]
-	if name, ok := strings.CutPrefix(kind, "openai-compatibility:"); ok && name != "" && compatibilityExecutor(name) == provider {
-		return "openai-compatibility"
+	if name, ok := strings.CutPrefix(kind, "openai-compatibility:"); ok && name != "" {
+		return "openai-compatibility", compatibilityExecutor(name)
 	}
-	if kind == provider+":apikey" {
-		switch provider {
-		case "gemini", "vertex", "codex", "claude", "xai", "meta":
-			return provider
-		case "gemini-interactions":
-			return "interactions"
+	if name, ok := strings.CutSuffix(kind, ":apikey"); ok && name != "" {
+		if name == "gemini-interactions" {
+			return "interactions", name
 		}
+		return name, name
+	}
+	return "", ""
+}
+
+func familyOfProviderID(id string) string {
+	family, _ := providerIDOrigin(id)
+	return family
+}
+
+func providerFamily(id, provider string) string {
+	family, executor := providerIDOrigin(id)
+	if executor == provider {
+		return family
 	}
 	return ""
 }
@@ -48,6 +59,10 @@ func compatibilityExecutor(name string) string {
 func configuredTarget(entry pluginapi.HostAuthModels, route providerRoute) Target {
 	t := Target{AuthID: entry.ID, AuthIndex: entry.AuthIndex, Provider: entry.Provider, Type: "config_api_key", IsProvider: true, ObjectType: "provider",
 		RuntimeStatus: "unknown", Models: []string{}, Reasons: []string{"provider_route_unverified"}, UnsupportedReason: "provider_observation_only"}
+	if route.missingIndex && !route.conflict && route.family == "codex" && route.id == entry.ID && route.executor == entry.Provider {
+		t.ProviderGroupID = route.groupID
+		return t
+	}
 	if route.conflict || route.family != "" && (route.id != entry.ID || route.index != entry.AuthIndex || route.family != providerFamily(entry.ID, entry.Provider) || route.executor != entry.Provider) {
 		t.Reasons = []string{"identity_conflict"}
 		t.identityConflict = true
@@ -58,13 +73,15 @@ func configuredTarget(entry pluginapi.HostAuthModels, route providerRoute) Targe
 		}
 		return t
 	}
-	if route.family == "" {
+	if route.family != "codex" || route.missingIndex {
 		return t
 	}
+	route.bindRegisteredModels(entry.Models)
 	t.ProviderName = route.name
 	t.ProviderGroupID, t.ProviderDisableUnit = route.groupID, route.unit
 	t.ProviderProbeReason = route.probeReason()
-	t.providerFamilyName = route.family
+	t.ProviderFamily = route.family
+	t.IdentityVersion = route.snapshot().providerIdentityVersion()
 	if route.configModelsKnown {
 		t.providerProbeModels = make(map[string]bool)
 		for _, model := range route.models() {
@@ -80,6 +97,12 @@ func configuredTarget(entry pluginapi.HostAuthModels, route providerRoute) Targe
 	switch {
 	case t.ManualDisabled:
 		t.RuntimeStatus, t.Reasons = "disabled", []string{"operator_disabled"}
+		if disabled, _ := route.group["disabled"].(bool); disabled {
+			t.Reasons = append(t.Reasons, "provider_group_disabled")
+		}
+		if hasProviderWildcard(configStrings(route.effective("excluded-models"))) {
+			t.Reasons = append(t.Reasons, "provider_models_excluded")
+		}
 		if route.configModelsKnown {
 			t.Models, t.catalogVerified = route.models(), true
 		}
@@ -94,15 +117,12 @@ func configuredTarget(entry pluginapi.HostAuthModels, route providerRoute) Targe
 	return t
 }
 
-func providerPlanProbeReason(t Target, models []string, parameters Parameters) string {
+func providerPlanProbeReason(t Target, models []string) string {
 	if t.ProviderProbeReason != "" || !t.IsProvider {
 		return t.ProviderProbeReason
 	}
-	if parameters.ReasoningEffort != "" {
-		switch t.providerFamilyName {
-		case "gemini", "interactions", "claude", "vertex":
-			return "此供应商所选思考参数需要 CPA 原生转换，无法定向探测。"
-		}
+	if t.ProviderFamily != "codex" {
+		return "当前只支持 Codex AI 供应商配置的定向探测。"
 	}
 	for _, model := range models {
 		if t.providerProbeModels != nil && !t.providerProbeModels[model] && contains(t.Models, model) {
@@ -127,4 +147,11 @@ func applyProviderRuntime(t *Target, current pluginapi.HostAuthFileEntry) {
 		t.Reasons = append(t.Reasons, "native_cooldown")
 	}
 	t.EffectiveAvailable = t.EffectiveAvailable && len(t.Reasons) == 0
+}
+
+func markProviderRuntimeUnconfirmed(t *Target) {
+	t.EffectiveAvailable = false
+	t.identityVerified = false
+	t.Reasons = append(t.Reasons, "provider_runtime_unconfirmed")
+	t.ProviderProbeReason = "CPA 运行时尚未确认此配置路由。"
 }

@@ -65,43 +65,47 @@ export function targetRuntimeReady(target) {
 }
 export function providerRouteReady(target, models = []) {
   const catalog = availableModels(target);
-  return !!(target && targetID(target) && target.auth_index && target.provider) && targetRuntimeReady(target) &&
+  return ruleTargetType(target) === 'provider' && !target.provider_probe_reason && targetRuntimeReady(target) &&
     !target.quality_paused && !target.retained_pause && catalog.length > 0 && models.every(model => catalog.includes(model));
 }
 
+// CPA reserves these ID namespaces for configuration entries, including collision suffixes.
+const configuredRouteID = /^(.+:apikey|openai-compatibility:.+):[0-9a-f]{12}(?:-[1-9][0-9]*)?$/;
+
 export function ruleTargetType(target) {
-  if (target?.object_type) return target.object_type;
-  if (!target || target.reasons?.includes('unverified_inventory_entry')) return 'unknown';
-  if (target.is_provider) return 'provider';
-  if (['oauth','auth_file'].includes(target.type) || target.email) return 'oauth';
+  if (!target?.auth_id || !target.auth_index || !target.provider ||
+    target.reasons?.some(reason => ['identity_conflict', 'identity_missing', 'unverified_inventory_entry', 'provider_route_unverified'].includes(reason))) return 'unknown';
+  const origin = configuredRouteID.exec(target.auth_id)?.[1];
+  if (target.object_type === 'oauth' && !origin && !target.is_provider && !target.provider_family && target.type !== 'config_api_key') return 'oauth';
+  if (target.object_type === 'provider' && origin === 'codex:apikey' && target.is_provider === true && target.provider_family === 'codex' && target.provider === 'codex') return 'provider';
   return 'unknown';
 }
 
-export function ruleObjectTypes(rule, targets) {
+export function ruleObjectTypes(rule) {
   if (Array.isArray(rule.object_types)) return rule.object_types;
-  const config = rule.config || rule;
-  const target = targets.find(t => targetID(t) === config.auth_id);
-  return [rule.target_group || ruleTargetType(target) === 'provider' ? 'provider' : 'oauth'];
+  return [rule.target_group || rule.target_object_type === 'provider' ? 'provider' : 'oauth'];
 }
 
 export function resolveRuleBinding(rule, targets) {
   const config = rule.config || rule;
   const id = config.auth_id, provider = config.provider, index = rule.target_auth_index;
   const type = rule.target_object_type || (!rule.legacy_scope && rule.object_types?.length === 1 ? rule.object_types[0] : '');
-  const target = id && targets.find(t => targetID(t) === id && (!provider || t.provider === provider) &&
-    (!index || t.auth_index === index) && (!type || ruleTargetType(t) === type));
+  const target = id && ['oauth', 'provider'].includes(type) && targets.find(t => targetID(t) === id && (!provider || t.provider === provider) &&
+    (!index || t.auth_index === index) && ruleTargetType(t) === type);
   const object = type === 'provider' ? '供应商路由' : type === 'oauth' ? '凭证' : '对象';
   const pendingLabel = [object, id, index !== id && index, '原绑定待核实'].filter(Boolean).join(' · ');
   return { id, provider, index, type, target, pendingLabel };
 }
 
 export function ruleScopeDescription(rule, targets) {
-  const types = ruleObjectTypes(rule, targets).map(type => ({oauth:'OAuth 账户',provider:'AI 提供商'})[type]).filter(Boolean).join('、');
+  const config = rule.config || rule;
+  const provider = rule.target_object_type === 'provider' && config.provider && config.provider !== 'codex' ? '供应商（历史绑定）' : 'Codex AI 供应商';
+  const types = ruleObjectTypes(rule).map(type => ({oauth:'OAuth 账户',provider})[type]).filter(Boolean).join('、');
   const group = rule.target_group && targets.find(t => ruleTargetType(t) === 'provider' && t.provider_group_id === rule.target_group);
   const { target, id, pendingLabel } = resolveRuleBinding(rule, targets);
   const selected = rule.target_group ? `${group?.provider_name || rule.target_group}（配置组）`
     : target ? target.is_provider ? providerTargetName(target) : target.email || id : id && pendingLabel;
-  const scope = dynamicScopeLabel(rule.target_scope) || `指定对象 · ${selected || '目录待核实'}`;
+  const scope = dynamicScopeLabel(rule.target_scope) || `指定凭证 · ${selected || '目录待核实'}`;
   return [types, scope].filter(Boolean).join(' · ');
 }
 // These are upstream rule-entry presets, not a claim of live CPA availability.
@@ -321,6 +325,7 @@ export function credentialBlock(config, targets, { manual = false } = {}) {
     if (target.quality_paused || target.retained_pause)
       return `${role}凭证已被质量暂停，禁止所有复测。仅管理员手动解除后才可再次检测。`;
     if (target.handling_state_reason) return target.handling_state_reason;
+    if (target.is_provider && target.provider_probe_reason) return target.provider_probe_reason;
     const policy = target.error_policy_block?.code === 'error_policy_disabled';
     if (manual && target.credential_handling && !['disabled', 'restored', 'acknowledged', 'externally_enabled'].includes(target.credential_handling)) {
       return '当前凭证状态尚未确认，无法开始智商测试。请刷新后重试。';
@@ -335,7 +340,7 @@ export function credentialBlock(config, targets, { manual = false } = {}) {
       if (reasons.includes('native_cooldown')) return `${role}供应商路由正在 CPA 冷却，请稍后重试。`;
       if (reasons.includes('native_unavailable')) return `${role}供应商路由当前被 CPA 标记为不可用，请核对运行状态。`;
       if (reasons.includes('identity_conflict')) return `${role}供应商的路由标识不一致，请刷新并核对密钥索引。`;
-      return `${role}供应商的 CPA 原生路由尚未确认，请刷新后重试。`;
+      return `${role}供应商的配置路由尚未确认，请刷新后重试。`;
     }
     if (policy && role === '目标') {
       const models = availableModels(target);
@@ -1000,6 +1005,8 @@ const restrictionLabels = {
   unverified_inventory_entry: '目录记录来源尚未核实',
   manual_disabled: '人工禁用',
   operator_disabled: '人工禁用',
+  provider_group_disabled: '提供商配置组开关已关闭',
+  provider_models_excluded: '当前有效 excluded-models 通配规则屏蔽全部模型',
   quality_pause: '质量暂停',
   quality_paused: '质量暂停',
   native_cooldown: '原生冷却',
@@ -1030,14 +1037,15 @@ export function renderQualityEmpty(title, description = '', action = '') {
 }
 
 export function ruleState(rule, targets) {
-  if (holdsPause(rule, targets) || rule.enabled !== true || typeof rule.timer_active !== 'boolean') return 'stopped';
+  if (ruleDeleting(rule) || holdsPause(rule, targets) || rule.enabled !== true || typeof rule.timer_active !== 'boolean') return 'stopped';
   return rule.timer_active ? 'timed' : 'manual';
 }
 
 export const ruleScheduleEnabled = rule => typeof rule.scheduling_enabled === 'boolean' ? rule.scheduling_enabled : rule.timer_active;
+export const ruleDeleting = rule => rule?.status === 'deleting' || !!rule?.deletion_command_id;
 
 export function dynamicScopeLabel(scope) {
-  return scope === 'all_credentials' ? '全部' : scope === 'all_enabled' ? '仅已启用' : '';
+  return scope === 'all_credentials' ? '全部凭证' : scope === 'all_enabled' ? '全部已启用凭证' : '';
 }
 
 function handlingRecord(record, name, canAcknowledge, ruleID = '') {
@@ -1054,7 +1062,7 @@ function handlingRecord(record, name, canAcknowledge, ruleID = '') {
     source?.model && `触发模型 ${source.model}`, source?.created_at && `错误记录于 ${date(source.created_at)}`,
     owner && `${ended ? '原答错恢复归属' : '答错恢复归属'} ${owner}`, status].filter(Boolean).map(escapeHTML).join(' · ');
   const check = `<button type="button" class="text-button" data-handling-ack="${escapeHTML(record.action_id)}" data-handling-auth="${escapeHTML(record.auth_id)}" data-handling-rule="${escapeHTML(ruleID)}" ${canAcknowledge ? '' : 'disabled title="请刷新核对规则与目录"'}>核对人工处理</button>`;
-  const followup = record.state === 'disabled' ? '。在 CPA 手动启用后，正常状态读取会自动结束旧关联。' : record.state === 'deleted' ? '。不会自动重建凭证。' : '';
+  const followup = record.state === 'disabled' ? '。在 CPA 手动启用后，后台会核对当前状态；仍启用的规则按当前范围参加后续巡检。' : record.state === 'deleted' ? '。不会自动重建凭证。' : '';
   return `<div data-key="handling:${escapeHTML(JSON.stringify([record.action_id, record.auth_id]))}"><span>${summary}${followup}</span>${resolved || ended ? '' : check}</div>`;
 }
 
@@ -1072,32 +1080,44 @@ export function renderScopeSkipDetails(dispatch) {
     const identity = subject.type === 'oauth' ? row.email || row.provider_name || row.auth_id || '对象标识未记录' : qualityIdentityLabel(subject);
     const id = row.auth_id && identity !== row.auth_id ? `<code>${escapeHTML(row.auth_id)}</code>` : '';
     const link = row.run_id ? `<button type="button" class="text-button small" data-run="${escapeHTML(row.run_id)}" aria-label="查看 ${escapeHTML(row.auth_id || identity)} 的详情">详情</button>` : '';
-    return `<li><div><strong>${escapeHTML(identity)}</strong>${id}${link}</div><p>${row.model ? `<code>${escapeHTML(row.model)}</code> · ` : ''}${escapeHTML(row.reason || row.code || '原因未记录')}</p></li>`;
+    const state = { waiting: '本轮等待', skipped: '本轮跳过', out_of_scope: '范围外', preflight: '执行前检查' }[row.state];
+    return `<li><div><strong>${escapeHTML(identity)}</strong>${id}${link}</div><p>${state ? `${state} · ` : ''}${row.model ? `<code>${escapeHTML(row.model)}</code> · ` : ''}${escapeHTML(row.reason || '原因未记录')}</p></li>`;
   }).join('')}</ul>`;
   const records = rows => Array.isArray(rows) ? rows.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [];
-  const rows = records(details), checks = records(dispatch.preflight_details);
-  if (!rows.length && !checks.length) {
+  const rows = records(details), checks = records(dispatch.preflight_details), excluded = records(dispatch.out_of_scope_details);
+  if (!rows.length && !checks.length && !excluded.length) {
     const disabled = dispatch.skipReasons?.manual_disabled;
     const aggregate = Number.isSafeInteger(disabled) && disabled > 0 ? `其中人工禁用 ${disabled} 个。` : '';
     return `<p class="field-note">${aggregate}本轮未记录逐个对象的明细。</p>`;
   }
   const note = rows.length < dispatch.skipped ? `<p class="field-note">已记录其中 ${rows.length} 个对象的明细。</p>` : '';
   return note + (rows.length ? renderList(rows, '未执行的对象和原因') : '') +
-    (checks.length ? '<p class="field-note">执行前检查</p>' + renderList(checks, '执行前检查结果') : '');
+    (checks.length ? '<p class="field-note">执行前检查</p>' + renderList(checks, '执行前检查结果') : '') +
+    (excluded.length ? '<p class="field-note">范围外对象</p>' + renderList(excluded, '范围外的对象和原因') : '');
+}
+
+export function scopeOutcomeText(dispatch) {
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  const skipped = count(dispatch.skipped) ? dispatch.skipped : '未知';
+  const waiting = count(dispatch.waiting) && count(skipped) && dispatch.waiting <= skipped ? dispatch.waiting : null;
+  return (waiting === null ? `未执行 ${skipped} 个` : `等待 ${waiting} 个 · 跳过 ${skipped - waiting} 个`) +
+    (count(dispatch.out_of_scope) ? ` · 范围外 ${dispatch.out_of_scope} 个` : '');
 }
 
 export function renderScopeDispatch(dispatch, title, ruleID, { receipt = false, expanded = false } = {}) {
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : '未知';
-  const at = dispatch.at ? ` <time datetime="${escapeHTML(dispatch.at)}">${escapeHTML(date(dispatch.at))}</time>` : '';
+  const checked = dispatch.checked_at || dispatch.at;
+  const at = checked ? ` <span>最近核对 <time datetime="${escapeHTML(checked)}">${escapeHTML(date(checked))}</time></span>` : '';
+  const retry = dispatch.retry_at ? `<span class="dispatch-counts">下次检查 ${escapeHTML(date(dispatch.retry_at))}</span>` : '';
   const recovery = count(dispatch.recovery_count);
   const matched = count(dispatch.matched ?? dispatch.count);
   const normal = typeof matched === 'number' && typeof recovery === 'number' ? matched - recovery : matched;
   const counts = dispatch.candidates;
   const candidates = counts && typeof count(counts.oauth) === 'number' && typeof count(counts.provider) === 'number' ? `OAuth 账户 ${counts.oauth} · AI 提供商 ${counts.provider} · ` : '';
   const totals = dispatch.directory_unavailable ? '未执行 · 匹配数量待核实' :
-    `${candidates}检测 ${normal} 个${typeof recovery === 'number' ? ' · 恢复复检 ' + recovery + ' 个' : ''} · 未执行 ${count(dispatch.skipped)} 个`;
-  const countsHTML = `<span class="dispatch-counts">${totals}</span>${dispatch.reason ? `<span class="dispatch-counts">${escapeHTML(dispatch.reason)}</span>` : ''}`;
-  const hasDetails = dispatch.skipped > 0 || dispatch.details?.length || dispatch.skip_details?.length || dispatch.preflight_details?.length;
+    `${candidates}检测 ${normal} 个${typeof recovery === 'number' ? ' · 恢复复检 ' + recovery + ' 个' : ''} · ${scopeOutcomeText(dispatch)}`;
+  const countsHTML = `<span class="dispatch-counts">${totals}</span>${dispatch.reason ? `<span class="dispatch-counts">${escapeHTML(dispatch.reason)}</span>` : ''}${retry}`;
+  const hasDetails = dispatch.skipped > 0 || dispatch.out_of_scope > 0 || dispatch.details?.length || dispatch.skip_details?.length || dispatch.preflight_details?.length || dispatch.out_of_scope_details?.length;
   const header = `<span class="dispatch-heading">${escapeHTML(title)}${receipt ? at : ''}</span>${receipt ? countsHTML : ''}`;
   if (receipt && !hasDetails) return `<div class="scope-dispatch">${header}</div>`;
   const facts = receipt ? '' : `<p class="dispatch-facts">${at}${countsHTML}</p>`;
@@ -1125,29 +1145,29 @@ export function renderRuleActivityContext(rule, name, { dispatchOpen, handlingOp
   return recent || dispatch || handling || catchup ? `<div class="rule-activity-tools" data-key="context:${escapeHTML(rule.id)}">${catchup}${recent}${dispatch}${handling}</div>` : '';
 }
 
-export function renderRuleRows(rules, targets, { connected, targetsFresh, settings = {}, scopeRule = '', busy, resourceStatus }) {
+export function renderRuleRows(rules, targets, { connected, deleteConnected = connected, targetsFresh, settings = {}, scopeRule = '', busy, resourceStatus }) {
   if (!rules.length) return renderQualityEmpty('还没有检测规则', '创建一条规则，按需手动执行或开启定时检测。', '<button class="subtle" data-rule-new>创建第一条规则</button>');
   const officialHost = settings.capabilities?.mode === 'official_observation' || targets.some(officialQualityUnavailable);
   const rulesCurrent = resourceStatus?.rules !== 'error';
   const ready = connected && targetsFresh && rulesCurrent;
   return rules.map((rule) => {
-    const config = rule.config || rule, held = holdsPause(rule, targets);
-    const enabled = rule.enabled === true && !held, timed = rule.timer_active, scheduled = ruleScheduleEnabled(rule);
+    const config = rule.config || rule, held = holdsPause(rule, targets), deleting = ruleDeleting(rule);
+    const enabled = rule.enabled === true && !held && !deleting, timed = rule.timer_active, scheduled = ruleScheduleEnabled(rule);
     const known = typeof rule.enabled === 'boolean' && typeof timed === 'boolean';
     const unsupported = rule.status === 'unsupported' || (officialHost && (rule.action === 'pause_credential' || rule.automatic_pause));
     const on = enabled && timed === true;
     const loginHold = ['credential_update_pending', 'credential_update_failed', 'credential_write_unknown', 'credential_identity_conflict'].includes(rule.status);
     const saving = busy?.has(`rule-timer:${rule.id}`);
-    const label = held ? officialHost ? '历史归属待核对' : '等待人工解除' : unsupported ? '不支持' : !known ? '状态未确认' : scheduled && !on ? '定时未运行' : on ? '定时开启' : enabled ? '仅手动' : '已停止';
-    const canSwitch = officialHost && known && ready && !held && !unsupported;
-    const hint = saving ? '正在保存' : canSwitch ? scheduled ? (on ? '暂停定时检测' : '定时设置已保留但尚未运行；点击关闭已保存定时。') : '启用定时检测' : label;
-    const blockedBy = held ? '目标或依赖凭证暂停，检测已停止' : !rulesCurrent ? '规则状态未确认，请刷新' : loginHold ? statusLabels[rule.status] : !ready ? '目录状态未确认，请刷新' : rule.timer_wait_reason || '';
+    const label = deleting ? '删除中' : held ? officialHost ? '历史归属待核对' : '等待人工解除' : unsupported ? '不支持' : !known ? '状态未确认' : !enabled ? '规则已停止' : scheduled && !on ? '定时未运行' : on ? '定时开启' : '仅手动';
+    const canSwitch = officialHost && known && ready && !held && !unsupported && !deleting;
+    const hint = saving ? '正在保存' : canSwitch ? scheduled ? (on ? '暂停定时检测' : enabled ? '规则仍启用；定时设置已保留但尚未运行。点击关闭已保存定时。' : '规则已停止；定时设置仍保留。点击关闭已保存定时。') : enabled ? '启用定时检测' : '规则已停止；点击启用定时检测并启动规则。' : label;
+    const blockedBy = deleting ? '规则已退出运行，后台正在取消任务并清理关联记录。' : held ? '目标或依赖凭证受独立质量暂停保护，检测已停止' : !rulesCurrent ? '规则状态未确认，请刷新' : loginHold ? statusLabels[rule.status] : !ready ? '目录状态未确认，请刷新' : rule.timer_wait_reason || '';
     const id = escapeHTML(rule.id), selected = scopeRule === rule.id;
     const models = config.models || [];
     const scope = escapeHTML(ruleScopeDescription(rule, targets));
     const action = {
       observe_only: '仅记录', disable_credential: rule.auto_restore ? '暂停对象 · 整轮通过后恢复' : '暂停对象',
-      delete_credential: '移除凭证', pause_credential: '独立质量暂停',
+      delete_credential: '删除对象', pause_credential: '独立质量暂停',
     }[rule.action] || '设置未确认';
     const upstream = configuredUpstreamActions(rule.upstream_error_actions);
     const title = escapeHTML(rule.name || rule.id);
@@ -1161,12 +1181,14 @@ export function renderRuleRows(rules, targets, { connected, targetsFresh, settin
         <div><dt>模型</dt><dd class="quality-rule-models" title="${escapeHTML(models.join('、'))}">${models.length ? `<code>${escapeHTML(models[0])}</code>` : '未指定'}${models.length > 1 ? `<small>等 ${models.length} 个</small>` : ''}</dd></div>
         ${operationFact('答错时', action)}
         ${upstream.length ? `<div><dt>上游错误</dt><dd title="${escapeHTML(upstream.map(([condition, handling]) => condition + ' · ' + handling).join('，'))}">${upstream.length} 项处置策略</dd></div>` : ''}
-        ${on ? operationFact(rule.timer_wait_reason && !rule.pending_schedule ? '待补检周期' : '下次执行', ruleTime(rule.next_run_local || rule.next_run || rule.next_run_at)) : ''}
+        ${on ? operationFact('下次执行', ruleTime(rule.next_run_local || rule.next_run || rule.next_run_at)) : ''}
+        ${!deleting && enabled && rule.retry_at ? operationFact('下次检查', ruleTime(rule.retry_at)) : ''}
+        ${rule.last_scope_dispatch?.at ? operationFact('最近核对', ruleTime(rule.last_scope_dispatch.at)) : ''}
       </dl>
       ${blockedBy ? `<p class="quality-rule-warning">${escapeHTML(blockedBy)}</p>` : ''}
       <footer class="quality-rule-actions">
-        <button type="button" class="text-button" data-rule-edit="${id}">编辑</button>
-        <button type="button" class="text-button" data-rule-delete="${id}" ${held || !ready ? 'disabled' : ''}>删除</button>
+        <button type="button" class="text-button" data-rule-edit="${id}" ${deleting ? 'disabled' : ''}>编辑</button>
+        ${deleting && rule.deletion_command_id ? `<a class="text-button" href="#operations?command=${encodeURIComponent(rule.deletion_command_id)}">查看删除进度</a>` : `<button type="button" class="text-button" data-rule-delete="${id}" ${held || !deleteConnected || !rulesCurrent || deleting ? 'disabled' : ''}>删除</button>`}
         <button type="button" data-rule-run="${id}" ${!ready || !enabled || unsupported || loginHold ? 'disabled' : ''}><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.75a1 1 0 0 1 1.5-.87l12.5 7.25a1 1 0 0 1 0 1.74L7.5 20.12A1 1 0 0 1 6 19.25Z"/></svg>立即执行</button>
       </footer>
     </article>`;

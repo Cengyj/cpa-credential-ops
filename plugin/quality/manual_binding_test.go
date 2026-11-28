@@ -2,12 +2,107 @@ package quality
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
+
+func TestManualFileOriginsRequireOAuthAccountType(t *testing.T) {
+	types := []struct {
+		index, provider, accountType string
+		oauth                        bool
+	}{
+		{"codex-account", "codex", "oauth", true},
+		{"claude-account", "claude", "OAuth2", true},
+		{"older-account", "codex", "", true},
+		{"codex-key", "codex", "api_key", false},
+		{"claude-key", "claude", "api_key", false},
+		{"other", "codex", "unknown", false},
+	}
+	var files []pluginapi.HostAuthFileEntry
+	for _, tc := range types {
+		id := tc.index + ".json"
+		files = append(files, pluginapi.HostAuthFileEntry{ID: id, Name: id, AuthIndex: tc.index, Type: tc.provider, Provider: tc.provider,
+			Source: "file", Status: "active", AccountType: tc.accountType, UpdatedAt: time.Now()})
+	}
+	host := &NativeHost{Call: func(method string, in, out any) error {
+		switch method {
+		case "host.auth.list":
+			b, err := json.Marshal(map[string]any{"files": files})
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(b, out)
+		case "host.auth.models":
+			index := in.(pluginapi.HostAuthModelsRequest).AuthIndex
+			reply := out.(*pluginapi.HostAuthModelsResponse)
+			for _, f := range files {
+				if index == "" || index == f.AuthIndex {
+					reply.Credentials = append(reply.Credentials, pluginapi.HostAuthModels{ID: f.ID, AuthIndex: f.AuthIndex, Provider: f.Provider, Models: []string{"m"}})
+				}
+			}
+			return nil
+		case "host.auth.get_runtime":
+			index := in.(pluginapi.HostAuthGetRequest).AuthIndex
+			for _, f := range files {
+				if f.AuthIndex == index {
+					out.(*pluginapi.HostAuthGetRuntimeResponse).Auth = f
+					return nil
+				}
+			}
+		default:
+			t.Fatalf("file classification reached %s", method)
+		}
+		return errors.New("unknown fixture index")
+	}}
+	ctx := t.Context()
+	en, _, _ := semanticsEngine(t)
+	en.host = host
+	targets, err := host.Targets(ctx)
+	if err != nil || len(targets) != len(files) {
+		t.Fatal("file inventory unavailable", err)
+	}
+	var queued *Run
+	for i, tc := range types {
+		f, target := files[i], targets[i]
+		if target.AuthID != f.ID || target.EffectiveAvailable != tc.oauth || (objectType(target) == objectOAuth) != tc.oauth || target.IsProvider {
+			t.Fatalf("incorrect file origin for %s", f.ID)
+		}
+		cfg := RunConfig{AuthID: f.ID, Provider: f.Provider, Models: []string{"m"}, QuestionID: "logic-candy"}
+		for _, bound := range []bool{false, true} {
+			if bound {
+				cfg.ExpectedAuthIndex, cfg.ExpectedObjectType = f.AuthIndex, objectOAuth
+			}
+			run, err := en.Submit(ctx, cfg)
+			if (err == nil) != tc.oauth {
+				t.Fatalf("manual submission for %s (bound=%t): %v", f.ID, bound, err)
+			}
+			if i == 0 {
+				queued = run
+			}
+		}
+		if !tc.oauth {
+			if _, err := host.CredentialSnapshot(ctx, f.ID, f.AuthIndex); err == nil {
+				t.Fatalf("file management admitted %s", f.ID)
+			}
+		}
+	}
+	if len(en.queue) != 6 || len(en.runs) != 6 || queued == nil {
+		t.Fatal("manual queue contains an unexpected file origin")
+	}
+	en.runs[queued.ID].Status = "running"
+	if err := en.checkExecution(ctx, queued.ID, queued.Config); err != nil {
+		t.Fatal("queued OAuth credential did not retain eligibility", err)
+	}
+	files[0].AccountType = "api_key"
+	if _, err := en.evaluate(ctx, queued.ID, queued.Config, files[0].ID, files[0].Provider, "m", queued.Source); err == nil {
+		t.Fatal("queued OAuth test accepted a file that changed to an API key")
+	}
+}
 
 func TestManualRequestChecksSelectedIdentityBeforeQueueing(t *testing.T) {
 	file := scopedTarget("same-entry", "a")

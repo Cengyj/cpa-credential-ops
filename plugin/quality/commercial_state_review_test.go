@@ -27,82 +27,26 @@ func commercialOrphanedHandling(t *testing.T, en *Engine) []HandlingSummary {
 	return body.Orphaned
 }
 
-func TestCommercialDeletedRuleUncertainWriteRemainsExplicitlyResolvable(t *testing.T) {
-	for _, resolution := range []string{"enabled", "removed", "legacy-missing-owner"} {
-		t.Run(resolution, func(t *testing.T) {
-			f := managementTestFixture(t)
-			rule := f.rule(t, disableCredential, true, true)
-			f.answers["a"], f.statusFailure = "5", true
-			runs, err := f.round(t, rule)
-			if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_action_uncertain" {
-				t.Fatal("expected a real synthetic status write followed by HTTP 500", runs, err)
-			}
-			actionID := f.engine.managed["one"].ActionID
-			beforeSnapshot := f.engine.managed["one"].Snapshot
-			f.verifyManagement(t)
-			if len(commercialOrphanedHandling(t, f.engine)) != 0 {
-				t.Fatal("a rule outside the requested page was reported as orphaned")
-			}
-			if err := f.engine.acknowledgeHandling(context.Background(), "", "one", actionID); err == nil {
-				t.Fatal("empty rule ID took over a live rule's uncertain action")
-			}
-			if err := f.engine.DeleteRule(context.Background(), rule.ID, rule.Revision); err != nil {
-				t.Fatal(err)
-			}
-			if d := f.engine.managed["one"]; d.RuleID != "" || d.State != "attention" {
-				t.Fatal("deletion did not preserve orphaned uncertainty", d)
-			}
-			if resolution == "legacy-missing-owner" {
-				next := *f.engine.managed["one"]
-				next.RuleID = rule.ID
-				updates := changes()
-				updates.disposition = &next
-				if err := f.engine.commitLocked(updates); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := f.engine.loadDispositions(); err != nil {
-				t.Fatal(err)
-			}
-			orphaned := commercialOrphanedHandling(t, f.engine)
-			if len(orphaned) != 1 || orphaned[0].AuthID != "one" || orphaned[0].ActionID != actionID || orphaned[0].State != "attention" {
-				t.Fatal("deleted rule hid the exact uncertain action", orphaned)
-			}
-			acknowledge := func(action string) pluginapi.ManagementResponse {
-				t.Helper()
-				body, _ := json.Marshal(map[string]string{"rule_id": "", "auth_id": "one", "action_id": action})
-				return f.engine.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodPost,
-					Path: "/v0/management/plugins/model-quality/rules/handling/acknowledge", Body: body})
-			}
-			if got := acknowledge(actionID); got.StatusCode == http.StatusOK {
-				t.Fatal("orphaned uncertainty cleared while CPA remained disabled")
-			}
-			if resolution != "removed" {
-				entry := f.entries["one"]
-				entry.Disabled, entry.Status = false, "active"
-				f.entries["one"] = entry
-			} else {
-				delete(f.entries, "one")
-			}
-			if got := acknowledge("stale-action"); got.StatusCode == http.StatusOK {
-				t.Fatal("stale orphan acknowledgement was accepted")
-			}
-			if _, err := f.engine.visibleTargets(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if f.engine.managed["one"].State != "attention" {
-				t.Fatal("ordinary refresh implicitly cleared uncertain ownership")
-			}
-			if got := acknowledge(actionID); got.StatusCode != http.StatusOK {
-				t.Fatalf("deleted owner made verified uncertainty impossible to resolve: HTTP %d %s", got.StatusCode, got.Body)
-			}
-			if activeDisposition(f.engine.managed["one"]) || len(f.patches) != 1 || f.deletes != 0 || f.probes != 2 || f.nativeCalls != 0 {
-				t.Fatal("explicit orphan resolution replayed work, mutated CPA or retained quarantine")
-			}
-			if len(commercialOrphanedHandling(t, f.engine)) != 0 || len(f.engine.rules) != 0 || !sameSnapshot(f.engine.managed["one"].Snapshot, beforeSnapshot) || f.engine.runs[runs[0].ID] == nil {
-				t.Fatal("resolution recreated a rule, lost original evidence, or remained actionable")
-			}
-		})
+func TestCommercialDeletedRuleUncertainWriteHasNoOrphanProjection(t *testing.T) {
+	f := managementTestFixture(t)
+	rule := f.rule(t, disableCredential, true, true)
+	f.answers["a"], f.statusFailure = "5", true
+	runs, err := f.round(t, rule)
+	if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_action_uncertain" {
+		t.Fatal(runs, err)
+	}
+	action := f.engine.managed["one"].ActionID
+	if err := f.engine.DeleteRule(t.Context(), rule.ID, rule.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if len(commercialOrphanedHandling(t, f.engine)) != 0 || f.engine.managed["one"] != nil || f.engine.runs[runs[0].ID] != nil {
+		t.Fatal("ordinary deleted owner left actionable history")
+	}
+	if err := f.engine.acknowledgeHandling(t.Context(), "", "one", action); err == nil {
+		t.Fatal("deleted action remained actionable")
+	}
+	if len(f.patches) != 1 || f.deletes != 0 || !f.entries["one"].Disabled {
+		t.Fatal("cleanup changed CPA")
 	}
 }
 
@@ -119,8 +63,16 @@ func TestCommercialOrphanedGroupResolutionPreservesAtomicOwnership(t *testing.T)
 			if err := en.commitLocked(update); err != nil {
 				t.Fatal(err)
 			}
-			if err := en.DeleteRule(context.Background(), rule.ID, rule.Revision); err != nil {
-				t.Fatal(err)
+			// Exercise the legacy acknowledgement adapter independently of the
+			// new deletion service, which no longer creates orphaned actions.
+			delete(en.rules, rule.ID)
+			for _, d := range en.managed {
+				d.RuleID, d.AnswerOwnerRuleID = "", ""
+			}
+			for _, d := range en.managed {
+				if err := en.store.Put("meta", dispositionPrefix+d.AuthID, d); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if len(commercialOrphanedHandling(t, en)) != 2 {
 				t.Fatal("incomplete orphaned group projection")

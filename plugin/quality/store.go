@@ -27,7 +27,18 @@ func OpenStore(dir string, _ int64) (*Store, error) {
 		return nil, fmt.Errorf("open plugin store (single instance required): %w", e)
 	}
 	s := &Store{db: db}
-	e = db.Update(prepareQualityStore)
+	e = db.Update(func(tx *bolt.Tx) error {
+		if err := prepareQualityStore(tx); err != nil {
+			return err
+		}
+		if err := prepareRuleDeletionStore(tx); err != nil {
+			return err
+		}
+		if err := prepareRuleCommandIntegrity(tx); err != nil {
+			return err
+		}
+		return prepareQualityTaskIndex(tx)
+	})
 	if e != nil {
 		return nil, errors.Join(e, db.Close())
 	}
@@ -118,7 +129,15 @@ func put(tx *bolt.Tx, bucket, key string, v any) error {
 	if e != nil {
 		return e
 	}
-	return tx.Bucket([]byte(bucket)).Put([]byte(key), raw)
+	if bucket == ruleCommandsBucket {
+		if err := updateRuleCommandIntegrity(tx, []byte(key), tx.Bucket([]byte(bucket)).Get([]byte(key)), raw); err != nil {
+			return err
+		}
+	}
+	if err := tx.Bucket([]byte(bucket)).Put([]byte(key), raw); err != nil {
+		return err
+	}
+	return updateQualityTaskIndex(tx, bucket, key, v, raw)
 }
 func (s *Store) Get(bucket, key string, v any) error {
 	return s.db.View(func(tx *bolt.Tx) error {
@@ -208,7 +227,7 @@ func (s *Store) prune(policy historyRetention, loaded map[string]*Run) ([]string
 				}
 			}
 			for _, key := range expired {
-				if err := b.Delete([]byte(key)); err != nil {
+				if err := deleteQualityTaskRow(tx, bucket, key); err != nil {
 					return err
 				}
 			}

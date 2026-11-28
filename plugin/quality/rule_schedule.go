@@ -140,11 +140,12 @@ type ruleView struct {
 	Handling        []HandlingSummary `json:"handling,omitempty"`
 	TimerActive     bool              `json:"timer_active"`
 	TimerWaitReason string            `json:"timer_wait_reason,omitempty"`
+	RetryAt         *time.Time        `json:"retry_at,omitempty"`
 	NextRunLocal    string            `json:"next_run_local,omitempty"`
 }
 
 func viewRule(r Rule) ruleView {
-	view := ruleView{Rule: r, TimerActive: r.timerActive, TimerWaitReason: r.timerWaitReason}
+	view := ruleView{Rule: r, TimerActive: r.timerActive, TimerWaitReason: r.timerWaitReason, RetryAt: r.timerRetryAt}
 	if ruleScheduled(&r) && !r.NextRun.IsZero() {
 		if loc, err := ruleScheduleLocation(&r, time.Local); err == nil {
 			view.NextRunLocal = r.NextRun.In(loc).Format(time.RFC3339)

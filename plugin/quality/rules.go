@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 func (en *Engine) Rules() []Rule {
@@ -50,6 +48,7 @@ func (en *Engine) ruleForDisplayLocked(r *Rule) Rule {
 	if next.timerActive {
 		if retry := en.scheduleRetry[r.ID]; retry.revision == r.Revision && (retry.due.Equal(r.NextRun) || r.PendingSchedule != nil && retry.due.Equal(r.PendingSchedule.Due)) {
 			next.timerWaitReason = retry.reason
+			next.timerRetryAt = &retry.after
 		}
 		if next.timerWaitReason == "" && r.PendingSchedule != nil {
 			next.timerWaitReason = en.pendingScheduleReasonLocked(r.PendingSchedule)
@@ -60,6 +59,9 @@ func (en *Engine) ruleForDisplayLocked(r *Rule) Rule {
 			next.Status, _ = hold.reason()
 			next.timerActive = false
 		}
+	}
+	if ruleDeleting(next) {
+		next.Status, next.timerActive = "deleting", false
 	}
 	return *next
 }
@@ -88,6 +90,10 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 		return nil, unsupportedQuality()
 	}
 	old := en.rules[in.ID]
+	if ruleDeleting(old) {
+		return nil, fmt.Errorf("conflict: rule deletion is in progress")
+	}
+	in.DeletionCommandID = ""
 	if err := selectRuleObjects(&in, old); err != nil {
 		return nil, err
 	}
@@ -168,16 +174,13 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 	needsCurrentState := false
 	if old != nil {
 		for _, d := range en.managed {
-			if d.RuleID == old.ID && d.State == "disabled" {
+			if d.RuleID == old.ID && ordinaryDisposition(d) {
 				needsCurrentState = true
 				break
 			}
 		}
 	}
 	newGroup := in.TargetGroup != "" && (old == nil || in.TargetGroup != old.TargetGroup)
-	for _, group := range in.AuthorizedGroups {
-		newGroup = newGroup || old == nil || !contains(old.AuthorizedGroups, group)
-	}
 	checkSelection := in.expectedTargetObjectType != ""
 	var targets []Target
 	fence := en.admissionFenceLocked(old)
@@ -398,6 +401,9 @@ func (en *Engine) setRuleTimer(ctx context.Context, id string, revision uint64, 
 	if old == nil {
 		return nil, fmt.Errorf("not_found: rule")
 	}
+	if ruleDeleting(old) {
+		return nil, fmt.Errorf("conflict: rule deletion is in progress")
+	}
 	if old.Revision != revision {
 		return nil, fmt.Errorf("conflict: stale rule revision")
 	}
@@ -437,6 +443,9 @@ func (en *Engine) PauseRule(id string, rev uint64, paused bool) error {
 	r := en.rules[id]
 	if r == nil {
 		return fmt.Errorf("not_found: rule")
+	}
+	if ruleDeleting(r) {
+		return fmt.Errorf("conflict: rule deletion is in progress")
 	}
 	if r.Revision != rev {
 		return fmt.Errorf("conflict: stale rule revision")
@@ -491,141 +500,6 @@ func (en *Engine) PauseRule(id string, rev uint64, paused bool) error {
 	en.cancelRuleChangesLocked(c, id, "rule_changed")
 	c.audits = append(c.audits, en.audit("rule_schedule_state", id, "", r.ActionID, fmt.Sprintf("paused=%t revision=%d", paused, next.Revision)))
 	return en.commitLocked(c)
-}
-func (en *Engine) DeleteRule(ctx context.Context, id string, rev uint64) error {
-	en.mu.Lock()
-	defer en.mu.Unlock()
-	if err := en.mutableLocked(); err != nil {
-		return err
-	}
-	r := en.rules[id]
-	if r == nil {
-		return fmt.Errorf("not_found: 此规则已不存在，请刷新规则列表。")
-	}
-	if r.Revision != rev {
-		return fmt.Errorf("conflict: 规则已更新，请刷新后再删除。")
-	}
-	if en.Capabilities().QualityPause {
-		actions, e := en.host.Actions(ctx)
-		if e != nil {
-			return e
-		}
-		for _, a := range actions {
-			if a.RuleID == id {
-				return fmt.Errorf("conflict: 此规则持有独立质量暂停，解除暂停后才能删除。")
-			}
-		}
-	} else if r.ActionID != "" || r.BlockedAuthID != "" {
-		return unsupportedQuality()
-	}
-	if r.ActionID != "" {
-		return fmt.Errorf("conflict: 此规则的独立质量暂停尚待核对。")
-	}
-	retainedRuns, retainedActions := map[string]bool{}, map[string]bool{}
-	var clearHandling []string
-	var unresolved []*CredentialDisposition
-	for _, d := range en.managed {
-		// Removing a rule or its history must not turn an error suspension
-		// into an operator disable that another rule may probe or restore.
-		if errorPolicyDisabled(d).Code != "" && (d.RuleID == id || d.ErrorSource != nil && d.ErrorSource.RuleID == id) {
-			for _, runID := range []string{d.RunID, d.TriggerRunID} {
-				if runID != "" {
-					retainedRuns[runID] = true
-				}
-			}
-			if d.ErrorSource != nil && d.ErrorSource.RunID != "" {
-				retainedRuns[d.ErrorSource.RunID] = true
-			}
-			retainedActions[d.ActionID] = true
-			continue
-		}
-		if d.RuleID != id {
-			continue
-		}
-		if pendingCredentialAction(d.State) != "" {
-			return fmt.Errorf("conflict: CPA 凭证写入尚在处理中，请等待结果后再删除。")
-		}
-		switch d.State {
-		case "disabled", "deleted", "restored", "externally_enabled", "entry_missing", "acknowledged", "precondition_failed":
-			clearHandling = append(clearHandling, d.AuthID)
-			continue
-		}
-		// Unknown write outcomes remain quarantined by credential identity.
-		// Dropping the owner must not make an uncertain write eligible again.
-		next := *d
-		next.RuleID, next.RuleRevision, next.State = "", 0, "attention"
-		unresolved = append(unresolved, &next)
-		if d.RunID != "" {
-			retainedRuns[d.RunID] = true
-		}
-		if d.TriggerRunID != "" {
-			retainedRuns[d.TriggerRunID] = true
-		}
-		if d.ActionID != "" {
-			retainedActions[d.ActionID] = true
-		}
-	}
-	drop := make(map[string]bool)
-	_, unresolvedEvidence := en.ruleHistoryEvidenceLocked()
-	for _, run := range en.runs {
-		if run.Config.RuleID != id {
-			continue
-		}
-		if run.CompletedAt == nil || en.active[run.ID] != nil {
-			return fmt.Errorf("conflict: 规则还有未结束的检测，请等待或取消后再删除。")
-		}
-		if unresolvedEvidence[run.ID] {
-			retainedRuns[run.ID] = true
-		} else if !retainedRuns[run.ID] {
-			drop[run.ID] = true
-		}
-	}
-	audit := en.audit("rule_deleted", id, "", "", fmt.Sprintf("Rule deleted; cleared %d credential records and kept %d uncertain writes quarantined", len(clearHandling), len(unresolved)))
-	timers := en.changedTimer(id, false)
-	if err := en.store.Write(func(tx *bolt.Tx) error {
-		if timers != nil {
-			if err := put(tx, "meta", ruleTimersKey, timers); err != nil {
-				return err
-			}
-		}
-		if err := tx.Bucket([]byte("rules")).Delete([]byte(id)); err != nil {
-			return err
-		}
-		for _, authID := range clearHandling {
-			if err := tx.Bucket([]byte("meta")).Delete([]byte(dispositionPrefix + authID)); err != nil {
-				return err
-			}
-		}
-		for _, d := range unresolved {
-			if err := put(tx, "meta", dispositionPrefix+d.AuthID, d); err != nil {
-				return err
-			}
-		}
-		if err := deleteRuleRecords(tx, drop, id, retainedRuns, retainedActions); err != nil {
-			return err
-		}
-		return put(tx, "audit", audit.ID, audit)
-	}); err != nil {
-		en.persistFailure(err)
-		return err
-	}
-	delete(en.rules, id)
-	en.directory.revision.Add(1)
-	delete(en.scheduleRetry, id)
-	delete(en.finishedRules, id)
-	for _, authID := range clearHandling {
-		delete(en.managed, authID)
-	}
-	for _, d := range unresolved {
-		en.managed[d.AuthID] = d
-	}
-	for runID := range drop {
-		delete(en.runs, runID)
-	}
-	if timers != nil {
-		en.timers = timers
-	}
-	return nil
 }
 func (en *Engine) RunRule(ctx context.Context, id string) (*Run, error) {
 	if en.Capabilities().QualityPause {

@@ -20,75 +20,42 @@ func (h *boundScopeHost) pinnedTarget(_ context.Context, id, index string) (Targ
 }
 
 func TestExecutionRespectsCurrentBoundProviderGroup(t *testing.T) {
-	ctx := context.Background()
-	for _, scenario := range []string{"route moved to another native group", "expanded anchor removed", "expanded anchor index changed", "expanded anchor conflicts", "expanded group unchanged"} {
-		t.Run(scenario, func(t *testing.T) {
-			native := providerRoute{family: "codex", executor: "codex", name: "A", base: "https://fixture.invalid", key: providerObject{"api-key": "synthetic"}}
-			if scenario != "route moved to another native group" {
-				native.family, native.executor = "openai-compatibility", "openai-compatible-a"
-				native.keys = []providerObject{native.key, {"api-key": "synthetic-peer"}}
-			}
+	for _, change := range []string{"unchanged", "route left the group", "route disappeared"} {
+		t.Run(change, func(t *testing.T) {
 			first, second := policyProvider(), policyProvider()
-			first.AuthID, first.AuthIndex = native.identity()
-			first.Provider, first.ProviderGroupID, first.ProviderDisableUnit = native.executor, "group-a", "group"
-			peerRoute := native
-			peerRoute.key = providerObject{"api-key": "synthetic-peer"}
-			second.AuthID, second.AuthIndex = peerRoute.identity()
-			second.Provider, second.ProviderGroupID, second.ProviderDisableUnit = native.executor, "group-a", "group"
-			rule := Rule{Name: scenario, Enabled: true, TargetScope: "single", ObjectTypes: []string{objectProvider}, RunConfig: RunConfig{QuestionID: "logic-boxes", Models: []string{"a"}, Samples: 1}}
-			if scenario == "route moved to another native group" {
-				first.ProviderDisableUnit, second.ProviderDisableUnit, rule.TargetGroup = "route", "route", first.ProviderGroupID
-				renamed := native
-				renamed.name = "B"
-				id, index := renamed.identity()
-				if id != first.AuthID || index != first.AuthIndex {
-					t.Fatal("native group rename no longer preserves the route address")
-				}
-			} else {
-				rule.AuthID, rule.Provider, rule.TargetAuthIndex = first.AuthID, first.Provider, first.AuthIndex
-				rule.AuthorizedGroups = []string{first.ProviderGroupID}
-			}
+			first.ProviderGroupID, first.ProviderDisableUnit = "group-a", "route"
+			second.AuthID, second.AuthIndex, second.ProviderGroupID, second.ProviderDisableUnit = "other-route", "other-index", "group-a", "route"
+			rule := Rule{Name: change, Enabled: true, TargetScope: "single", TargetGroup: first.ProviderGroupID, ObjectTypes: []string{objectProvider},
+				RunConfig: RunConfig{QuestionID: "logic-boxes", Models: []string{"a"}, Samples: 1}}
 			en, h, _ := scopeFixture(t, first, second)
 			en.host = &boundScopeHost{en.host.(*observationHost)}
-			r, err := en.SaveRule(ctx, rule, false)
+			r, err := en.SaveRule(t.Context(), rule, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			receipt, err := en.dispatchRule(ctx, r.ID, r.Revision, false)
+			receipt, err := en.dispatchRule(t.Context(), r.ID, r.Revision, false)
 			if err != nil || receipt.Count != 2 {
 				t.Fatal("initial group was not fully admitted", receipt, err)
 			}
-			wantCalls := 0
-			switch scenario {
-			case "route moved to another native group":
+			if change == "route left the group" {
 				h.targets[0].ProviderGroupID = "group-b"
-				wantCalls = 1
-			case "expanded anchor removed":
+			} else if change == "route disappeared" {
 				h.targets = h.targets[1:]
-			case "expanded anchor index changed":
-				h.targets[0].AuthIndex = "replacement"
-			case "expanded anchor conflicts":
-				h.targets[0].identityConflict = true
-			case "expanded group unchanged":
-				wantCalls = 2
 			}
 			for task := en.nextRunnableLocked(); task != nil; task = en.nextRunnableLocked() {
 				en.executeTask(task)
 			}
-			if h.executeCalls != wantCalls || h.pauseCalls != 0 || h.recoverCalls != 0 || h.releaseCalls != 0 {
-				t.Fatalf("after scope change got %d model calls, want %d", h.executeCalls, wantCalls)
+			want := 2
+			if change != "unchanged" {
+				want = 1
+			}
+			if h.executeCalls != want {
+				t.Fatalf("got %d model calls, want %d", h.executeCalls, want)
 			}
 			for _, run := range en.runs {
-				shouldComplete := wantCalls == 2 || wantCalls == 1 && run.Config.AuthID == second.AuthID
-				wantStatus := "blocked"
-				if shouldComplete {
-					wantStatus = "completed"
-				} else if run.Config.AuthID == first.AuthID && (scenario == "expanded anchor removed" || scenario == "expanded anchor index changed") {
-					// The anchor's own pinned lookup reports its disappearance.
-					wantStatus = "failed"
-				}
-				if run.Status != wantStatus || !shouldComplete && len(run.Samples) != 0 {
-					t.Fatalf("unexpected run status for %s: %s (%d samples)", run.Config.AuthID, run.Status, len(run.Samples))
+				if run.Config.AuthID == second.AuthID && run.Status != "completed" ||
+					run.Config.AuthID == first.AuthID && change != "unchanged" && len(run.Samples) != 0 {
+					t.Fatalf("wrong group member result for %s: %s", run.Config.AuthID, run.Status)
 				}
 			}
 		})
@@ -245,7 +212,7 @@ func TestFixedProviderHistoricalStopNeedsCurrentDirectory(t *testing.T) {
 			provider.ManualDisabled, provider.EffectiveAvailable, provider.RuntimeStatus = true, false, "disabled"
 			en.host, h.targets = original, []Target{provider}
 			current, err := en.dispatchRule(ctx, rule.ID, rule.Revision, false)
-			if err != nil || !current.Verified || current.Count != 0 || current.Skipped != 0 || len(en.queue) != 0 || h.executeCalls != 0 || en.managed[provider.AuthID] != old {
+			if err != nil || !current.Verified || current.Count != 0 || current.Skipped != 1 || len(current.SkipDetails) != 1 || current.SkipDetails[0].Code != "error_policy_disabled" || len(en.queue) != 0 || h.executeCalls != 0 || en.managed[provider.AuthID] != old {
 				t.Fatal("verified disabled route lost its suppression or original history", current, err)
 			}
 		})
@@ -277,79 +244,40 @@ func (h finalGroupHost) pinnedTarget(ctx context.Context, id, index string) (Tar
 	return Target{}, errors.New("fixture route not found")
 }
 
-func TestBoundProviderGroupAtFinalDisposition(t *testing.T) {
-	for _, evidence := range []string{"wrong answer", "upstream 401", "catalog omission", "complete recovery"} {
-		for _, change := range []string{"unchanged", "anchor index changed", "anchor left group", "anchor removed", "anchor became a file"} {
-			t.Run(evidence+"/"+change, func(t *testing.T) {
-				en, host, rule := retainedProviderGroup(t)
-				en.host = finalGroupHost{groupPolicyFixture: host}
-				restore := evidence == "complete recovery"
-				if !restore {
-					en.managed = make(map[string]*CredentialDisposition)
-					for id, s := range host.snapshots {
-						s.Disabled = false
-						host.snapshots[id] = s
-					}
-				}
-				rule.TargetScope, rule.AuthID, rule.Provider, rule.TargetAuthIndex = "single", "a", "executor", "ix-a"
-				rule.TargetObjectType, rule.ObjectTypes = objectProvider, []string{objectOAuth, objectProvider}
-				rule.UpstreamErrorActions = map[string]string{"unauthorized": disableCredential, "model_unsupported": disableCredential}
-				run := providerGroupRun(en, rule, host.snapshots["b"], "incorrect", "frozen")
-				switch evidence {
-				case "wrong answer":
-					providerGroupRun(en, rule, host.snapshots["a"], "correct", "frozen")
-				case "upstream 401":
-					run.Samples[0].ExecutionStatus, run.Samples[0].QualityVerdict, run.Samples[0].UpstreamCondition = "failed", "unknown", "unauthorized"
-				case "catalog omission":
-					rule.Models, run.Config.Models, run.Samples = []string{"missing"}, []string{"missing"}, nil
-					queueCatalogRun(run, "missing")
-				case "complete recovery":
-					run.Samples[0].QualityVerdict = "correct"
-					providerGroupRun(en, rule, host.snapshots["a"], "correct", "frozen")
-				}
-				// Change only after the last response (or catalog check) was collected.
-				anchor := host.snapshots["a"]
-				switch change {
-				case "anchor index changed":
-					anchor.AuthIndex = "replacement"
-					host.snapshots["a"] = anchor
-				case "anchor left group":
-					anchor.ProviderGroupID = "other"
-					host.snapshots["a"] = anchor
-				case "anchor removed":
-					delete(host.snapshots, "a")
-				case "anchor became a file":
-					en.host = finalGroupHost{groupPolicyFixture: host, fileID: "a"}
-				}
-				decideProviderTestRun(en, rule, run)
-				if change == "unchanged" {
-					wantStatus := "credential_suspended"
-					if restore {
-						wantStatus = "credential_restored"
-					}
-					if len(host.writes) != 1 || host.writes[0] == restore || host.snapshots["a"].Disabled == restore || host.snapshots["b"].Disabled == restore || en.runs[run.ID].ActionStatus != wantStatus {
-						t.Fatal("current whole-group authorization did not produce exactly one write", host.writes, en.runs[run.ID].ActionStatus)
-					}
-				} else {
-					if len(host.writes) != 0 || host.snapshots["b"].Disabled != restore || en.runs[run.ID].ActionStatus != "credential_changed" {
-						t.Fatal("group changed after evidence was collected but the plugin still wrote", host.writes, en.runs[run.ID].ActionStatus)
-					}
-					if restore {
-						for _, id := range []string{"a", "b"} {
-							if owner := en.managed[id]; owner == nil || owner.State != "disabled" || answerOwner(owner) != rule.ID || owner.ActionID != "original-answer-action" {
-								t.Fatal("blocked recovery lost the original owner", id, owner)
-							}
-						}
-					} else if len(en.managed) != 0 {
-						t.Fatal("blocked group write incorrectly claimed ownership", en.managed)
-					}
-				}
-			})
-		}
+func TestSelectedCodexGroupHandlesWrongAnswersPerRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, verdict, want string
+	}{
+		{"observe", "observe_only", "incorrect", "observe_only"},
+		{"disable", disableCredential, "incorrect", "credential_suspended"},
+		{"delete", deleteCredential, "incorrect", "credential_removed"},
+		{"unknown", deleteCredential, "unknown", "insufficient_evidence"},
+		{"correct", deleteCredential, "correct", "observe_only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			en, host, rule := retainedProviderGroup(t)
+			en.host = finalGroupHost{groupPolicyFixture: host}
+			en.managed = make(map[string]*CredentialDisposition)
+			rule.Action, rule.TargetScope, rule.TargetGroup = tc.action, "single", "group"
+			for id, snapshot := range host.snapshots {
+				snapshot.Disabled, snapshot.ProviderMechanism = false, "excluded_models"
+				snapshot.ProviderMembers = []string{id}
+				host.snapshots[id] = snapshot
+			}
+			run := providerGroupRun(en, rule, host.snapshots["a"], tc.verdict, "frozen")
+			providerGroupRun(en, rule, host.snapshots["b"], "correct", "frozen")
+			decideProviderTestRun(en, rule, run)
+			if got := en.runs[run.ID].ActionStatus; got != tc.want {
+				t.Fatal("unexpected route disposition", got, tc.want)
+			}
+			if host.snapshots["b"].AuthID != "b" || host.snapshots["b"].Disabled || en.managed["b"] != nil {
+				t.Fatal("the sibling route was modified")
+			}
+		})
 	}
 }
 
-func TestProviderRecoveryRejectsContradictoryMemberEvidence(t *testing.T) {
+func TestProviderRecoveryRejectsContradictoryRouteEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*Run)
@@ -362,12 +290,14 @@ func TestProviderRecoveryRejectsContradictoryMemberEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			en, host, owner := retainedProviderGroup(t)
-			first := providerGroupRun(en, owner, host.snapshots["a"], "correct", "frozen")
-			peer := providerGroupRun(en, owner, host.snapshots["b"], "correct", "frozen")
-			tc.change(peer)
+			current := host.snapshots["a"]
+			current.ProviderMechanism, current.ProviderMembers = "excluded_models", []string{"a"}
+			host.snapshots["a"], en.managed["a"].Snapshot = current, current
+			first := providerGroupRun(en, owner, current, "correct", "frozen")
+			tc.change(first)
 			decideProviderTestRun(en, owner, first)
 			if len(host.writes) != 0 || !host.snapshots["a"].Disabled || !host.snapshots["b"].Disabled || answerOwner(en.managed["a"]) != owner.ID || answerOwner(en.managed["b"]) != owner.ID {
-				t.Fatal("contradictory member evidence restored a provider group", host.writes, en.runs[first.ID].ActionStatus)
+				t.Fatal("contradictory evidence restored a Codex route", host.writes, en.runs[first.ID].ActionStatus)
 			}
 		})
 	}

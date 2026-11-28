@@ -20,12 +20,12 @@ type providerDiagnosticReply struct {
 
 func providerDiagnosticFixture(t *testing.T) (*Engine, *Rule, *NativeHost, func(int, string), string, string) {
 	t.Helper()
-	key := providerObject{"api-key": "offline-diagnostic-private-key"}
-	route := providerRoute{family: "openai-compatibility", name: "diagnostic", executor: "openai-compatible-diagnostic",
-		base: "https://offline.invalid/v1", key: key, keys: []providerObject{key}}
+	key := providerObject{"api-key": "offline-diagnostic-private-key", "proxy-url": "direct"}
+	route := providerRoute{family: "codex", name: "diagnostic", executor: "codex",
+		base: "https://offline.invalid/v1", proxy: "direct", key: key, keys: []providerObject{key}}
 	id, index := route.identity()
 	key["auth_index"] = index
-	config := map[string][]providerObject{"openai-compatibility": {{"name": route.name, "base-url": route.base, "keys": []providerObject{key}}}}
+	config := []providerObject{{"name": route.name, "base-url": route.base, "keys": []providerObject{key}}}
 	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
@@ -33,12 +33,13 @@ func providerDiagnosticFixture(t *testing.T) (*Engine, *Rule, *NativeHost, func(
 	var reply atomic.Value
 	reply.Store(providerDiagnosticReply{http.StatusOK, string(raw)})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != providerConfigPath {
+		if r.Method != http.MethodGet || r.URL.Path != providerConfigPath+"/codex" {
 			t.Errorf("diagnostic admission made an unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		current := reply.Load().(providerDiagnosticReply)
+		w.Header().Set("ETag", `"`+strings.Repeat("a", 64)+`"`)
 		w.WriteHeader(current.status)
 		_, _ = w.Write([]byte(current.body))
 	}))
@@ -86,8 +87,8 @@ func TestProviderScopeDirectoryDiagnostics(t *testing.T) {
 		{name: "trailing configuration data", code: "provider_directory_unavailable", reason: "配置响应", status: "skipped", httpStatus: 200, body: "{} private-invalid-response", authorized: true},
 		{name: "multiple configuration values", code: "provider_directory_unavailable", reason: "配置响应", status: "skipped", httpStatus: 200, body: "{} {}", authorized: true},
 		{name: "null directory", code: "provider_directory_unavailable", reason: "配置响应", status: "skipped", httpStatus: 200, body: "null", authorized: true},
-		{name: "route not matched", code: "provider_route_unverified", reason: "未能匹配", status: "skipped", httpStatus: 200, body: "{}", authorized: true},
-		{name: "official absent directory", code: "provider_route_unverified", reason: "未能匹配", status: "skipped", httpStatus: 404, body: `{"error":"not_found"}`, authorized: true},
+		{name: "route not matched", code: "provider_route_unverified", reason: "未能核实", status: "skipped", httpStatus: 200, body: "[]", authorized: true},
+		{name: "official absent directory", code: "provider_route_unverified", reason: "未能核实", status: "skipped", httpStatus: 404, body: `{"error":"not_found"}`, authorized: true},
 		{name: "duplicate index", code: "identity_conflict", reason: "标识互相冲突", status: "blocked", httpStatus: 200, authorized: true, duplicate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,11 +98,11 @@ func TestProviderScopeDirectoryDiagnostics(t *testing.T) {
 			}
 			body := tc.body
 			if tc.duplicate {
-				var config map[string][]providerObject
+				var config []providerObject
 				if err := json.Unmarshal([]byte(good), &config); err != nil {
 					t.Fatal(err)
 				}
-				group := config["openai-compatibility"][0]
+				group := config[0]
 				keys := configList(group["keys"])
 				group["keys"] = []providerObject{keys[0], keys[0]}
 				raw, _ := json.Marshal(config)

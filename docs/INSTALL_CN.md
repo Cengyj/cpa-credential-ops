@@ -72,3 +72,5 @@ plugins:
 ```
 
 默认构建入口是 `scripts/build_official_plugin.py`，SDK 只引用 `workspaces/CLIProxyAPI-official/`。构建逐文件校验原官方基线，拒绝修改或额外文件。`verify.sh` 分别测试插件和原生登录引擎，并启动独立官方 CPA 进行离线安装与生命周期验证，不操作 8317。
+
+上述默认路径保留用于原官方 8.0.76 基线。2026-11-28 的 8318 本地目标已切换为 `8.1.4-codex-83995b36b030` fork；本轮使用 `prepare_official_context.py --host-source … --host-baseline host-patches/current-8318-source-baseline.json` 核对源文件，再运行完整 `plugin-artifacts` / `linux/amd64` 目标。当前实例、构建与停机冷备步骤见[本轮实施记录](OPTIMIZATION_2026_11_28_CN.md)。不要将旧官方基线的构建包直接当作当前实例已验证的包。

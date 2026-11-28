@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const Version = "0.32.2"
+const Version = "0.34.1"
 
 const maxRuleModels = 50
 const maxManualModels = 16
@@ -180,29 +180,31 @@ type AnswerPreview struct {
 	Truncated bool   `json:"truncated"`
 }
 type Run struct {
-	HistoryCleared    bool             `json:"history_cleared,omitempty"`
-	AnswerPreview     *AnswerPreview   `json:"answer_preview,omitempty"` // Derived on reads.
-	PreflightDetail   *ScopeSkipDetail `json:"preflight_detail,omitempty"`
-	SkipDetail        *ScopeSkipDetail `json:"skip_detail,omitempty"`
-	UpstreamCondition string           `json:"upstream_condition,omitempty"`
-	CredentialAction  string           `json:"credential_action,omitempty"`
-	CredentialEmail   string           `json:"credential_email,omitempty"`
-	PrunedSamples     int              `json:"pruned_samples,omitempty"`
-	PrunedSlots       []SampleSlot     `json:"pruned_sample_slots,omitempty"`
-	BlockReason       string           `json:"block_reason,omitempty"`
-	Controls          []Sample         `json:"controls,omitempty"`
-	ID                string           `json:"id"`
-	Status            string           `json:"status"`
-	Source            string           `json:"source"`
-	CreatedAt         time.Time        `json:"created_at"`
-	CompletedAt       *time.Time       `json:"completed_at,omitempty"`
-	Config            Frozen           `json:"config"`
-	Samples           []Sample         `json:"samples"`
-	ActionStatus      string           `json:"action_status"`
-	Error             string           `json:"error,omitempty"`
-	CancelRequested   bool             `json:"cancel_requested"`
+	HistoryCleared          bool             `json:"history_cleared,omitempty"`
+	AnswerPreview           *AnswerPreview   `json:"answer_preview,omitempty"` // Derived on reads.
+	PreflightDetail         *ScopeSkipDetail `json:"preflight_detail,omitempty"`
+	SkipDetail              *ScopeSkipDetail `json:"skip_detail,omitempty"`
+	UpstreamCondition       string           `json:"upstream_condition,omitempty"`
+	CredentialAction        string           `json:"credential_action,omitempty"`
+	CredentialEmail         string           `json:"credential_email,omitempty"`
+	PrunedSamples           int              `json:"pruned_samples,omitempty"`
+	PrunedSlots             []SampleSlot     `json:"pruned_sample_slots,omitempty"`
+	BlockReason             string           `json:"block_reason,omitempty"`
+	Controls                []Sample         `json:"controls,omitempty"`
+	ID                      string           `json:"id"`
+	Status                  string           `json:"status"`
+	Source                  string           `json:"source"`
+	CreatedAt               time.Time        `json:"created_at"`
+	CompletedAt             *time.Time       `json:"completed_at,omitempty"`
+	Config                  Frozen           `json:"config"`
+	Samples                 []Sample         `json:"samples"`
+	ActionStatus            string           `json:"action_status"`
+	Error                   string           `json:"error,omitempty"`
+	CancelRequested         bool             `json:"cancel_requested"`
+	HandlingEvidenceExpired bool             `json:"handling_evidence_expired,omitempty"`
 }
 type Rule struct {
+	DeletionCommandID         string            `json:"deletion_command_id,omitempty"`
 	ObjectTypes               []string          `json:"object_types,omitempty"`
 	TargetGroup               string            `json:"target_group,omitempty"`
 	TargetAuthIndex           string            `json:"target_auth_index,omitempty"`
@@ -215,6 +217,7 @@ type Rule struct {
 	AutoRestore               bool              `json:"auto_restore,omitempty"`
 	timerActive               bool
 	timerWaitReason           string
+	timerRetryAt              *time.Time
 	expectedTargetObjectType  string
 	TargetScope               string                `json:"target_scope,omitempty"`
 	LastScopeBatch            string                `json:"last_scope_batch,omitempty"`
@@ -250,7 +253,7 @@ type Rule struct {
 }
 type Target struct {
 	providerProbeModels  map[string]bool
-	providerFamilyName   string
+	ProviderFamily       string `json:"provider_family,omitempty"`
 	reasoningModelIDs    map[string]string
 	ProviderGroupID      string `json:"provider_group_id,omitempty"`
 	ProviderDisableUnit  string `json:"provider_disable_unit,omitempty"`
@@ -298,11 +301,12 @@ type Action struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 type Execution struct {
-	ManagedProbe                                    *CredentialSnapshot
-	ResponseLimit                                   int
-	AuthID, Provider, Model, Prompt, Source, System string
-	Parameters                                      Parameters
-	Judge                                           bool
+	ManagedProbe                                                           *CredentialSnapshot
+	ResponseLimit                                                          int
+	AuthID, AuthIndex, ObjectType, Provider, Model, Prompt, Source, System string
+	IdentityVersion                                                        string
+	Parameters                                                             Parameters
+	Judge                                                                  bool
 }
 type Host interface {
 	Targets(context.Context) ([]Target, error)

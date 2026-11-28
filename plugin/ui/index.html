@@ -9,7 +9,7 @@
   <link rel="modulepreload" href="./view.js">
   <script type="module" src="./app.js"></script>
 </head>
-<body data-resuming>
+<body>
 <a class="skip-link" href="#main">跳到工作区</a>
 <header class="app-header">
   <div class="page-heading"><h1 id="page-crumb">账号管理</h1><p id="page-description"><!--{{block "account-description" .}}-->管理 OpenAI 账号、授权与登录状态。<!--{{end}}--></p></div>
@@ -19,7 +19,7 @@
       <button class="text-button small" id="refresh" aria-label="刷新数据" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 8a6.3 6.3 0 1 0 .1 4M16 3v5h-5"/></svg><span>刷新</span></button>
     </div>
     <select id="theme-toggle" aria-label="界面主题"><option value="light">浅色</option><option value="white">纯白</option><option value="dark">暗色</option></select>
-    <button id="connection-open" class="connection-button" aria-haspopup="dialog" aria-controls="connection-dialog">
+    <button id="connection-open" class="connection-button" title="输入管理密钥" aria-haspopup="dialog" aria-controls="connection-dialog">
       <span class="connection-dot" aria-hidden="true"></span><span id="login-connect">未连接</span><span class="connection-pending-label">管理连接</span>
     </button>
     <button id="connection-top" class="connection-button" aria-haspopup="dialog" aria-controls="connection-dialog">
@@ -47,20 +47,20 @@
     <div class="manual-workbench">
 
     <section id="manual-setup" class="card" aria-label="题目测试">
-      <header class="setup-heading"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><h2>测试设置</h2></header>
+      <header class="setup-heading"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><h2>新测试草稿</h2><span id="manual-draft-source" class="draft-source">尚未提交</span></header>
       <form id="run-form">
         <div class="test-configuration">
           <div class="test-model-config">
               <div class="credential-strip">
                 <label id="manual-target-label" for="target">测试对象</label>
-                <select id="target" required aria-describedby="target-summary"><option value="">连接后选择对象</option></select>
+                <select id="target" required disabled aria-describedby="target-summary"><option value="">选择测试对象</option></select>
                 <div id="target-summary" class="target-summary"></div>
               </div>
           <fieldset class="test-target">
             <legend class="sr-only">模型与测试选项</legend>
             <div class="model-field">
               <label for="models">测试模型</label>
-              <select id="models" required disabled aria-describedby="model-note"><option value="">先选择凭证</option></select>
+              <select id="models" required disabled aria-describedby="model-note"><option value="">先选择测试对象</option></select>
               <p id="model-note" class="field-note"></p>
             </div>
             <div class="option-row">
@@ -71,7 +71,7 @@
           </fieldset>
           </div>
           <div class="question-paper">
-            <label class="question-heading" for="question">测试题目<select id="question"><option value="">连接后加载题目</option></select></label>
+            <label class="question-heading" for="question">测试题目<select id="question" disabled><option value="">选择题目</option></select></label>
             <label class="prompt-label" for="prompt">题目内容</label>
             <textarea id="prompt" aria-describedby="question-version prompt-note" rows="7" required placeholder="选择内置题目，或编写你想测试的问题"></textarea>
             <div class="prompt-caption"><small id="question-version"></small><p id="prompt-note" class="field-note" hidden></p><p id="question-read-note" class="field-note error-note" role="status" hidden>题库读取失败，请刷新后再测试。</p></div>
@@ -106,8 +106,7 @@
         <button id="history-return" class="text-button small" type="button" aria-controls="manual-history" hidden><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4.5-5.5 5.5L8 15.5M3 10h13.5"/></svg>返回测试记录</button>
         <div class="run-overview">
           <div id="run-meta" class="run-meta" role="status" aria-live="polite"></div>
-          <button id="run-frozen" type="button" aria-expanded="false" aria-controls="run-frozen-data">测试详情<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <div id="run-frozen-data" role="region" aria-labelledby="run-frozen" hidden></div>
+          <button id="run-frozen" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="run-config-dialog">本次配置 · 只读<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
         <div class="progress-track" role="progressbar" aria-label="回答完成进度" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" hidden><div id="run-progress"></div></div>
         <div class="comparison-toolbar"><div class="model-selectors"><label>查看模型<select id="compare-model-a"></select></label><label>对比模型<select id="compare-model-b"></select></label></div><label>样本<select id="sample-filter"><option value="all">全部样本</option></select></label></div><div id="sample-list" class="sample-list"></div>
@@ -117,7 +116,7 @@
       <h2 class="sr-only">测试记录</h2>
       <div id="manual-command-note" class="field-note" role="status" hidden></div>
       <p id="history-read-note" class="quality-read-note" role="status" hidden>测试记录读取失败，以下为上次读取的页面。可再次翻页或刷新。</p>
-      <div id="history-list" class="history-list"><p class="empty-line">连接管理接口后查看测试记录。</p></div>
+      <div id="history-list" class="history-list"><p class="empty-line">测试记录尚未加载。</p></div>
     </section>
     <footer class="manual-panel-footer answer-footer">
       <div id="manual-result-footer">
@@ -128,6 +127,7 @@
             <summary>任务操作</summary>
             <div class="button-row">
               <button id="run-rerun" type="button" class="small hidden"><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.5A6.7 6.7 0 1 1 5 14.8M3 4v5h5"/></svg>同配置再测试</button>
+              <button id="run-load-config" type="button" class="small hidden">载入配置编辑</button>
               <button id="run-export" type="button" class="small hidden"><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10m-3.5-3.5L10 12.5l3.5-3.5m-10 4v2.5A1.5 1.5 0 0 0 5 17h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>下载结果</button>
             </div>
           </details>
@@ -137,6 +137,29 @@
     </footer>
     </div>
     </div>
+  </section>
+  <dialog id="run-config-dialog" class="run-config-dialog" aria-labelledby="run-config-title">
+    <header class="dialog-heading"><div><h2 id="run-config-title">本次任务配置</h2><p class="field-note">创建任务时保存的配置；新测试草稿不会修改此记录。</p></div><button id="run-config-close" type="button" class="icon-button" aria-label="关闭本次任务配置">×</button></header>
+    <div id="run-frozen-data" class="run-config-body" role="region" aria-labelledby="run-config-title" hidden></div>
+    <footer class="button-row end"><button id="run-config-done" type="button" class="subtle">关闭</button></footer>
+  </dialog>
+
+  <section id="page-tasks" class="hidden" aria-labelledby="tasks-title">
+    <header class="tasks-heading"><div><h2 id="tasks-title" class="sr-only">后台任务</h2><p>关闭页面后，后台仍按原有权限与恢复策略运行。</p></div><button id="tasks-refresh" type="button" class="subtle small" disabled>刷新任务</button></header>
+    <p id="tasks-read-note" class="task-freshness" role="status" aria-live="polite"></p>
+    <div id="tasks-list-panel">
+      <form class="tasks-filters" role="search">
+        <label class="tasks-search"><span class="sr-only">搜索后台任务</span><input id="tasks-search" type="search" maxlength="200" placeholder="搜索对象、任务或结果" autocomplete="off"></label>
+        <label><span class="sr-only">任务工作区</span><select id="tasks-domain"><option value="">所有工作区</option><option value="quality">质量与测试</option><option value="accounts">账号管理</option></select></label>
+        <label><span class="sr-only">任务类型</span><select id="tasks-kind"><option value="">所有类型</option><option value="manual_test">手动测试</option><option value="scheduled_probe">质量检测</option><option value="rule_dispatch">规则派发</option><option value="rule_delete">删除规则</option><option value="credential_action">凭证处置</option><option value="login">登录 / 授权</option><option value="security">账号安全</option><option value="inspection">账号巡检</option><option value="conversion">凭证转换</option></select></label>
+        <label><span class="sr-only">任务状态</span><select id="tasks-state"><option value="">全部状态</option><option value="active">进行中</option><option value="attention">需处理</option><option value="finished">已结束</option></select></label>
+        <label><span class="sr-only">触发来源</span><select id="tasks-source"><option value="">所有来源</option><option value="manual">手动提交</option><option value="scheduled">定时执行</option></select></label>
+      </form>
+      <p id="tasks-counts" class="task-counts" role="status"></p>
+      <div id="tasks-list" class="tasks-list" aria-label="后台任务列表"><p class="task-empty">建立管理访问后查看后台任务。</p></div>
+    </div>
+    <div id="tasks-detail-panel" hidden><a class="task-back" href="#tasks">← 返回后台任务</a><div id="tasks-detail-content" class="task-detail"></div></div>
+    <nav id="tasks-pager" class="tasks-pager" aria-label="后台任务分页" hidden><button id="tasks-prev" type="button" class="subtle small" disabled>上一页</button><span id="tasks-page">第 1 页</span><button id="tasks-next" type="button" class="subtle small" disabled>下一页</button></nav>
   </section>
   <section id="page-operations" class="hidden" aria-labelledby="operations-title">
     <div id="operations-main">
@@ -177,27 +200,23 @@
           <div class="rule-name-line"><label for="rule-name">规则名称 <span class="field-optional">便于区分检测任务</span></label><input id="rule-name" required maxlength="100" placeholder="例如：Codex 日常质量检测" autocomplete="off" autofocus></div>
           <div class="rule-membership">
             <fieldset class="rule-context"><legend>检测范围</legend><div class="rule-scope-options">
-              <label><input type="radio" name="rule-scope" id="rule-scope-all" value="all_enabled" checked><span>仅已启用</span></label>
-              <label><input type="radio" name="rule-scope" id="rule-scope-directory" value="all_credentials"><span>全部</span></label>
-              <label><input type="radio" name="rule-scope" id="rule-scope-single" value="single"><span>指定对象</span></label>
+              <label><input type="radio" name="rule-scope" id="rule-scope-all" value="all_enabled" checked><span>全部已启用凭证</span></label>
+              <label><input type="radio" name="rule-scope" id="rule-scope-directory" value="all_credentials"><span>全部凭证</span></label>
+              <label><input type="radio" name="rule-scope" id="rule-scope-single" value="single"><span>指定凭证</span></label>
             </div></fieldset>
             <fieldset class="rule-object-field"><legend>检测对象</legend><div class="rule-object-options">
               <label>
                 <input type="checkbox" id="rule-object-oauth" name="rule-object" value="oauth" checked><span>OAuth 账户</span>
               </label>
               <label>
-                <input type="checkbox" id="rule-object-provider" name="rule-object" value="provider"><span>AI 提供商</span>
+                <input type="checkbox" id="rule-object-provider" name="rule-object" value="provider"><span>Codex AI 供应商</span>
               </label>
             </div></fieldset>
-            <label id="rule-target-field" hidden>指定对象<select id="rule-target" aria-describedby="rule-scope-note"></select></label>
+            <label id="rule-target-field" hidden>指定凭证<select id="rule-target" aria-describedby="rule-scope-note"></select></label>
           </div>
           <p id="rule-scope-note" role="status"></p>
           <p id="rule-scope-detail" class="field-note"></p>
-          <div class="rule-group-access" id="rule-group-access" hidden>
-            <h3>整组启停授权</h3><p class="field-note">勾选后，暂停和恢复可作用于该组全部路由。仅选检测对象不会授权整组启停。</p>
-            <div id="rule-group-options"></div>
-          </div>
-          <div class="rule-legacy-scope" id="rule-legacy-scope" hidden><label class="check"><input type="checkbox" id="rule-adopt-scope">采用当前规则的检测与处置范围</label><p class="field-note">此规则沿用升级前的检测范围与权限。勾选后将按本表单的范围、动作和授权执行。</p></div>
+          <div class="rule-legacy-scope" id="rule-legacy-scope" hidden><label class="check"><input type="checkbox" id="rule-adopt-scope">采用当前规则的检测与处置范围</label><p class="field-note">此规则沿用升级前的检测范围与权限。勾选后将按本表单的范围和处理方式执行。</p></div>
         </div>
         <section class="rule-instrument" aria-labelledby="rule-model-title">
           <div class="model-deck">
@@ -206,7 +225,7 @@
               <div class="deck-selection"><ul id="rule-model-selection" aria-label="已选检测模型"></ul><span class="deck-empty">尚未添加模型</span></div>
               <div class="rule-model-entry"><textarea id="rule-models" rows="1" spellcheck="false" placeholder="输入模型 ID" aria-describedby="rule-model-count rule-model-hint"></textarea><button type="button" id="rule-model-add" aria-label="添加输入的模型"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>添加</span></button></div>
             </div>
-            <div class="deck-entry-note"><p id="rule-model-hint">逗号、空格或换行分隔，回车添加</p><label class="deck-catalog"><span class="sr-only">从凭证目录添加模型</span><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2Z"/></svg><select id="rule-model-catalog"></select></label></div>
+            <div class="deck-entry-note"><p id="rule-model-hint">逗号、空格或换行分隔，回车添加</p><label class="deck-catalog"><span class="sr-only">从所选对象目录添加模型</span><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2Z"/></svg><select id="rule-model-catalog"></select></label></div>
             <div class="deck-shortcuts"><span>快捷添加</span><div id="rule-model-shortcuts" role="group" aria-label="快捷添加模型"></div><button type="button" id="rule-shortcut-toggle" aria-label="管理快捷项" title="管理快捷项" aria-expanded="false" aria-controls="rule-shortcut-panel"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H3M12 19H3M14 3v4M16 17v4M21 12h-9M21 19h-5M21 5h-7M8 10v4m0-2H3"/></svg><span>管理</span></button>
             </div>
             <div id="rule-shortcut-panel" hidden><label for="rule-shortcut-draft">自定义快捷模型 <small>仅此浏览器</small></label><div class="rule-shortcut-entry"><textarea id="rule-shortcut-draft" data-preference rows="2" spellcheck="false" placeholder="模型 ID"></textarea><button type="button" id="rule-shortcut-save">保存快捷项</button></div><ul id="rule-custom-shortcuts" aria-label="自定义快捷项"></ul></div>
@@ -244,10 +263,10 @@
             <div class="handling-options" role="group" aria-labelledby="rule-handling-title" aria-describedby="rule-handling-note">
               <label><input type="radio" name="rule-action" value="observe_only" checked><span>仅检测</span><small>记录结果</small></label>
               <label><input type="radio" name="rule-action" value="disable_credential"><span>暂停对象</span><small>停止业务调用</small></label>
-              <label><input type="radio" name="rule-action" value="delete_credential"><span>移除凭证</span><small>从 CPA 删除</small></label>
+              <label><input type="radio" name="rule-action" value="delete_credential"><span>删除对象</span><small>从 CPA 删除</small></label>
             </div>
             <div id="rule-restore-option" class="handling-recovery" hidden><label class="check"><input id="rule-auto-restore" type="checkbox" aria-describedby="rule-restore-detail"><span>答错暂停后，整轮检测通过才自动恢复</span></label><small id="rule-restore-detail"></small></div>
-            <p id="rule-handling-note" class="setting-detail field-note" role="status">只检测并记录结果，不处理账号。</p>
+            <p id="rule-handling-note" class="setting-detail field-note" role="status">答错时仅记录检测结果。</p>
           </section>
           <section class="setting-row rule-upstream" aria-labelledby="rule-upstream-title">
             <h3 id="rule-upstream-title">上游错误处理</h3>
@@ -307,7 +326,7 @@
             <div id="account-command-note" class="field-note" role="status" hidden></div>
             <p id="account-list-summary" class="field-note" role="status" hidden></p>
             <div id="account-table-wrap" class="table-scroll account-table-wrap hidden"><table class="account-table" aria-label="OpenAI 账号"><thead><tr><th scope="col">账号</th><th scope="col">CPA 状态</th><th scope="col">最近操作</th><th scope="col" class="account-actions-heading">操作</th></tr></thead><tbody id="account-list"></tbody></table></div>
-            <div id="account-empty" class="account-empty"><div class="account-empty-symbol" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="7" y="10" width="34" height="28" rx="4"/><circle cx="18" cy="21" r="4"/><path d="M11 32c1-6 13-6 14 0M29 19h7M29 25h7M29 31h4"/></svg></div><div><h3>添加你的 OpenAI 账号</h3><p>点击 2FA 登录，成功后自动保存并启用 CPA 凭证。</p><div class="account-format"><span>每行一个账号</span><code>邮箱----密码----2FA</code></div><button id="account-import-empty" type="button" class="subtle" disabled>开始导入</button><p class="field-note">导入只保存资料，不会自动登录。</p></div></div>
+            <div id="account-empty" class="account-empty"><div class="account-empty-symbol" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="7" y="10" width="34" height="28" rx="4"/><circle cx="18" cy="21" r="4"/><path d="M11 32c1-6 13-6 14 0M29 19h7M29 25h7M29 31h4"/></svg></div><div><h3>尚未添加登录账号</h3><p>这里保存需要登录或重新授权的账号资料。CPA 已有凭证和供应商可直接用于模型测试。</p><a class="button-link primary" href="#manual">测试 CPA 现有凭证</a><div class="account-format"><span>每行一个账号</span><code>邮箱----密码----2FA</code></div><button id="account-import-empty" type="button" class="subtle" disabled>开始导入</button><p class="field-note">仅在需要账号登录管理时导入；导入只保存资料，不会自动登录。</p></div></div>
             <div id="account-no-results" class="account-empty account-no-results" hidden><div><h3>没有匹配的账号</h3><p>试试其他邮箱或备注，或清除当前筛选。</p><button id="account-clear-filter" type="button" class="subtle">清除筛选</button></div></div>
             <div class="account-pagination" hidden><div class="account-page-summary"><span id="account-page-label" class="field-note"></span><span id="account-filter-count" class="field-note"></span></div><div class="button-row"><button id="account-page-prev" type="button" class="text-button small" disabled>上一页</button><button id="account-page-next" type="button" class="text-button small" disabled>下一页</button></div></div>
           </div>
@@ -564,6 +583,7 @@
             id="management-key"
             type="password"
             autocomplete="off"
+            aria-describedby="connection-status"
             required
             placeholder="输入管理密钥"
         /></label>
@@ -607,5 +627,5 @@
         referrerpolicy="no-referrer"
       ></iframe>
     </dialog>
-<script type="application/json" id="build-info">{"application":"model-quality","ui_version":"14.0.2"}</script>
+<script type="application/json" id="build-info">{"application":"model-quality","ui_version":"14.2.1"}</script>
 </body></html>

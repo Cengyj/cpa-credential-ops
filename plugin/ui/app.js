@@ -2,6 +2,8 @@ import { CommandReceipts, commandFinished, commandSlot, commandStatus, creationS
 import { patchView, hydrateInlinePreviews } from './markup.js';
 import { BrowserAuthorization, WorkspaceAdmission, readDirectory } from './workspace.js';
 import { ManagementClient, isDiscarded } from './client.js';
+import { createTaskCenter, parseWorkspaceRoute } from './tasks.js';
+import { runExecutionFacts, elapsedLabel } from './run-state.js';
 import { createLoginWorkbench } from './login.js';
 import {
   active,
@@ -41,10 +43,12 @@ import {
   renderRuleActivityContext,
   renderOrphanedHandling,
   renderScopeDispatch,
+  scopeOutcomeText,
   dynamicScopeLabel,
   renderQualityRuns,
   renderQualityEmpty,
   ruleState,
+  ruleDeleting,
   ruleScheduleEnabled,
   renderReleasePreview,
   questionTitle,
@@ -52,10 +56,10 @@ import {
 } from './view.js';
 
 const $ = (id) => document.getElementById(id);
-let ruleGroupGrants = new Set();
 let workspaceGeneration = 0;
-const manualTargetDraft = { id: '', provider: '', authIndex: '', isProvider: false, label: '', models: new Map() };
+const manualTargetDraft = { binding: null, label: '', models: new Map() };
 let manualReasoning = '';
+let manualDraftExtras = {};
 const state = {
   connected: false,
   backend: null,
@@ -129,11 +133,15 @@ function clearManualReceipt() {
 }
 
 const ruleCommands = new CommandReceipts('model-quality:rule-commands:' + managementPrefix, newKey);
+const deletedRuleIDs = new Set(), deletingRuleCommands = new Map();
+let ruleCleanupGeneration = 0;
 const shortcutStorage = `model-quality:rule-model-shortcuts:${managementPrefix}`;
 let selectedRuleModels = [], customShortcuts = [], shortcutsLoaded = false, shortcutStorageNote = '';
 const client = new ManagementClient(managementPrefix, key => {
   if (pageAccess && syncStoredAccess()) return;
-  disconnect('当前浏览器的管理鉴权已失效，请输入有效密钥。后台授权状态需在登录后核对。', true, { expectedKey: key });
+  const firstEntry = pageAccess && !pageAccess.restoring && !state.connected;
+  const message = firstEntry ? '输入的管理密钥未通过 CPA 鉴权，请重新输入。' : '当前浏览器的管理鉴权已失效，请输入有效密钥。后台授权状态需在登录后核对。';
+  disconnect(message, true, { expectedKey: key, retryKey: firstEntry && $('connection-dialog').open });
 });
 const api = async (path, method = 'GET', body, options) => {
   try { return await (method === 'GET' && !options?.fresh && pageAccess?.admission?.take(state.page, path) || client.request(path, method, body, options)); }
@@ -148,6 +156,11 @@ const loginWorkbench = createLoginWorkbench({
   visible: () => pageDisplayed(),
   onFreshness: (failed, loading) => { if (state.connected && state.page === 'login') renderFreshness(failed, loading); },
   onCommitted: () => { targetsReadAt = 0; state.targetsFresh = false; if (state.page !== 'login') return refresh(); },
+});
+const taskCenter = createTaskCenter({
+  request: path => api(path), connected: () => state.connected,
+  visible: () => state.page === 'tasks' && pageDisplayed(), epoch: () => client.epoch,
+  onFreshness: (failed, loading) => { if (state.connected && state.page === 'tasks') renderFreshness(failed, loading); },
 });
 
 let stopThemeFollowing = () => {};
@@ -251,8 +264,8 @@ function actionDialog({ title, description, confirm = '确认', input = false, d
 }
 
 function editorSnapshot(id) {
-  const fields = [...$(id).querySelectorAll('input,select,textarea')].filter(field => !field.hasAttribute('data-preference') && !field.hasAttribute('data-group-grant')).map((field) => [field.id, ['checkbox','radio'].includes(field.type) ? field.checked : field.value]);
-  return JSON.stringify(id === 'rule-dialog' ? [fields, selectedRuleModels, [...ruleGroupGrants].sort()] : fields);
+  const fields = [...$(id).querySelectorAll('input,select,textarea')].filter(field => !field.hasAttribute('data-preference')).map((field) => [field.id, ['checkbox','radio'].includes(field.type) ? field.checked : field.value]);
+  return JSON.stringify(id === 'rule-dialog' ? [fields, selectedRuleModels] : fields);
 }
 function editorDirty() { return state.editor && state.editor.snapshot !== editorSnapshot(state.editor.id); }
 function updateEditorDirty() {
@@ -350,7 +363,7 @@ async function safely(action, key = '', button = null) {
 }
 
 function updateFreshness() {
-  if (state.page === 'login') return;
+  if (state.page === 'login' || state.page === 'tasks') return;
   const resources = state.page === 'manual' ? ['targets','questions','history'] : ['targets','questions','actions','rules','activity','metrics','settings'];
   const statuses = resources.map(name => state.resourceStatus[name]);
   renderFreshness(statuses.includes('error'), statuses.includes('loading'));
@@ -394,8 +407,10 @@ function renderConnection() {
   const retryLabel = backend?.code === 'connection_invalidation_save_failed' ? '下次保存失效标记' : '后台下次核验时间';
   const retry = Number.isFinite(retryAt) ? `${retryLabel} ${new Date(retryAt).toLocaleTimeString('zh-CN', { hour12: false })}。` : '';
   $('connection-status').textContent = [browser, backend && label + source + diagnostic + '。', retry, pageAccess?.readError, statusError].filter(Boolean).join(' ');
-  $('connection-state').textContent = pageAccess?.readError ? (state.connected ? label : '页面数据暂不可达') : !backendWritePending && backend?.state === 'ready' ? '已连接' : label;
+  const verifiedStatus = !pageAccess?.readError && !backendWritePending && backend?.state === 'ready' ? '已连接' : label;
+  $('connection-state').textContent = state.connected ? verifiedStatus : '未连接';
   $('connection-state').parentElement.dataset.backend = pageAccess?.readError ? 'stale' : backend?.state || '';
+  $('disconnect').hidden = !pageAccess;
   $('connection-submit').textContent = state.connected ? (backend?.configured ? '更新后台密钥' : '保存后台连接') : '连接';
   $('connection-clear').hidden = !state.connected || !backend || (backend.state === 'unconfigured' && !backend.can_migrate);
   $('connection-clear').disabled = backendWritePending || !Number.isSafeInteger(editorRevision);
@@ -426,6 +441,7 @@ function restoreManagementConnection() {
 function establishBrowserAccess(access) {
   if (state.connected || pageAccess !== access) return;
   if (syncStoredAccess()) return;
+  const focusConnection = document.activeElement === $('connection-open') || (!access.restoring && $('connection-dialog').open);
   browserAuth.verified(access);
   state.connected = true;
   document.body.classList.add('connected');
@@ -434,6 +450,7 @@ function establishBrowserAccess(access) {
   $('management-key').value = '';
   if (!access.restoring) $('connection-dialog').close();
   renderConnection();
+  if (focusConnection) $('connection-top').focus({ preventScroll: true });
   rememberWorkspace();
   renderAdmission();
   renderHistory();
@@ -447,7 +464,7 @@ function establishBrowserAccess(access) {
 
 function admitWorkspace(access, fetchStatus = true) {
   if (pageAccess !== access || access.admitting) return access.admitting;
-  const firstPage = { login: loginWorkbench.entryResource, manual: '/targets?limit=100&offset=0', operations: '/rules?limit=100&offset=0' }[state.page];
+  const firstPage = { login: loginWorkbench.entryResource, manual: '/targets?limit=100&offset=0', operations: '/rules?limit=100&offset=0', tasks: taskCenter.entryResource(workspaceRoute.ref) }[state.page];
   const admission = access.admission = new WorkspaceAdmission(state.page, firstPage, path => client.request(path));
   access.admitting = (async () => {
     try {
@@ -597,8 +614,9 @@ function syncStoredAccess() {
 function disconnect(
   message = '已清除管理密钥与页面数据。后台任务继续按原许可执行，重新登录后可查询。',
   failed = false,
-  { forgetKey = true, expectedKey = pageAccess?.key } = {},
+  { forgetKey = true, expectedKey = pageAccess?.key, retryKey = false } = {},
 ) {
+  const focusConnection = !!document.querySelector('dialog[open]') || document.activeElement === $('connection-top');
   clearTimeout(connectionTimer);
   pageAccess = null;
   candidateClient?.clear();
@@ -608,6 +626,7 @@ function disconnect(
   state.backend = null;
   $('rule-command-note').hidden = true;
   $('rule-command-note').textContent = '';
+  deletedRuleIDs.clear(); deletingRuleCommands.clear(); ruleCleanupGeneration++;
   $('manual-command-note').hidden = true;
   $('manual-command-note').textContent = '';
   statusError = '';
@@ -619,10 +638,15 @@ function disconnect(
   }
   client.clear();
   state.connected = false;
-  Object.assign(manualTargetDraft, { id: '', provider: '', authIndex: '', isProvider: false, label: '' });
+  manualTargetDraft.binding = null;
+  manualTargetDraft.label = '';
   manualTargetDraft.models.clear();
   manualReasoning = '';
+  manualDraftExtras = {};
   loginWorkbench.reset();
+  taskCenter.reset();
+  openedDomainRoute = '';
+  $('manual-draft-source').textContent = '尚未提交';
   state.targetsFresh = false;
   state.providerDirectoryVerified = true;
   clearTimeout(state.poll);
@@ -648,8 +672,11 @@ function disconnect(
     historyOrigin: null,
     resourceStatus: {},
   });
-  document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    if (!retryKey || dialog !== $('connection-dialog')) dialog.close();
+  }
   $('management-key').value = '';
+  clearFieldError($('management-key'));
   for (const id of [
     'models',
     'prompt',
@@ -661,14 +688,17 @@ function disconnect(
     $(id).value !== undefined ? ($(id).value = '') : $(id).replaceChildren();
   $('safe-preview').srcdoc = '';
   $('rule-form').reset();
-  ruleGroupGrants.clear();
   selectedRuleModels = [];
-  $('rule-model-selection').replaceChildren();
+  for (const id of [
+    'rule-model-selection', 'rule-model-catalog', 'rule-target', 'rule-control-target', 'rule-judge-target',
+    'rule-preview-prompt', 'rule-preview-answer', 'rule-scope-note', 'ops-batch-summary',
+    'evidence-context', 'preview-context', 'run-feedback', 'quality-detail-content', 'quality-detail-message',
+  ]) $(id).replaceChildren();
+  document.querySelectorAll('.dialog-message').forEach(node => node.remove());
   $('ops-batch-bar').hidden = true;
   clearScopeReceipt();
   for (const id of ['action-title', 'action-description', 'action-error', 'local-feedback']) $(id).textContent = '';
   document.body.classList.remove('connected');
-  $('connection-state').textContent = '未连接';
   state.releaseBlocked = true;
   state.releaseAction = null;
   state.compareRun = null;
@@ -696,7 +726,11 @@ function disconnect(
   renderActivityState();
   renderAdmission();
   renderConnection();
-  if (!forgotten) notice('已断开当前连接，但浏览器未允许清除已保存的管理密钥。请清除此站点的本地存储。', true);
+  if (focusConnection && !retryKey) $('connection-open').focus({ preventScroll: true });
+  if (retryKey) {
+    clearNotice();
+    markFieldError('management-key', message);
+  } else if (!forgotten) notice('已断开当前连接，但浏览器未允许清除已保存的管理密钥。请清除此站点的本地存储。', true);
   else if (message) notice(message, failed);
   else clearNotice();
 }
@@ -705,7 +739,10 @@ const workspaces = {
   login: ['账号管理', $('page-description').textContent],
   manual: ['智商测试', '选择凭证与模型，测试并比较回答。'],
   operations: ['质量运维', '管理检测规则，查看模型质量与运行记录。'],
+  tasks: ['后台任务', '查找后台执行中的任务、结果与待处理事项。'],
 };
+let workspaceRoute = { page: 'login', ref: '', query: new URLSearchParams() };
+let openedDomainRoute = '';
 
 function initialWorkspace() {
   const hash = location.hash.slice(1);
@@ -715,10 +752,16 @@ function initialWorkspace() {
 
 function rememberWorkspace() {
   if (!state.connected || window.self === window.top) return;
-  try { sessionStorage.setItem(workspaceStorage, state.page); } catch { /* Navigation still works without storage. */ }
+  try { sessionStorage.setItem(workspaceStorage, location.hash.slice(1) || state.page); } catch { /* Navigation still works without storage. */ }
 }
 
 function openCurrentWorkbench() {
+  if (state.page === 'tasks') {
+    loginWorkbench.close({ focus: false });
+    taskCenter.open(workspaceRoute.ref);
+    return;
+  }
+  taskCenter.close();
   if (state.page === 'login') {
     loginWorkbench.open({ focus: false });
   } else {
@@ -727,16 +770,20 @@ function openCurrentWorkbench() {
     if (!state.resourceStatus.questions || state.page === 'operations' && !state.resourceStatus.rules) void safely(refresh);
     else if (state.page === 'manual' && !state.resourceStatus.history) void safely(loadHistory);
   }
+  void openDomainRoute();
 }
 
 function setPage(page) {
+  workspaceRoute = parseWorkspaceRoute(page || '');
+  page = workspaceRoute.page;
   const previous = state.page;
   if (page !== state.page) { workspaceGeneration++; clearNotice(); }
-  state.page = ['login', 'manual', 'operations'].includes(page) ? page : 'login';
+  state.page = page;
   openCurrentWorkbench();
   $('page-manual').classList.toggle('hidden', state.page !== 'manual');
   $('page-operations').classList.toggle('hidden', state.page !== 'operations');
   $('page-login').classList.toggle('hidden', state.page !== 'login');
+  $('page-tasks').classList.toggle('hidden', state.page !== 'tasks');
   const [name, description] = workspaces[state.page];
   $('page-crumb').textContent = name;
   $('page-description').textContent = description;
@@ -744,7 +791,8 @@ function setPage(page) {
     button.classList.toggle('active', button.dataset.page === state.page);
     button.setAttribute('aria-current', button.dataset.page === state.page ? 'page' : 'false');
   });
-  history.replaceState(null, '', `#${state.page}`);
+  const routeSuffix = workspaceRoute.ref ? '/' + encodeURIComponent(workspaceRoute.ref) : workspaceRoute.query.size ? '?' + workspaceRoute.query : '';
+  history.replaceState(null, '', `#${state.page}${routeSuffix}`);
   rememberWorkspace();
   scheduleWorkspaceLayout();
   if (previous !== state.page) {
@@ -753,6 +801,28 @@ function setPage(page) {
     if (pageAccess && !state.connected && pageAccess.admitting) void readConnection(pageAccess);
     syncOperationsVisibility();
   }
+}
+
+async function openDomainRoute() {
+  if (!state.connected || !pageDisplayed()) return;
+  const query = workspaceRoute.query;
+  const id = query.get(state.page === 'login' ? 'job' : state.page === 'operations' && query.has('command') ? 'command' : 'run');
+  if (!id) { openedDomainRoute = ''; return; }
+  const route = `${client.epoch}:${state.page}:${query}`;
+  if (openedDomainRoute === route) return;
+  openedDomainRoute = route;
+  await safely(async () => {
+    try {
+      if (state.page === 'manual') await loadRun(id);
+      else if (state.page === 'login') await loginWorkbench.openTask(id);
+      else if (state.page === 'operations' && query.has('command')) {
+        const receipt = await readRuleCommand(id);
+        const slot = ruleCommands.records().get(id) || `${receipt.kind}:${receipt.rule_id || ''}:${receipt.revision || 0}`;
+        showRuleCommand(slot, id, receipt);
+        $('rule-command-note').scrollIntoView({ block: 'nearest' });
+      } else if (state.page === 'operations') await openQualityDetail(id);
+    } catch (error) { if (openedDomainRoute === route) openedDomainRoute = ''; throw error; }
+  });
 }
 
 let workspaceLayoutFrame = 0;
@@ -902,17 +972,19 @@ function selectedObjectTypes() {
   return [...$('rule-form').querySelectorAll('[name="rule-object"]:checked')].map(input => input.value);
 }
 
-function ruleGroups(targets = state.targets) {
-  const result = new Map();
-  for (const target of targets) {
-    if (ruleTargetType(target) !== 'provider' || !target.provider_group_id) continue;
-    if (!result.has(target.provider_group_id)) result.set(target.provider_group_id, {
-      name: target.provider_name || target.provider_group_id, targets: [], verified:true,
-    });
-    const group = result.get(target.provider_group_id);
-    group.targets.push(target);
-    if (target.reasons?.some(reason => ['identity_conflict','provider_route_unverified'].includes(reason))) group.verified = false;
+function ruleGroups() {
+  const result = new Map(), incomplete = new Set();
+  for (const target of state.targets) {
+    const id = target.provider_group_id;
+    if (!id) continue;
+    if (ruleTargetType(target) !== 'provider') {
+      incomplete.add(id);
+      continue;
+    }
+    if (!result.has(id)) result.set(id, { name: target.provider_name || id, targets: [] });
+    result.get(id).targets.push(target);
   }
+  for (const id of incomplete) result.delete(id);
   return result;
 }
 
@@ -923,33 +995,38 @@ function ruleOptionBinding(option) {
   const { id, index, provider, kind } = option?.dataset || {};
   return { auth_id: id, provider, target_auth_index: index, target_object_type: kind };
 }
+function targetOption(target, label) {
+  const id = targetID(target);
+  return `<option value="${escapeHTML(routeValue(id))}" data-id="${escapeHTML(id)}" data-kind="${ruleTargetType(target)}" data-index="${escapeHTML(target.auth_index)}" data-provider="${escapeHTML(target.provider)}">${escapeHTML(label)}</option>`;
+}
+function optionTarget(option) {
+  if (!option || option.disabled) return;
+  const { id, index, provider, kind } = option.dataset;
+  const target = findTarget(id);
+  if (target && target.provider === provider && target.auth_index === index && ruleTargetType(target) === kind) return target;
+}
 function selectedRuleTarget() {
-  const option = $('rule-target').selectedOptions[0];
-  return option?.disabled ? undefined : resolveRuleBinding(ruleOptionBinding(option), state.targets).target;
+  return optionTarget($('rule-target').selectedOptions[0]);
 }
 function renderRuleTargetSelectors(rule) {
   if (state.editor?.saving) return;
   const kinds = selectedObjectTypes();
   const visible = state.targets.filter(target => kinds.includes(ruleTargetType(target)));
-  const options = ['<option value="">选择对象</option>'];
+  const options = ['<option value="">选择凭证</option>'];
   function optionGroup(label, entries) {
     if (entries.length) options.push(`<optgroup label="${escapeHTML(label)}">${entries.join('')}</optgroup>`);
   }
-  function targetOption(target, label) {
-    const id = targetID(target);
-    const stateLabel = target.manual_disabled || target.runtime_status === 'disabled' ? ' · 已停用' : '';
-    return `<option value="${escapeHTML(routeValue(id))}" data-id="${escapeHTML(id)}" data-kind="${ruleTargetType(target)}" data-index="${escapeHTML(target.auth_index)}" data-provider="${escapeHTML(target.provider)}">${escapeHTML(label + stateLabel)}</option>`;
-  }
+  const optionWithStatus = (target, label) => targetOption(target, label + (target.manual_disabled || target.runtime_status === 'disabled' ? ' · 已停用' : ''));
   const accounts = visible.filter(target => ruleTargetType(target) === 'oauth');
   const emails = new Set(), repeated = new Set();
   for (const target of accounts) { if (emails.has(target.email)) repeated.add(target.email); emails.add(target.email); }
-  optionGroup('OAuth 账户', accounts.map(target => targetOption(target,
+  optionGroup('OAuth 账户', accounts.map(target => optionWithStatus(target,
     target.email ? target.email + (repeated.has(target.email) ? ' · ' + (target.auth_index || targetID(target)) : '') : targetID(target))));
-  const groups = ruleGroups(visible);
-  optionGroup('AI 提供商 · 配置组', [...groups].map(([id, group]) =>
-    `<option value="${escapeHTML(groupValue(id))}" data-group="${escapeHTML(id)}" ${group.verified ? '' : 'disabled'}>${escapeHTML(group.name)} · 全部 ${group.targets.length} 条路由${group.verified ? '' : ' · 身份待核实'}</option>`));
-  optionGroup('AI 提供商 · 单条路由', visible.filter(target => ruleTargetType(target) === 'provider').map(target =>
-    targetOption(target, [target.provider_name || target.provider, target.auth_index || targetID(target)].join(' · '))));
+  const groups = kinds.includes('provider') ? ruleGroups() : new Map();
+  optionGroup('Codex AI 供应商 · 配置组', [...groups].map(([id, group]) =>
+    `<option value="${escapeHTML(groupValue(id))}" data-group="${escapeHTML(id)}" ${state.providerDirectoryVerified ? '' : 'disabled'}>${escapeHTML(group.name)} · 全部 ${group.targets.length} 条路由${state.providerDirectoryVerified ? '' : ' · 目录待核实'}</option>`));
+  optionGroup('Codex AI 供应商 · 单条路由', visible.filter(target => ruleTargetType(target) === 'provider').map(target =>
+    optionWithStatus(target, [target.provider_name || target.provider, target.auth_index].join(' · '))));
 
   const field = $('rule-target'), last = field.selectedOptions[0];
   const config = rule?.config || rule;
@@ -968,65 +1045,49 @@ function renderRuleTargetSelectors(rule) {
   for (const [id, stored] of [['rule-judge-target',config?.judge?.auth_id],['rule-control-target',config?.control_auth_id]]) {
     const select = $(id), chosen = stored ?? select.value;
     const missing = chosen && !state.targets.some(t => targetID(t) === chosen);
-    const allowed = state.targets.filter(t => !t.is_provider || kinds.includes('provider'));
+    const allowed = state.targets.filter(t => ruleTargetType(t) === 'oauth' || kinds.includes('provider') && ruleTargetType(t) === 'provider');
     const omitted = chosen && !allowed.some(t => targetID(t) === chosen);
     patchView(select, targetOptions(allowed,true) + (omitted ? `<option value="${escapeHTML(chosen)}" disabled>${escapeHTML(chosen)} · ${missing ? '目录待核实' : '不在所选类型内'}</option>` : ''));
     select.value = chosen || '';
   }
 }
 
-function renderRuleGroupGrants() {
-  const enabled = selectedObjectTypes().includes('provider');
-  $('rule-group-access').hidden = !enabled;
-  if (!enabled) return;
-  const groups = ruleGroups();
-  const rows = [];
-  for (const id of new Set([...groups.keys(), ...ruleGroupGrants])) {
-    const group = groups.get(id), selected = ruleGroupGrants.has(id);
-    if (group && !group.targets.some(t => t.provider_disable_unit === 'group') && !selected) continue;
-    const routes = group?.targets.map(t => t.auth_index || targetID(t));
-    const verified = group?.verified && state.targetsFresh;
-    const detail = routes?.length ? `影响 ${routes.length} 条路由 · ${routes.join('、')}${verified ? '' : ' · 目录待核实'}` : '原授权配置组当前未核实';
-    rows.push(`<label class="rule-group-option" data-key="grant:${escapeHTML(id)}"><input type="checkbox" data-group-grant="${escapeHTML(id)}" ${!selected && !verified ? 'disabled' : ''} ${selected ? 'checked' : ''}><span>${escapeHTML(group?.name || id)}</span><small>${escapeHTML(detail)}</small></label>`);
-  }
-  $('rule-group-access').hidden = !rows.length;
-  patchView($('rule-group-options'), rows.join(''));
-  for (const input of $('rule-group-options').querySelectorAll('input')) input.checked = ruleGroupGrants.has(input.dataset.groupGrant);
+function manualBinding(target) {
+  return { auth_id: targetID(target), provider: target.provider, expected_object_type: ruleTargetType(target), expected_auth_index: target.auth_index };
 }
-
-const manualModelKey = () => manualTargetDraft.id;
-const manualTargetMatches = target => !!target && target.provider === manualTargetDraft.provider &&
-  !!target.is_provider === manualTargetDraft.isProvider && (target.auth_index || '') === manualTargetDraft.authIndex;
+const manualModelKey = (binding = manualTargetDraft.binding) => JSON.stringify(binding);
+const manualTargetMatches = target => !!manualTargetDraft.binding && !manualBindingProblem(manualTargetDraft.binding, target);
 function selectedManualTarget() {
-  const option = $('target').selectedOptions[0], selected = findTarget(option?.dataset.id);
-  return !option?.disabled && manualTargetMatches(selected) ? selected : null;
+  const selected = optionTarget($('target').selectedOptions[0]);
+  return manualTargetMatches(selected) ? selected : null;
 }
 
 function renderManualTargetSelectors(resetReasoning = false) {
   const labels = new Map(), counts = new Map();
-  for (const target of state.targets) {
-    const label = target.is_provider ? `${target.provider_name || target.provider} · ${target.auth_index || targetID(target)}` : target.email || targetID(target);
+  const available = state.targets.filter(target => ruleTargetType(target) !== 'unknown');
+  for (const target of available) {
+    const label = target.is_provider ? `${target.provider_name || target.provider} · ${target.auth_index}` : target.email || targetID(target);
     counts.set(label, (counts.get(label) || 0) + 1);
     labels.set(targetID(target), label);
   }
-  const options = [`<option value="">${state.targets.length ? '选择测试对象' : state.connected ? '暂无测试对象' : '连接后选择对象'}</option>`];
-  for (const [provider, label] of [[false, 'OAuth 账户'], [true, 'AI 提供商 · 单条路由']]) {
-    const targets = state.targets.filter(target => !!target.is_provider === provider);
+  const options = [`<option value="">${state.connected && !available.length ? '暂无测试对象' : '选择测试对象'}</option>`];
+  for (const [kind, label] of [['oauth', 'OAuth 账户'], ['provider', 'Codex AI 供应商 · 单条路由']]) {
+    const targets = available.filter(target => ruleTargetType(target) === kind);
     if (!targets.length) continue;
     options.push(`<optgroup label="${label}">${targets.map(target => {
       const id = targetID(target), name = labels.get(id);
-      const identity = counts.get(name) > 1 ? `${name} · ${provider ? target.provider : target.auth_index || id}` : name;
-      const status = target.manual_disabled || target.runtime_status === 'disabled' ? ' · 已停用' : provider && !providerRouteReady(target) ? ' · 路由不可用' : '';
-      return `<option value="${escapeHTML(routeValue(id))}" data-id="${escapeHTML(id)}">${escapeHTML(identity + status)}</option>`;
+      const identity = counts.get(name) > 1 ? `${name} · ${target.is_provider ? target.provider : target.auth_index}` : name;
+      const status = target.manual_disabled || target.runtime_status === 'disabled' ? ' · 已停用' : target.is_provider && !providerRouteReady(target) ? ' · 路由不可用' : '';
+      return targetOption(target, identity + status);
     }).join('')}</optgroup>`);
   }
-  const id = manualTargetDraft.id, missing = id && !manualTargetMatches(findTarget(id));
+  const id = manualTargetDraft.binding?.auth_id, missing = id && !manualTargetMatches(findTarget(id));
   const selected = missing ? `~saved/${routeValue(id)}` : routeValue(id);
   if (missing) options.push(`<option value="${escapeHTML(selected)}" data-id="${escapeHTML(id)}" disabled>${escapeHTML(manualTargetDraft.label || id)} · 原绑定待核实</option>`);
   const field = $('target');
   patchView(field, options.join(''));
   field.value = selected;
-  field.disabled = !state.targets.length;
+  field.disabled = !available.length;
   renderTarget(resetReasoning);
 }
 
@@ -1044,7 +1105,8 @@ function renderQuestionSelectors() {
   const questions = curated.map((id) => state.questions.find((question) => question.id === id)).filter(Boolean);
   $('question').innerHTML = questions.length
     ? questions.map((question) => `<option value="${escapeHTML(question.id)}">${escapeHTML(questionTitle(question))}</option>`).join('')
-    : '<option value="">连接后加载题目</option>';
+    : '<option value="">选择题目</option>';
+  $('question').disabled = !questions.length;
   if (questions.some((question) => question.id === previousQuestion)) $('question').value = previousQuestion;
   if (!state.editor) {
     const ruleQuestion = value('rule-question');
@@ -1089,13 +1151,14 @@ function renderReasoning(resetInvalid = false) {
   $('reasoning').value = manualReasoning;
   $('reasoning').disabled = !validModel || (!supported.size && !unavailable);
   $('reasoning').dataset.unavailable = String(unavailable);
+  const providerNote = target?.is_provider ? '所选思考档位将随请求发给供应商。' : '';
   const note = !validModel ? ''
     : unavailable ? '原思考强度已不在支持范围，请重新选择。'
-    : unknownProviderReasoning(target, model) ? '未提供可核实的思考档位；按请求发送，实际支持取决于 CPA 转换和上游。'
+    : unknownProviderReasoning(target, model) ? '供应商目录未提供可核实的思考档位。所选档位将随请求发给供应商。'
     : !capability ? Object.hasOwn(target.reasoning || {}, model) ? '此模型未提供思考参数，使用模型默认设置。' : '思考能力未知，使用模型默认设置。'
     : !supported.size ? '目录未提供可识别的思考档位，使用模型默认设置。'
-    : !((capability.Levels ?? capability.levels)?.length) && Number(capability.Max ?? capability.max) > 0 ? '选择请求思考强度，CPA 将按模型支持的预算范围调整。'
-    : !((capability.Levels ?? capability.levels)?.length) ? '未声明思考档位或预算限制；按请求发送，实际支持取决于 CPA 转换和上游。'
+    : !((capability.Levels ?? capability.levels)?.length) && Number(capability.Max ?? capability.max) > 0 ? providerNote || '选择请求思考强度，CPA 将按模型支持的预算范围调整。'
+    : !((capability.Levels ?? capability.levels)?.length) ? providerNote || '未声明思考档位或预算限制；按请求发送，实际支持取决于 CPA 转换和上游。'
     : '仅显示此模型支持的思考强度。';
   $('reasoning-note').textContent = note;
   $('reasoning-note').hidden = !note || note === '仅显示此模型支持的思考强度。';
@@ -1103,21 +1166,21 @@ function renderReasoning(resetInvalid = false) {
 }
 
 function renderTarget(selectModel = false) {
-  const target = selectedManualTarget(), id = manualTargetDraft.id;
-  const provider = manualTargetDraft.isProvider;
+  const target = selectedManualTarget(), id = manualTargetDraft.binding?.auth_id;
+  const provider = manualTargetDraft.binding?.expected_object_type === 'provider';
   const models = availableModels(target);
   const previous = manualTargetDraft.models.get(manualModelKey());
   const unavailable = !!previous && !models.includes(previous);
   const selected = previous || models[0] || '';
   if (target && selected) manualTargetDraft.models.set(manualModelKey(), selected);
   const subject = provider ? '供应商' : '凭证';
-  const placeholder = !target ? `先选择${subject}` : `此${subject}暂无已注册模型`;
+  const placeholder = !target ? '先选择测试对象' : `此${subject}暂无已注册模型`;
   const options = (unavailable ? `<option value="${escapeHTML(previous)}" disabled>${escapeHTML(previous)}（已不可用）</option>` : '') + (models.length ? models.map((model) => `<option value="${escapeHTML(model)}">${escapeHTML(model)}</option>`).join('') : `<option value="">${placeholder}</option>`);
   if ($('models').innerHTML !== options) $('models').innerHTML = options;
   $('models').value = selected;
   $('models').disabled = !models.length || (provider && !providerRouteReady(target));
   $('models').title = selected;
-  $('model-note').textContent = unavailable ? canRefreshManualState({ auth_id: id, models: [previous] })
+  $('model-note').textContent = unavailable ? canRefreshManualState({ ...manualTargetDraft.binding, models: [previous] })
     ? '当前缓存未提供此模型，开始测试时将刷新核对。' : '原模型已从目录移除，请重新选择模型。'
     : target && !models.length && !provider ? '未发现已注册模型，请在 CPA 检查配置后刷新数据。' : '';
   $('model-note').classList.toggle('error-note', !!target && (!models.length || unavailable));
@@ -1128,12 +1191,12 @@ function renderTarget(selectModel = false) {
     const missingSelection = id;
     const empty = 'CPA 当前没有可选择的测试对象。';
     $('target-summary').textContent = resourceMessage('targets', `测试${subject}`) ||
-      (missingSelection ? missing : state.targets.length ? '' : empty);
+      (missingSelection ? missing : $('target').disabled ? empty : '');
   } else {
     const reason = provider && !state.providerDirectoryVerified ? '供应商目录更新失败，显示上次已读数据。' : !state.targetsFresh ? '凭证目录读取失败，当前状态待核实。' : credentialBlock({ auth_id: targetID(target), models: selected ? [selected] : [] }, state.targets, { manual: true });
     $('target').title = target.is_provider ? providerTargetName(target) : target.email || targetID(target);
     $('target-summary').classList.toggle('field-state', !reason && !provider);
-    patchView($('target-summary'), reason ? `<span class="error-note">${escapeHTML(reason)}</span>` : provider ? '通过 CPA 原生路由测试' : '凭证可用');
+    patchView($('target-summary'), reason ? `<span class="error-note">${escapeHTML(reason)}</span>` : provider ? '通过 Codex 供应商的 Responses 接口测试' : '凭证可用');
   }
   renderReasoning(selectModel);
   renderAdmission();
@@ -1190,20 +1253,21 @@ function manualRunConfig() {
     fieldError('target', '请选择当前目录中的测试对象。');
   }
   const model = value('models');
-  const refreshable = canRefreshManualState({ auth_id: targetID(target), provider: target.provider, models: [model] });
-  if (!model || (!availableModels(target).includes(model) && !refreshable)) fieldError('models', '请选择此凭证目录中的可用模型。');
+  const refreshable = canRefreshManualState({ ...manualTargetDraft.binding, models: [model] });
+  if (!model || (!availableModels(target).includes(model) && !refreshable)) fieldError('models', '请选择此测试对象目录中的可用模型。');
   if ($('reasoning').dataset.unavailable === 'true' && !refreshable) fieldError('reasoning', '请重新选择可用的思考强度。');
   const samples = readSampleCount('samples');
   const question = state.questions.find((entry) => entry.id === value('question'));
   const selection = questionTestSelection(question, $('prompt').value);
   if (selection.question_id === 'custom') readCustomQuestionText('prompt');
   const config = {
-    auth_id: targetID(target), provider: target.provider, models: [model], samples,
-    expected_object_type: manualTargetDraft.isProvider ? 'provider' : 'oauth', expected_auth_index: manualTargetDraft.authIndex || undefined,
+    ...manualDraftExtras,
+    ...manualTargetDraft.binding, models: [model], samples,
     ...selection,
-    parameters: { stream: true },
+    parameters: { stream: true, ...(manualDraftExtras.parameters || {}) },
     judge: { mode: 'manual' },
   };
+  delete config.parameters.reasoning_effort;
   if (manualReasoning) config.parameters.reasoning_effort = manualReasoning;
   return config;
 }
@@ -1214,6 +1278,10 @@ function runConfig(prefix = '') {
   const scope = draftRuleScope(), all = !!dynamicScopeLabel(scope.target_scope) || !!scope.target_group;
   if (!scope.object_types.length) fieldError('rule-object-oauth', '请至少选择一种检测对象。');
   if (!all && !scope.auth_id) fieldError('rule-target', '请选择要检测的对象。');
+  if (scope.target_group && $('rule-target').selectedOptions[0]?.disabled &&
+    !state.rules.some(rule => rule.id === value('rule-id') && rule.target_group === scope.target_group)) {
+    fieldError('rule-target', '当前目录无法核实所选配置组，请刷新后重新选择。');
+  }
   if (scope.expected_target_object_type && (!$('rule-target').selectedOptions[0]?.dataset.index || $('rule-target').selectedOptions[0].disabled)) {
     fieldError('rule-target', '当前目录无法核实所选对象，请刷新后重新选择。');
   }
@@ -1224,7 +1292,7 @@ function runConfig(prefix = '') {
   const judge = { mode: get('judge-mode') };
   if (judge.mode === 'llm') {
     const selected = findTarget(get('judge-target'));
-    if (!selected || targetID(selected) === scope.auth_id)
+    if (ruleTargetType(selected) === 'unknown' || $(`${prefix}judge-target`).selectedOptions[0]?.disabled || targetID(selected) === scope.auth_id)
       fieldError(`${prefix}judge-target`, '判题需要独立于被测凭证的另一凭证。');
     if (!get('judge-model')) fieldError(`${prefix}judge-model`, '请输入判题模型。');
     Object.assign(judge, {
@@ -1245,7 +1313,7 @@ function runConfig(prefix = '') {
   };
   if (!all && config.question_id === 'random-linear' && get('control-target')) {
     const control = findTarget(get('control-target'));
-    if (!control || targetID(control) === scope.auth_id)
+    if (ruleTargetType(control) === 'unknown' || $(`${prefix}control-target`).selectedOptions[0]?.disabled || targetID(control) === scope.auth_id)
       fieldError(`${prefix}control-target`, '随机题通过对照必须选择另一个凭证。');
     config.control_auth_id = targetID(control);
     config.control_provider = control.provider;
@@ -1269,12 +1337,15 @@ function blockedConfig(config, options) {
 }
 
 function manualBindingProblem(config, target) {
-  const provider = config.provider_name || config.provider_observation || config.expected_object_type === 'provider';
+  if (!config.auth_id) return '';
+  const kind = config.provider_name || config.provider_observation ? 'provider' : config.expected_object_type;
   const index = config.subject_auth_index || config.expected_auth_index;
-  if (!provider && !config.expected_object_type && !index) return '';
-  if (!target || (config.provider && target.provider !== config.provider) || (index && target.auth_index !== index) ||
-    (provider && !target.is_provider) || (config.expected_object_type === 'oauth' && target.is_provider)) {
-    return provider ? '原绑定的供应商或密钥索引已不可用，请重新选择测试目标。' : '原绑定的凭证或索引已不可用，请重新选择测试目标。';
+  if (!['oauth', 'provider'].includes(kind) || !config.provider || !index) return '原测试未记录完整的对象类型与索引，请重新选择测试对象。';
+  if (config.expected_object_type && config.expected_object_type !== kind || config.expected_auth_index && config.expected_auth_index !== index)
+    return '原测试记录的来源或索引不一致，请重新选择测试对象。';
+  if (!target || config.auth_id !== targetID(target) || target.provider !== config.provider ||
+    target.auth_index !== index || ruleTargetType(target) !== kind) {
+    return kind === 'provider' ? '原绑定的供应商或密钥索引已不可用，请重新选择测试目标。' : '原绑定的凭证或索引已不可用，请重新选择测试目标。';
   }
   return '';
 }
@@ -1297,19 +1368,20 @@ function blockedManualConfig(config, verified = false) {
 function canRefreshManualState(config) {
   const target = findTarget(config.auth_id);
   if (!state.connected || state.resourceStatus.questions !== 'ready' || !target ||
+    target.is_provider && target.provider_probe_reason ||
     target.quality_paused || target.retained_pause || target.handling_state_reason || target.reasons?.includes('identity_conflict') ||
     target.credential_handling && !['disabled', 'restored', 'acknowledged', 'externally_enabled'].includes(target.credential_handling)) return false;
   const needsRead = !state.targetsFresh || (target.is_provider && (!state.providerDirectoryVerified || state.backend?.state !== 'ready'));
   const disabled = target.manual_disabled || target.runtime_status === 'disabled';
   if (!disabled && (!needsRead || credentialBlock(config, state.targets, { manual: true }))) return false;
-  if (manualBindingProblem(config, target) || config.provider && config.provider !== target.provider) return false;
+  if (manualBindingProblem(config, target)) return false;
   return config.models?.length > 0 && config.models.every(model => availableModels(target).includes(model) ||
-    manualTargetDraft.models.get(targetID(target)) === model);
+    manualTargetDraft.models.get(manualModelKey(manualBinding(target))) === model);
 }
 
 function renderAdmission() {
   const config = {
-    auth_id: selectedManualTarget() ? manualTargetDraft.id : '',
+    ...(selectedManualTarget() ? manualTargetDraft.binding : { auth_id: '' }),
     models: value('models') ? [value('models')] : [],
     judge: { mode: 'manual' },
   };
@@ -1358,7 +1430,11 @@ function manualSelection() {
 function resumeManualReceipts() {
   if (!state.connected || state.pendingManual) return;
   restoreManualReceipt();
-  if (manualReceiptKey) void checkManualReceipt(manualSelection(), false);
+  if (manualReceiptKey) {
+    const selection = manualSelection();
+    if (workspaceRoute.query.has('run')) selection.sequence = -1;
+    void checkManualReceipt(selection, false);
+  }
   const epoch = client.epoch, generation = workspaceGeneration;
   void (async () => {
     for (const [id, slot] of manualCommands.records()) {
@@ -1402,6 +1478,7 @@ function trackManualRun(run, selection, focus) {
     ++state.reads.run;
     state.historyOrigin = null;
     state.run = run;
+    rememberSelectedRun(run.id);
     renderRun();
     if (focus && state.page === 'manual' && selection.scope === feedbackScope()) {
       clearNotice();
@@ -1517,6 +1594,7 @@ async function loadRun(id, show = true, historyOrigin = null) {
     const reply = await api(`/runs/detail?id=${encodeURIComponent(id)}`);
     if (sequence !== state.reads.run) return;
     state.run = reply.run || reply;
+    if (show) rememberSelectedRun(id);
     if (show) state.historyOrigin = historyOrigin;
     updateRunProgress(state.run);
     state.pollFailures = 0;
@@ -1531,6 +1609,14 @@ async function loadRun(id, show = true, historyOrigin = null) {
     if (state.readingRun?.sequence === sequence) state.readingRun = null;
     if (sequence === state.reads.run) schedulePoll();
   }
+}
+
+function rememberSelectedRun(id) {
+  if (state.page !== 'manual' || !id) return;
+  workspaceRoute.query = new URLSearchParams({ run: id });
+  history.replaceState(null, '', '#manual?' + workspaceRoute.query);
+  openedDomainRoute = `${client.epoch}:manual:${workspaceRoute.query}`;
+  rememberWorkspace();
 }
 
 function schedulePoll(delay = Math.min(10000, 1200 * 2 ** state.pollFailures)) {
@@ -1670,7 +1756,7 @@ function renderRun() {
   const run = state.run;
   $('history-return').hidden = !run || state.historyOrigin?.id !== (run.id || run.run_id);
   if (!run) {
-    for (const id of ['run-content', 'task-actions', 'run-feedback', 'run-rerun', 'run-export', 'run-cancel']) $(id).classList.add('hidden');
+    for (const id of ['run-content', 'task-actions', 'run-feedback', 'run-rerun', 'run-load-config', 'run-export', 'run-cancel']) $(id).classList.add('hidden');
     for (const id of ['run-frozen-data', 'sample-list', 'run-meta', 'manual-result-summary']) $(id).replaceChildren();
     $('run-empty').classList.remove('hidden');
     state.compareRun = null;
@@ -1683,20 +1769,23 @@ function renderRun() {
   const isActive = active(run);
   const repeatable = run.source === 'manual_test' && run.config?.models?.length === 1 && run.config?.judge?.mode === 'manual' && !run.config?.control_auth_id;
   $('run-rerun').classList.toggle('hidden', isActive || !repeatable);
+  $('run-load-config').classList.toggle('hidden', !repeatable);
   $('run-export').classList.remove('hidden');
   $('run-cancel').classList.toggle('hidden', !isActive);
   const id = run.id || run.run_id;
   const sameRun = state.compareRun === id;
   if (!sameRun) state.sampleOffset = 0;
   const rendered = renderRunEvidence(run, { sampleOffset: state.sampleOffset });
-  patchView($('run-meta'), rendered.metaHTML);
+  const facts = runExecutionFacts(run);
+  const elapsed = elapsedLabel(facts.elapsed);
+  patchView($('run-meta'), `${rendered.metaHTML}<div class="run-execution-summary" data-tone="${facts.tone}"><strong>${escapeHTML(facts.summary)}</strong>${elapsed ? `<span>${facts.pending ? '已用' : '用时'} ${elapsed}</span>` : ''}</div>${facts.stage ? `<p class="run-stage-note">${escapeHTML(facts.stage)}</p>` : ''}`);
   patchView($('run-frozen-data'), `${rendered.conditionsHTML}<div class="run-identifier">任务 ${escapeHTML(run.id || run.run_id)}</div>`);
   const progress = Math.min(100, Math.round(rendered.completed / Math.max(1, rendered.planned) * 100));
   $('run-progress').parentElement.hidden = !isActive || !rendered.planned;
   $('run-progress').style.width = `${progress}%`;
   $('run-progress').parentElement.setAttribute('aria-valuenow', String(progress));
   const unit = run.source === 'manual_test' ? '回答' : '样本';
-  let summary = '';
+  let summary = facts.counts.failed ? `${facts.counts.failed} 项执行失败` : '';
   if (run.pruned_samples > 0) {
     summary = `留存 ${run.samples?.length || 0} 条记录 · 已裁剪 ${run.pruned_samples} 条`;
   } else if (rendered.planned && (isActive || rendered.completed !== rendered.planned)) {
@@ -1734,9 +1823,49 @@ function renderRun() {
 function setRunDetails(open) {
   $('run-frozen').setAttribute('aria-expanded', String(open));
   $('run-frozen-data').hidden = !open;
+  if (open && !$('run-config-dialog').open) $('run-config-dialog').showModal();
+  else if (!open && $('run-config-dialog').open) $('run-config-dialog').close();
 }
 
 $('run-frozen').addEventListener('click', () => setRunDetails($('run-frozen-data').hidden));
+$('run-config-close').addEventListener('click', () => setRunDetails(false));
+$('run-config-done').addEventListener('click', () => setRunDetails(false));
+$('run-config-dialog').addEventListener('close', () => {
+  $('run-frozen').setAttribute('aria-expanded', 'false');
+  $('run-frozen-data').hidden = true;
+  if (state.page === 'manual') {
+    if (!$('run-frozen').getClientRects().length) setManualView('results');
+    $('run-frozen').focus({ preventScroll: true });
+  }
+});
+
+async function loadRunIntoDraft() {
+  const run = state.run;
+  if (!run || run.source !== 'manual_test' || run.config?.models?.length !== 1 || run.config?.judge?.mode !== 'manual' || run.config?.control_auth_id) return;
+  const config = copyRunConfig(run.config);
+  const prompt = run.config.question?.prompt ?? config.prompt;
+  if (typeof prompt !== 'string') throw Error('原任务没有保存完整题面，无法载入编辑。');
+  const epoch = client.epoch;
+  await Promise.allSettled([state.resourceStatus.questions === 'ready' ? null : loadQuestions(), state.targetsFresh ? null : loadTargets()]);
+  if (epoch !== client.epoch || state.page !== 'manual' || state.run !== run) return;
+  const kind = config.expected_object_type || (run.config.provider_name ? 'provider' : '');
+  manualTargetDraft.binding = { auth_id: config.auth_id, provider: config.provider, expected_object_type: kind, expected_auth_index: config.expected_auth_index };
+  manualTargetDraft.label = frozenRunIdentity(run).label;
+  manualTargetDraft.models.set(manualModelKey(), config.models[0]);
+  manualReasoning = config.parameters?.reasoning_effort || '';
+  manualDraftExtras = { parameters: structuredClone(config.parameters || {}) };
+  for (const key of ['seed', 'review_standard']) if (config[key] !== undefined) manualDraftExtras[key] = config[key];
+  renderManualTargetSelectors();
+  const original = state.questions.find(q => q.id === config.question_id && q.prompt === prompt);
+  $('question').value = original ? original.id : 'custom';
+  $('prompt').value = prompt;
+  $('samples').value = config.samples;
+  $('manual-draft-source').textContent = '已载入原任务配置';
+  updateQuestionNote(); renderAdmission();
+  setManualView('setup', true);
+  notice('配置已载入草稿。修改后点击“开始测试”才会提交新任务；原任务记录保持不变。');
+}
+$('run-load-config').addEventListener('click', () => safely(loadRunIntoDraft));
 
 function applyComparison() {
   const selected = [value('compare-model-a'), value('compare-model-b')].filter(Boolean);
@@ -1765,7 +1894,7 @@ function resourceMessage(resource, label) {
   if (status === 'ready') return '';
   if (status === 'loading') return `正在读取${label}…`;
   if (status === 'error') return `${label}读取失败，请刷新重试。`;
-  return state.connected ? `尚未加载${label}，请刷新读取。` : `连接管理接口后读取${label}。`;
+  return state.connected ? `尚未加载${label}，请刷新读取。` : `${label}尚未加载。`;
 }
 
 function renderRuleContext() {
@@ -1912,6 +2041,36 @@ function focusAfterCleanup(id) {
   }, { once: true });
 }
 
+function forgetRuleView(id) {
+  if (!id || deletedRuleIDs.has(id)) return;
+  const rule = state.rules.find(item => item.id === id);
+  const owned = run => (run?.rule_id || run?.config?.rule_id) === id;
+  const selected = state.scopeRule === id || state.scopeBatch && (state.scopeBatch === rule?.last_scope_batch || state.activityRows?.some(owned));
+  deletedRuleIDs.add(id); deletingRuleCommands.delete(id); ruleCleanupGeneration++;
+  state.rules = state.rules.filter(item => item.id !== id);
+  let closedRun = '';
+  if (qualityDetail && (owned(qualityDetail.run) || state.activityRows?.some(run => owned(run) && (run.id || run.run_id) === qualityDetail.id))) {
+    closedRun = qualityDetail.id; clearTimeout(qualityDetail.timer); qualityDetail = null;
+    for (const name of ['preview-dialog', 'evidence-dialog', 'quality-detail']) $(name).close();
+    $('safe-preview').srcdoc = ''; $('evidence-content').replaceChildren();
+  }
+  if (state.editor && value('rule-id') === id) { closeSurface('rule-dialog', true); $('rule-form').reset(); selectedRuleModels = []; }
+  if (owned(state.run)) forgetManualRun(state.run.id || state.run.run_id);
+  if (selected) { state.scopeRule = ''; selectBatch('', 0, false); }
+  else if (state.activityRows) {
+    state.activityRows = state.activityRows.filter(run => !owned(run));
+    patchView($('operations-history'), renderQualityRuns(state.activityRows, state.rules));
+  }
+  for (const [commandID, slot] of ruleCommands.records()) if (slot.startsWith(`run:${id}:`)) ruleCommands.forget(slot, commandID);
+  for (const node of $('rule-command-note').children) if (node.dataset.ruleId === id && node.dataset.kind !== 'delete') node.remove();
+  if (workspaceRoute.page === 'operations' && closedRun && workspaceRoute.query.get('run') === closedRun) {
+    workspaceRoute.query = new URLSearchParams(); openedDomainRoute = ''; history.replaceState(null, '', '#operations');
+  }
+  taskCenter.invalidate();
+  state.metrics = null; state.resourceStatus.metrics = 'loading'; renderMetrics();
+  renderRules(); renderActivityState();
+}
+
 function forgetManualRun(id) {
   if (state.readingRun?.id === id && state.readingRun.sequence === state.reads.run) ++state.reads.run;
   if ((state.run?.id || state.run?.run_id) === id) { state.run = null; renderRun(); }
@@ -2012,6 +2171,7 @@ function ruleCatalogNotice() {
   return state.resourceStatus.targets === 'loading' ? '正在读取测试对象目录…' : '';
 }
 
+let renderedRulesHTML;
 function renderRules() {
   const query = value('rule-search').toLocaleLowerCase(), filter = value('rule-filter');
   const filtered = state.rules.filter(rule => {
@@ -2020,13 +2180,26 @@ function renderRules() {
   });
   const message = !state.rules.length && resourceMessage('rules', '检测规则');
   const catalogNote = ruleCatalogNotice();
-  const controls = catalogNote ? { ...state, connected: false } : state;
-  patchView($('rules-list'), message ? renderQualityEmpty(message) : state.rules.length && !filtered.length ? renderQualityEmpty('没有匹配的规则', '调整搜索内容或状态筛选。', '<button class="text-button" data-rule-clear>清除筛选</button>') : renderRuleRows(filtered, state.targets, controls));
+  const controls = catalogNote ? { ...state, connected: false, deleteConnected: state.connected } : state;
+  const html = message ? renderQualityEmpty(message) : state.rules.length && !filtered.length ? renderQualityEmpty('没有匹配的规则', '调整搜索内容或状态筛选。', '<button class="text-button" data-rule-clear>清除筛选</button>') : renderRuleRows(filtered, state.targets, controls);
+  // Compare presentation only; every read still updates authoritative state and permissions.
+  if (html !== renderedRulesHTML) {
+    const list = $('rules-list'), top = list.scrollTop;
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    patchView(list, html);
+    // Moving a retained footer around a changed warning can blur its focused action.
+    if (focused && list.contains(focused) && !focused.matches(':disabled') && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    list.scrollTop = top;
+    renderedRulesHTML = html;
+  }
   const settingsPending = !['ready', 'error'].includes(state.resourceStatus.settings);
+  const deletingIDs = new Set(state.rules.filter(ruleDeleting).map(rule => rule.id));
   for (const button of document.querySelectorAll('#rule-new, #rules-list [data-rule-new], #rules-list [data-rule-edit]')) {
     const waitingSettings = !button.hasAttribute('data-rule-edit') && settingsPending;
-    button.disabled = !state.connected || !!catalogNote || waitingSettings;
-    button.title = catalogNote || (waitingSettings ? '正在读取凭证处置能力' : '');
+    const disabled = !state.connected || !!catalogNote || waitingSettings || deletingIDs.has(button.dataset.ruleEdit);
+    const title = catalogNote || (waitingSettings ? '正在读取凭证处置能力' : '');
+    if (button.disabled !== disabled) button.disabled = disabled;
+    if (button.title !== title) button.title = title;
   }
   $('rule-count').textContent = state.resourceStatus.rules === 'ready' || state.rules.length ? String(state.rules.length) : '—';
   $('ops-all-count').textContent = $('rule-count').textContent;
@@ -2098,7 +2271,7 @@ async function loadActivity() {
     const offset = total ? page.offset ?? state.batchOffset : 0;
     state.batchOffset = offset;
     state.activityTotal = total;
-    state.activityRows = items(page);
+    state.activityRows = items(page).filter(run => !deletedRuleIDs.has(run.rule_id || run.config?.rule_id));
     state.resourceStatus.activity = 'ready';
     $('ops-batch-summary').textContent = total ? `${state.scopeBatch ? '本批次 ' : ''}${offset + 1}–${Math.min(offset + 20, total)} / ${total}` : '0 条运行记录';
     $('ops-batch-prev').disabled = offset === 0;
@@ -2161,7 +2334,7 @@ function scheduleOperationsPoll(delay) {
 
 let targetsReadAt = 0, operationsReadAt = 0, qualityRetryAt = 0;
 function recoverVisibleData(backendChanged = false) {
-  if (!state.connected || !pageDisplayed() || state.page === 'login') return;
+  if (!state.connected || !pageDisplayed() || ['login', 'tasks'].includes(state.page)) return;
   const failed = state.resourceStatus;
   if (failed.questions === 'error' && Date.now() >= qualityRetryAt) void loadQuestions().catch(() => {});
   if (state.page === 'operations' && (failed.actions === 'error' || failed.settings === 'error') && !operationsReading) {
@@ -2176,12 +2349,14 @@ function syncOperationsVisibility() {
   scheduleConnectionRead();
   schedulePoll();
   loginWorkbench.syncVisibility?.();
+  taskCenter.syncVisibility();
   if (!pageDisplayed() || !state.connected) {
     workspaceGeneration++;
     clearTimeout(operationsPoll);
     clearTimeout(qualityDetail?.timer);
     return;
   }
+  void openDomainRoute();
   const now = Date.now();
   scheduleOperationsPoll(Math.max(0, operationsReadAt + 5000 - now));
   recoverVisibleData();
@@ -2227,6 +2402,7 @@ function loadTargets(options) {
 
 async function loadOperations(live = false) {
   const sequence = ++state.reads.operations;
+  const cleanupGeneration = ruleCleanupGeneration;
   const epoch = client.epoch;
   const current = () => epoch === client.epoch && sequence === state.reads.operations;
   clearTimeout(operationsPoll);
@@ -2253,7 +2429,10 @@ async function loadOperations(live = false) {
   }
   const rulesRead = read('rules', allPages('/rules', 'id'), data => {
     if (data) {
-      state.rules = items(data);
+      const rows = items(data), currentIDs = new Set(rows.map(rule => rule.id));
+      for (const old of state.rules) if (!currentIDs.has(old.id)) forgetRuleView(old.id);
+      state.rules = rows.filter(rule => !deletedRuleIDs.has(rule.id)).map(rule => deletingRuleCommands.has(rule.id)
+        ? { ...rule, status: 'deleting', deletion_command_id: deletingRuleCommands.get(rule.id) } : rule);
       state.orphanedHandling = data.orphanedHandling;
     }
     if (state.activityRows) patchView($('operations-history'), renderQualityRuns(state.activityRows, state.rules));
@@ -2280,6 +2459,7 @@ async function loadOperations(live = false) {
   if (!current()) return;
   operationsReading = false;
   operationsReadAt = Date.now();
+  if (cleanupGeneration !== ruleCleanupGeneration && operationsVisible()) return loadOperations();
   // Reconciliation callers still require positive reads of rules, actions and credentials.
   const failed = results.find(result => result.status === 'rejected');
   scheduleOperationsPoll(failed ? 12000 : undefined);
@@ -2314,6 +2494,7 @@ async function loadQuestions() {
 async function refresh() {
   const sequence = ++state.reads.refresh, runRead = state.reads.run;
   if (state.page === 'login') return;
+  if (state.page === 'tasks') return taskCenter.refresh();
   const requests = state.page === 'operations' ? [loadQuestions(), loadOperations()] : [loadQuestions(), loadTargets(), loadHistory()];
   await Promise.allSettled(requests);
   if (sequence !== state.reads.refresh) return;
@@ -2492,14 +2673,17 @@ function updateRuleHandling() {
     ? '人工停用或本规则因答错停用的授权对象，本轮全部模型与样本通过且写前条件未变才恢复。他规则的答错归属不转移。'
     : '仅恢复本规则因答错停用的授权对象。本轮全部模型与样本通过且写前条件未变才恢复。';
   $('rule-scope-detail').textContent = $('rule-scope-directory').checked
-    ? '全部对象可检测已停用对象；未获本规则恢复授权时仅记录。上游错误停用期间退出所有答题和恢复。'
-    : $('rule-scope-all').checked ? '普通检测仅纳入已启用对象。本规则答错停用且开启自动恢复的对象另行复检。'
-    : '按指定条目执行；检测资格不授予他规则的恢复归属，也不代替整组启停授权。';
-  $('rule-handling-note').textContent = action === 'delete_credential' ? '移除仅适用于已获准处置的文件凭证。整轮可判定且有明确答错时删除。'
-    : pause ? '整轮可判定且有明确答错时暂停对象。整组启停还须在本规则中授权。' : '答错时仅记录检测结果。';
+    ? '候选范围覆盖所选类型的当前全部对象。停用对象是否可探测，按当前状态、规则权限和宿主能力核对；允许检测不等于允许恢复。'
+    : $('rule-scope-all').checked ? '每轮动态核对当前已启用对象。仅本规则因答错停用、仍属本规则且已授权自动恢复的对象另列恢复复检，不探测任意停用对象。'
+    : selectedRuleGroup() ? '分别检测配置组中的每条 Codex 路由，按各自结果处理。' : '仅检测所选条目。';
+  let kinds = selectedObjectTypes();
+  if ($('rule-scope-single').checked && value('rule-target')) kinds = [selectedRuleGroup() ? 'provider' : ruleTargetType(selectedRuleTarget())];
+  const subject = kinds.length === 2 ? '对应的 OAuth 凭证或 Codex 路由' : ({ provider: '该条 Codex 路由', oauth: '该 OAuth 凭证' })[kinds[0]] || '该对象';
+  $('rule-handling-note').textContent = action === 'delete_credential' ? `整轮可判定且有明确答错时，从 CPA 删除${subject}。`
+    : pause ? `整轮可判定且有明确答错时，暂停${subject}的业务调用。` : '答错时仅记录检测结果。';
   let note = '上游错误独立于答错处理，无标准答案的题型也可使用受支持的探测通道。模型不支持可由已核实的非空 CPA 目录缺项或上游明确的 400/404 确认。普通限流、超时和未知结果只记入运行记录。';
   if (errorActions.includes('disable_credential')) note += '错误确认停用后，该对象的全部模型退出后续运维检测和恢复复检，直到在 CPA 手动启用。';
-  if (errorActions.includes('delete_credential')) note += '移除仅适用于允许删除的文件凭证。';
+  if (errorActions.includes('delete_credential')) note += '上游错误的移除仅适用于 OAuth 文件凭证。';
   if (!supported) note += state.resourceStatus.settings === 'error' ? '凭证处置能力读取失败，可刷新重试。' : '当前宿主未提供凭证处置。';
   else if (managing && value('rule-control-target') && !$('rule-control-fields').classList.contains('hidden')) note += '管理探测暂不支持独立对照凭证。';
   if (handlesCredential(action) && value('rule-judge-mode') !== 'deterministic') $('rule-handling-note').textContent += '答错自动处置需要标准答案判定；人工补充评审不自动处置。';
@@ -2509,7 +2693,7 @@ function updateRuleHandling() {
 function draftRuleScope() {
   const target_scope = $('rule-form').elements.namedItem('rule-scope').value;
   const object_types = selectedObjectTypes();
-  const scope = { object_types, target_scope, authorized_groups: object_types.includes('provider') ? [...ruleGroupGrants].sort() : [] };
+  const scope = { object_types, target_scope };
   if (!$('rule-legacy-scope').hidden && checked('rule-adopt-scope')) scope.adopt_scope = true;
   if (target_scope === 'single') {
     const option = $('rule-target').selectedOptions[0];
@@ -2534,8 +2718,10 @@ function scopePreviewText(data) {
   const pending = data?.reason || '目录待核实，执行时将重新读取。';
   if (!data || ![data.candidates?.oauth, data.candidates?.provider, data.count, data.skipped, data.recovery_count].every(scopeNumber)) return pending;
   if (!data.verified && !data.count && !data.skipped && !data.candidates.oauth && !data.candidates.provider) return pending;
-  const candidates = `${data.verified ? '候选对象' : '已核实候选'} · OAuth 账户 ${data.candidates.oauth} 个 · AI 提供商 ${data.candidates.provider} 条路由。`;
-  return candidates + `检测 ${data.count - data.recovery_count} 个 · 恢复复检 ${data.recovery_count} 个 · 未执行 ${data.skipped} 个。` + (data.verified ? data.reason || '' : pending);
+  const candidates = `${data.verified ? '候选对象' : '已核实候选'} · OAuth 账户 ${data.candidates.oauth} 个 · Codex AI 供应商 ${data.candidates.provider} 条路由。`;
+  return candidates + `检测 ${data.count - data.recovery_count} 个 · 恢复复检 ${data.recovery_count} 个 · ${scopeOutcomeText(data)}。` +
+    (data.verified ? data.reason || '' : pending) + (data.checked_at ? `最近核对 ${date(data.checked_at)}。` : '') +
+    (data.retry_at ? `下次检查 ${date(data.retry_at)}。` : '');
 }
 
 function renderRuleCandidateCount(scope, kinds, sources) {
@@ -2552,7 +2738,7 @@ function renderRuleCandidateCount(scope, kinds, sources) {
     }
   }
   const providers = kinds.includes('provider') && !state.providerDirectoryVerified ? '待核实' : `${counts.provider} 条路由`;
-  const message = `候选对象 · OAuth 账户 ${counts.oauth} 个 · AI 提供商 ${providers}。`;
+  const message = `候选对象 · OAuth 账户 ${counts.oauth} 个 · Codex AI 供应商 ${providers}。`;
   if (note.textContent !== message) note.textContent = message;
 }
 
@@ -2567,17 +2753,15 @@ function updateRuleFields() {
   const selected = draftRuleModels(), target = selectedRuleTarget(), group = !all && selectedRuleGroup();
   const kinds = selectedObjectTypes();
   const sources = state.targets.filter(t => kinds.includes(ruleTargetType(t)) &&
-    (all || (group ? t.provider_group_id === group : t === target) || (target?.provider_group_id === t.provider_group_id && ruleGroupGrants.has(t.provider_group_id))));
+    (all || (group ? t.provider_group_id === group : t === target)));
   const models = state.targetsFresh ? [...new Set(sources.flatMap(availableModels))].sort() : [];
   updateRuleQuestion(all || !!group, target);
-  renderRuleGroupGrants();
-  if (keepScope) for (const input of $('rule-group-options').querySelectorAll('input')) input.disabled = true;
   renderRuleCandidateCount(scope, kinds, sources);
   const picker = $('rule-model-catalog');
-  const options = `<option value="">${models.length ? '从凭证目录添加' : '凭证目录暂无模型'}</option>` + models.map(m => `<option value="${escapeHTML(m)}" ${selected.includes(m) ? 'disabled' : ''}>${escapeHTML(m)}</option>`).join('');
+  const options = `<option value="">${models.length ? '从所选对象目录添加' : '所选对象目录暂无模型'}</option>` + models.map(m => `<option value="${escapeHTML(m)}" ${selected.includes(m) ? 'disabled' : ''}>${escapeHTML(m)}</option>`).join('');
   patchView(picker, options);
   picker.disabled = !models.length || selected.length >= ruleModelLimit();
-  picker.title = !models.length ? '凭证目录暂无模型' : picker.disabled ? '已达检测模型上限' : '从凭证目录添加模型';
+  picker.title = !models.length ? '所选对象目录暂无模型' : picker.disabled ? '已达检测模型上限' : '从所选对象目录添加模型';
   renderRuleModelControls();
   const samples = sampleCount(value('rule-samples'));
   for (const button of $('rule-form').querySelectorAll('[data-sample-step]')) {
@@ -2596,11 +2780,10 @@ function updateRuleFields() {
 }
 
 function editRule(rule = {}) {
-  if (ruleCatalogNotice()) return;
+  if (ruleCatalogNotice() || ruleDeleting(rule)) return;
   const config = rule.config || rule;
-  const kinds = ruleObjectTypes(rule, state.targets);
+  const kinds = ruleObjectTypes(rule);
   for (const input of $('rule-form').querySelectorAll('[name="rule-object"]')) input.checked = kinds.includes(input.value);
-  ruleGroupGrants = new Set(rule.authorized_groups || []);
   $('rule-adopt-scope').checked = false;
   $('rule-legacy-scope').hidden = !(rule.legacy_scope || rule.legacy_provider_observation);
   renderRuleTargetSelectors(rule);
@@ -2664,13 +2847,49 @@ function editRule(rule = {}) {
 }
 
 const readRuleCommand = id => api('/rules/commands?idempotency_key=' + encodeURIComponent(id));
+const ruleCommandKind = slot => slot.startsWith('create:') ? 'create' : slot.startsWith('delete:') ? 'delete' : 'run';
+const ruleCommandAction = slot => ({ create: '创建规则', delete: '删除规则', run: '立即执行' })[ruleCommandKind(slot)];
+const ruleCommandOwner = (slot, command) => command.rule_id || /^(?:run|delete):(.+):\d+$/.exec(slot)?.[1] || '';
 
 function showRuleCommand(slot, id, command) {
-  const kind = slot.startsWith('create:') ? 'create' : 'run';
+  const kind = ruleCommandKind(slot);
   if (command?.idempotency_key !== id || command.kind !== kind || !Object.hasOwn(commandStatus, command.state)) throw Error('规则操作回执格式无效。');
+  if (command.state === 'consumed') {
+    if (state.editor?.commandID === id) {
+      closeSurface('rule-dialog', true);
+      $('rule-form').reset(); selectedRuleModels = [];
+      notice('原命令关联的规则已删除，旧请求不会重建规则。需要新规则时请重新创建。', true);
+    }
+    for (const node of $('rule-command-note').children) if (node.dataset.commandId === id) node.remove();
+    $('rule-command-note').hidden = !$('rule-command-note').children.length;
+    taskCenter.invalidate();
+    return true;
+  }
   const node = receiptLine($('rule-command-note'), id);
   if (node.dataset.finished === 'true' && !commandFinished(command.state)) return true;
-  const action = slot.startsWith('create:') ? '创建规则' : '立即执行';
+  const owner = ruleCommandOwner(slot, command);
+  node.dataset.kind = kind; node.dataset.ruleId = owner;
+  if (kind === 'delete') {
+    const deletion = command.deletion;
+    const stages = { revoked: '已受理，规则已退出运行', draining: '正在等待任务收尾', cleaning: '正在清理关联记录', completed: '规则已删除，关联记录已清理' };
+    if (!deletion || !Object.hasOwn(stages, deletion.stage) || command.state === 'completed' && deletion.stage !== 'completed') throw Error('删除进度回执格式无效，请刷新核对。');
+    const reason = { waiting_for_scan: '等待目录扫描结束', waiting_for_runs: '等待运行任务停止', waiting_for_external_write: '已发出的凭证修改仍在收尾，不能当作已取消' }[deletion.waiting_reason];
+    const counts = [scopeNumber(deletion.pending_runs) && deletion.pending_runs > 0 && `待结束任务 ${deletion.pending_runs}`,
+      scopeNumber(deletion.pending_writes) && deletion.pending_writes > 0 && `待确认外部请求 ${deletion.pending_writes}`].filter(Boolean);
+    node.className = 'rule-command-progress';
+    node.innerHTML = `<strong>删除规则 · ${stages[deletion.stage]}</strong>${reason ? `<span>${reason}</span>` : ''}${counts.length ? `<span>${counts.join(' · ')}</span>` : ''}` +
+      (command.state === 'completed' ? '<span>CPA 当前凭证与供应商配置未修改。</span>' : `<a href="#tasks/${encodeURIComponent('rule_command:' + id)}">查看清理任务</a>`) +
+      `<details><summary>请求标识</summary><code>${escapeHTML(id)}</code></details>`;
+    node.hidden = false; node.dataset.finished = String(command.state === 'completed');
+    if (command.state === 'completed') forgetRuleView(owner);
+    else if (owner) {
+      deletingRuleCommands.set(owner, id);
+      const rule = state.rules.find(item => item.id === owner);
+      if (rule) { rule.status = 'deleting'; rule.deletion_command_id = id; renderRules(); }
+    }
+    return command.state === 'completed';
+  }
+  const action = ruleCommandAction(slot);
   const code = command.error?.code || command.code || '';
   node.textContent = `${action} · ${commandStatus[command.state]}${code ? ' · ' + code : ''} · ${id}`;
   node.hidden = false;
@@ -2693,9 +2912,54 @@ function ruleReceiptError(slot, id, error) {
     renderAdmission();
   }
   const issue = notAccepted(error) ? '尚未查到受理回执' : '回执待读取';
-  if (!node.textContent) node.textContent = `${slot.startsWith('create:') ? '创建规则' : '立即执行'} · ${issue} · ${id}`;
+  if (!node.textContent) node.textContent = `${ruleCommandAction(slot)} · ${issue} · ${id}`;
   else if (!node.textContent.includes(issue)) node.append(' · ' + issue);
   node.hidden = false;
+}
+
+async function submitRuleDeletion(rule) {
+  const slot = `delete:${rule.id}:${rule.revision}`, epoch = client.epoch, confirmation = actionRequest;
+  const current = () => state.connected && epoch === client.epoch;
+  let commandID;
+  try {
+    const accepted = await ruleCommands.submit(slot, id => {
+      commandID = id;
+      return api('/rules', 'DELETE', { id: rule.id, revision: rule.revision, idempotency_key: id });
+    }, readRuleCommand, current);
+    if (!current()) return;
+    commandID = accepted.id;
+    const reply = accepted.reply?.ok === true ? { idempotency_key: commandID, kind: 'delete', state: 'completed', deletion: { stage: 'completed' } } : accepted.reply;
+    if (reply?.idempotency_key !== commandID) {
+      const originalID = reply?.idempotency_key;
+      // A concurrent delete joins the original command only while its receipt
+      // still identifies this rule. Anonymous completed tombstones cannot bind it.
+      if (reply?.kind !== 'delete' || reply.rule_id !== rule.id || !['accepted', 'running'].includes(reply.state) ||
+          !['revoked', 'draining', 'cleaning'].includes(reply.deletion?.stage) || typeof originalID !== 'string' ||
+          !originalID || originalID.length > 128 || /[\s\u0000-\u001f\u007f]/.test(originalID)) throw Error('删除进度回执无法对应当前规则，请刷新核对。');
+      ruleCommands.remember(slot, originalID);
+      ruleCommands.forget(slot, commandID);
+      commandID = originalID;
+    }
+    confirmation.cleanupSent = true;
+    if (showRuleCommand(slot, commandID, reply)) ruleCommands.forget(slot, commandID);
+    if (!operationsVisible()) return;
+    try { await loadOperations(); } catch (error) { if (isDiscarded(error)) return; }
+    if (!current() || state.page !== 'operations') return;
+    const complete = deletedRuleIDs.has(rule.id);
+    if (complete) focusAfterCleanup('ops-all-rules');
+    const fresh = ['rules', 'activity', 'metrics'].every(name => state.resourceStatus[name] === 'ready');
+    const message = complete ? `规则“${rule.name || rule.id}”已删除，关联记录已清理。` : '删除已受理，后台正在清理。关闭页面不影响执行。';
+    notice(message + (fresh ? '' : '部分列表读取失败，请刷新核对。'), !fresh, 'ops-all-rules');
+    if (complete && !fresh) $('notice').dataset.ruleDeleteReceipt = message;
+  } catch (error) {
+    if (!current() || isDiscarded(error)) return;
+    if (!unknownReceipt(error)) throw error;
+    confirmation.cleanupSent = true;
+    commandID ||= [...ruleCommands.records()].find(([, knownSlot]) => knownSlot === slot)?.[0];
+    if (commandID) ruleReceiptError(slot, commandID, error);
+    notice('删除请求的受理结果尚未确认，将按原请求查询。请勿重复提交。', true);
+    scheduleOperationsPoll(1000);
+  }
 }
 
 async function submitRuleCommand(slot, send, editor) {
@@ -2707,6 +2971,7 @@ async function submitRuleCommand(slot, send, editor) {
   if (!operationsVisible()) return { pending: true };
   if (Object.hasOwn(commandStatus, reply?.state)) {
     if (showRuleCommand(slot, id, reply)) ruleCommands.forget(slot, id);
+    if (reply.state === 'consumed') return { consumed: true };
     return reply.state === 'completed' ? (reply.result || { id: reply.rule_id, revision: reply.revision }) : { pending: true };
   }
   // Older synchronized responses use the rule or batch body directly.
@@ -2750,6 +3015,7 @@ async function saveRule(editor) {
   try {
     const saved = body.id ? await api('/rules', 'PUT', body) :
       await submitRuleCommand(await creationSlot(body), id => api('/rules', 'POST', { ...body, idempotency_key: id }), editor);
+    if (saved?.consumed) return;
     if (saved?.pending) { editor.saveUncertain = true; return; }
     if (!saved || typeof saved.id !== 'string' || !saved.id || !Number.isSafeInteger(saved.revision) || saved.revision < 1 ||
         body.id && (saved.id !== body.id || saved.revision <= body.revision)) {
@@ -2890,7 +3156,7 @@ async function dispatchClick(event) {
   if (button.hasAttribute('data-rule-clear')) { $('rule-search').value = ''; $('rule-filter').value = 'all'; renderRules(); $('rule-search').focus(); return; }
   if (button.dataset.ruleTimer) {
     const rule = state.rules.find(item => item.id === button.dataset.ruleTimer);
-    if (!rule || button.disabled) return;
+    if (!rule || ruleDeleting(rule) || button.disabled) return;
     await safely(async () => {
       renderRules();
       try {
@@ -3028,16 +3294,17 @@ async function dispatchClick(event) {
   if (button.dataset.ruleRun) {
     const rule = state.rules.find((entry) => entry.id === button.dataset.ruleRun);
     if (!rule) throw new Error('规则当前不可用');
+    if (ruleDeleting(rule)) throw new Error('规则正在删除，不能再启动检测。');
     const config = rule.config || rule;
     if (!rule?.enabled || ruleHeld(rule))
       throw new Error('检测已停止。请先人工解除凭证暂停，再显式恢复检测规则。');
     const run = () => submitRuleCommand('run:' + rule.id + ':' + rule.revision, key => api('/rules/run', 'POST', { id: rule.id, revision: rule.revision, idempotency_key: key }));
-    if (dynamicScopeLabel(rule.target_scope) || rule.target_group || rule.authorized_groups?.length) {
+    if (dynamicScopeLabel(rule.target_scope) || rule.target_group) {
       const epoch = client.epoch;
       const draft = {id:rule.id,revision:rule.revision,object_types:rule.object_types,target_scope:rule.target_scope,
         auth_id:config.auth_id,provider:config.provider,target_auth_index:rule.target_auth_index,target_group:rule.target_group,
-        authorized_groups:rule.authorized_groups,models:config.models,samples:config.samples,
-        parameters:config.parameters?.reasoning_effort || !ruleObjectTypes(rule,state.targets).includes('provider') ? config.parameters : {...config.parameters,reasoning_effort:'default'},
+        models:config.models,samples:config.samples,
+        parameters:config.parameters?.reasoning_effort || !ruleObjectTypes(rule).includes('provider') ? config.parameters : {...config.parameters,reasoning_effort:'default'},
         action:rule.action,auto_restore:rule.auto_restore,upstream_error_actions:rule.upstream_error_actions,
         question_id:config.question_id,judge:config.judge,control_auth_id:config.control_auth_id,control_provider:config.control_provider};
       let preview;
@@ -3058,6 +3325,7 @@ async function dispatchClick(event) {
         let receipt;
         try {
           receipt = await run();
+          if (receipt?.consumed) { notice('原执行命令已随规则清理，不会重新派发。', true); return; }
           if (receipt?.pending) { scheduleOperationsPoll(1000); return; }
           if (!Number.isSafeInteger(receipt?.count) || receipt.count < 0 || !Number.isSafeInteger(receipt.skipped) || receipt.skipped < 0 || (receipt.count > 0 && !receipt.scope_batch_id)) throw Error('invalid receipt');
         } catch (error) {
@@ -3077,6 +3345,7 @@ async function dispatchClick(event) {
       } }); return;
     }
     const reply = await run();
+    if (reply?.consumed) { notice('原执行命令已随规则清理，不会重新派发。', true); return; }
     if (reply?.pending) { scheduleOperationsPoll(1000); return; }
     if (scopeNumber(reply.count)) showScopeReceipt(rule, reply);
     if (reply.run_id || reply.id) await Promise.all([openQualityDetail(reply.run_id || reply.id), loadActivity()]);
@@ -3089,29 +3358,9 @@ async function dispatchClick(event) {
   if (button.dataset.ruleDelete) {
     const rule = state.rules.find((entry) => entry.id === button.dataset.ruleDelete);
     if (!rule) return;
-    actionDialog({ title: '删除检测规则', description: `将删除“${rule.name || rule.id}”及可清理的运行记录和日志。CPA 凭证状态不变；仍有效的上游错误停用来源和未确认处置继续保留。此操作无法撤销。`, confirm: '删除规则', danger: true, submit: async () => {
-      const epoch = client.epoch;
-      const receipt = await cleanupRequest('/rules', { id: rule.id, revision: rule.revision });
-      const selected = state.scopeRule === rule.id || (state.scopeBatch && (state.scopeBatch === rule.last_scope_batch || state.activityRows?.some(row => (row.rule_id || row.config?.rule_id) === rule.id)));
-      if (receipt) state.rules = state.rules.filter(entry => entry.id !== rule.id);
-      if (receipt && selected) {
-        state.scopeRule = '';
-        selectBatch('', 0, false);
-      }
-      if (!await refreshCleanupLists(epoch)) return;
-      const listed = state.resourceStatus.rules === 'ready' ? state.rules.some(entry => entry.id === rule.id) : null;
-      if (!receipt && listed === false && selected) {
-        state.scopeRule = '';
-        selectBatch('', 0, false);
-        try { await loadActivity(); } catch (error) { if (isDiscarded(error)) throw error; }
-      }
-      if (epoch !== client.epoch || state.page !== 'operations') return;
-      if (receipt || listed === false) focusAfterCleanup('ops-all-rules');
-      const current = state.resourceStatus.rules === 'ready' && state.resourceStatus.activity === 'ready';
-      const message = receipt ? `规则“${rule.name || rule.id}”已删除。` : `删除规则的回执未确认。${listed === null ? '' : listed ? '当前规则仍在列表中。' : '当前列表中已无此规则。'}`;
-      notice(message + (current ? '' : '列表读取失败，请刷新核对。'), !receipt || !current, 'ops-all-rules');
-      if (receipt && !current) $('notice').dataset.ruleDeleteReceipt = message;
-    } });
+    if (ruleDeleting(rule)) return;
+    actionDialog({ title: '删除检测规则', description: `将停止“${rule.name || rule.id}”，取消排队任务并等待已开始的操作收尾，再清理本规则的历史、日志、普通停用与恢复记录及任务关联。其他规则、独立手动测试和账号资料保留；不会启用、停用或删除 CPA 中的凭证与供应商。此操作无法撤销。`, confirm: '删除规则', danger: true,
+      submit: () => submitRuleDeletion(rule) });
     return;
   }
   if (button.dataset.handlingAck) {
@@ -3146,7 +3395,9 @@ $('connection-open').addEventListener('click', () => {
   $('management-key').focus();
 });
 $('connection-dialog').addEventListener('close', () => {
+  if ($('connection-dialog').open) return;
   $('management-key').value = '';
+  clearFieldError($('management-key'));
   editorRevision = null;
 });
 $('connection-form').addEventListener('submit', event => {
@@ -3166,9 +3417,9 @@ $('connection-clear').addEventListener('click', () => {
 $('disconnect').addEventListener('click', () => disconnect());
 $('refresh').addEventListener('click', () => safely(state.page === 'login' ? loginWorkbench.refresh : refresh, 'refresh', $('refresh')));
 $('target').addEventListener('change', () => {
-  const option = $('target').selectedOptions[0], target = findTarget(option?.dataset.id);
-  Object.assign(manualTargetDraft, { id: target ? targetID(target) : '', provider: target?.provider || '', authIndex: target?.auth_index || '',
-    isProvider: !!target?.is_provider, label: option?.textContent || '' });
+  const option = $('target').selectedOptions[0], target = optionTarget(option);
+  manualTargetDraft.binding = target ? manualBinding(target) : null;
+  manualTargetDraft.label = option?.textContent || '';
   renderTarget(true);
 });
 $('models').addEventListener('change', () => {
@@ -3184,27 +3435,17 @@ $('samples').addEventListener('input', renderAdmission);
 $('question').addEventListener('change', renderQuestion);
 for (const input of $('rule-form').querySelectorAll('[name="rule-object"]')) input.addEventListener('change', () => {
   const kinds = selectedObjectTypes(), option = $('rule-target').selectedOptions[0];
-  if (!kinds.includes('provider')) ruleGroupGrants.clear();
   if ((option?.dataset.group && !kinds.includes('provider')) || (option?.dataset.kind && !kinds.includes(option.dataset.kind))) $('rule-target').value = '';
   clearFieldError($('rule-object-oauth'));
   renderRuleTargetSelectors();
   updateRuleFields();
 });
-$('rule-group-options').addEventListener('change', event => {
-  const input = event.target.closest('input[data-group-grant]');
-  if (!input) return;
-  if (input.checked) ruleGroupGrants.add(input.dataset.groupGrant);
-  else ruleGroupGrants.delete(input.dataset.groupGrant);
-  updateRuleFields();
-  updateEditorDirty();
-});
 $('rule-adopt-scope').addEventListener('change', () => {
   const saved = state.rules.find(rule => rule.id === value('rule-id'));
   if (saved && !checked('rule-adopt-scope')) {
-    const kinds = ruleObjectTypes(saved, state.targets);
+    const kinds = ruleObjectTypes(saved);
     for (const input of $('rule-form').querySelectorAll('[name="rule-object"]')) input.checked = kinds.includes(input.value);
     $('rule-form').elements.namedItem('rule-scope').value = saved.target_scope || 'single';
-    ruleGroupGrants = new Set(saved.authorized_groups || []);
     renderRuleTargetSelectors(saved);
   }
   updateRuleFields();
@@ -3354,14 +3595,16 @@ function showScopeReceipt(rule, receipt) {
   clearScopeReceipt();
   const panel = $('ops-dispatch-receipt');
   const title = `手动执行回执 · ${rule.name || rule.id}`;
-  const dispatch = { matched: receipt.count, skipped: receipt.skipped, details: receipt.skip_details, skipReasons: receipt.skip_reasons, reason:receipt.reason,
+  const dispatch = { matched: receipt.count, skipped: receipt.skipped, waiting: receipt.waiting, out_of_scope: receipt.out_of_scope,
+    out_of_scope_details: receipt.out_of_scope_details, checked_at: receipt.checked_at, retry_at: receipt.retry_at,
+    details: receipt.skip_details, skipReasons: receipt.skip_reasons, reason:receipt.reason,
     preflight_details:receipt.preflight_details, recovery_count: receipt.recovery_count, candidates:receipt.candidates };
   state.receiptBatch = receipt.scope_batch_id || '';
   patchView(panel, renderScopeDispatch(dispatch, title, rule.id, { receipt: true, expanded: true }));
   const details = panel.querySelector('details');
   if (details) details.open = true;
   panel.hidden = false;
-  $('local-feedback').textContent = `${title}。检测 ${receipt.count - (receipt.recovery_count || 0)} 个，恢复复检 ${receipt.recovery_count || 0} 个，未执行 ${receipt.skipped} 个。`;
+  $('local-feedback').textContent = `${title}。检测 ${receipt.count - (receipt.recovery_count || 0)} 个，恢复复检 ${receipt.recovery_count || 0} 个，${scopeOutcomeText(receipt)}。`;
 }
 
 function selectBatch(batch, offset = 0, focus = true) {
@@ -3433,6 +3676,7 @@ window.addEventListener('pagehide', event => {
   clearTimeout(operationsPoll);
   clearTimeout(qualityDetail?.timer);
   loginWorkbench.syncVisibility?.();
+  taskCenter.syncVisibility();
   if (!event.persisted) {
     pageAccess = null;
     client.clear();

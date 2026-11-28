@@ -183,7 +183,7 @@ func (en *Engine) clearRuleHistory() (historyClearResult, error) {
 
 func deleteRuleRecords(tx *bolt.Tx, drop map[string]bool, deletedRule string, keepRuns, keepActions map[string]bool) error {
 	for id := range drop {
-		if err := tx.Bucket([]byte("runs")).Delete([]byte(id)); err != nil {
+		if err := deleteQualityTaskRow(tx, "runs", id); err != nil {
 			return err
 		}
 	}
@@ -315,7 +315,7 @@ func (en *Engine) pruneResultCountsLocked(ruleID string, authIDs ...string) erro
 			}
 		}
 		for _, id := range drops {
-			if err := tx.Bucket([]byte("runs")).Delete([]byte(id)); err != nil {
+			if err := deleteQualityTaskRow(tx, "runs", id); err != nil {
 				return err
 			}
 		}

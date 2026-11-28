@@ -23,25 +23,21 @@ func needsScopeSnapshot(rule *Rule, t Target) bool {
 	if disabledObject(t) {
 		return true
 	}
-	if t.IsProvider {
-		if rule.LegacyProviderObservation || !managedRule(rule) {
-			return false
-		}
-		// Neither a selected channel nor the directory scope authorizes group writes.
-		if t.ProviderDisableUnit == "group" && !rule.holdsGroup(t) {
-			return false
-		}
-		if rule.Action == disableCredential {
-			return true
-		}
-		for _, action := range rule.UpstreamErrorActions {
-			if action == disableCredential {
-				return true
-			}
-		}
+	if !t.IsProvider {
+		return managedRule(rule)
+	}
+	if rule.LegacyProviderObservation || t.ProviderDisableUnit != "route" {
 		return false
 	}
-	return managedRule(rule)
+	if credentialMutation(rule.Action) {
+		return true
+	}
+	for _, action := range rule.UpstreamErrorActions {
+		if action == disableCredential {
+			return true
+		}
+	}
+	return false
 }
 
 func recoveryMember(rule *Rule, t Target, d *CredentialDisposition) bool {
@@ -55,7 +51,7 @@ func currentErrorSuspension(t Target, d *CredentialDisposition) bool {
 }
 
 func scopeMember(rule *Rule, t Target, d *CredentialDisposition, group string) bool {
-	if !selectedIdentity(rule, t, group) || currentErrorSuspension(t, d) {
+	if !selectedIdentity(rule, t, group) {
 		return false
 	}
 	if !rule.acceptsSubject(t) && objectType(t) != objectUnknown && dynamicScope(rule.TargetScope) {
@@ -119,7 +115,8 @@ func (en *Engine) collectScopeLocked(ctx context.Context, draft *Rule, inventory
 			}
 		}
 	}
-	result := ruleDispatch{Candidates: map[string]int{objectOAuth: 0, objectProvider: 0}, Verified: err == nil}
+	checkedAt := en.now()
+	result := ruleDispatch{CheckedAt: &checkedAt, Candidates: map[string]int{objectOAuth: 0, objectProvider: 0}, Verified: err == nil}
 	if ctx.Err() != nil {
 		return result, nil, nil, ctx.Err()
 	}
@@ -154,21 +151,9 @@ func (en *Engine) collectScopeLocked(ctx context.Context, draft *Rule, inventory
 		}
 		providerDirectoryReason = result.Reason
 	}
-	group := selectedGroup(r, targets)
+	group := r.TargetGroup
 	var matches []scopeMatch
 	var encounters int
-	if !dynamicScope(r.TargetScope) {
-		for _, id := range dependencies(r.RunConfig) {
-			t := seen[id]
-			if failure := reconciliation[id]; failure != nil && (!t.IsProvider || providerBindingProblem(t) == nil) {
-				return result, nil, seen, failure
-			}
-			if currentErrorSuspension(t, en.managed[id]) {
-				result.Reason = "指定对象或其依赖已按上游错误策略暂停，退出后续运维检测。"
-				return result, nil, seen, nil
-			}
-		}
-	}
 	if r.LegacyScope && !dynamicScope(r.TargetScope) && !contains(r.ObjectTypes, objectProvider) {
 		for _, id := range dependencies(r.RunConfig) {
 			if seen[id].IsProvider {
@@ -187,10 +172,10 @@ func (en *Engine) collectScopeLocked(ctx context.Context, draft *Rule, inventory
 		}
 		d := en.managed[t.AuthID]
 		held := groupGuard(en.managed, t)
-		if currentErrorSuspension(t, held) {
-			continue
-		}
 		if !scopeMember(r, t, d, group) {
+			if selectedIdentity(r, t, group) {
+				result.outside(t, scopeExclusion(r, t))
+			}
 			continue
 		}
 		encounters++
@@ -256,21 +241,9 @@ func (en *Engine) collectScopeLocked(ctx context.Context, draft *Rule, inventory
 				detail = ScopeSkipDetail{Code: "quality_paused", Reason: "规则依赖的对象仍受独立质量暂停保护。"}
 			}
 		}
-		// A terminal group or subject is retired, with no repeated records.
-		excluded := false
-		for _, t := range targets {
-			if selectedIdentity(r, t, group) && (currentErrorSuspension(t, en.managed[t.AuthID]) || currentErrorSuspension(t, groupGuard(en.managed, t))) {
-				excluded = true
-				break
-			}
-		}
-		if excluded {
-			result.Reason = "指定的提供商组已按上游错误策略暂停，退出后续运维检测。"
-		} else {
-			detail.ObjectType = kind
-			seen[missing.AuthID] = missing
-			result.skip(missing, detail)
-		}
+		detail.ObjectType = kind
+		seen[missing.AuthID] = missing
+		result.skip(missing, detail)
 	}
 	result.Count = len(matches)
 	if preview {
@@ -321,6 +294,7 @@ func (receipt *ruleDispatch) classifyPreflight() {
 	skips := receipt.SkipDetails[:0]
 	for _, detail := range receipt.SkipDetails {
 		if !detail.NotExecuted && preflightStatus(detail.Code) != "" {
+			detail.State = "preflight"
 			receipt.PreflightDetails = append(receipt.PreflightDetails, detail)
 			receipt.Count++
 			receipt.Skipped--
@@ -329,6 +303,7 @@ func (receipt *ruleDispatch) classifyPreflight() {
 		}
 	}
 	receipt.SkipDetails = skips
+	receipt.countWaiting()
 }
 
 func (en *Engine) scopeAdmissionLocked(r *Rule, m *scopeMatch, t Target, targets map[string]Target, p scopeProfile, old *CredentialDisposition, preview bool, directoryReason string) *ScopeSkipDetail {
@@ -358,6 +333,10 @@ func (en *Engine) scopeAdmissionLocked(r *Rule, m *scopeMatch, t Target, targets
 	if e := providerRuleProblem(r, t, r.Models, true); e != nil {
 		return &e.detail
 	}
+	if currentErrorSuspension(t, d) {
+		detail := errorPolicyDisabled(d)
+		return &detail
+	}
 	if activeDisposition(d) && d.State != "disabled" {
 		return problem("handling_blocked", "对象的上次处置尚待核对。")
 	}
@@ -378,16 +357,18 @@ func (en *Engine) scopeAdmissionLocked(r *Rule, m *scopeMatch, t Target, targets
 		}
 		return problem("snapshot_unavailable", "无法读取 CPA 当前凭证状态，旧处置记录已保留。")
 	}
-	if needsScopeSnapshot(r, t) {
-		// A verified missing model on an enabled object is a catalog check,
-		// independent of support for sending the requested upstream payload.
+	// A verified missing model on an enabled object is a catalog check,
+	// independent of support for sending the requested upstream payload.
+	if t.IsProvider {
 		missing := firstMissingModel(t, r.Models)
-		if t.IsProvider && disabledObject(t) && missing != "" {
+		if disabledObject(t) && missing != "" {
 			return &ScopeSkipDetail{Code: "provider_probe_unavailable", Model: missing, Reason: "停用路由的配置映射中没有所选模型，无法定向探测。"}
 		}
-		if reason := providerPlanProbeReason(t, r.Models, r.Parameters); reason != "" && (disabledObject(t) || missing == "") {
+		if reason := providerPlanProbeReason(t, r.Models); reason != "" && (disabledObject(t) || missing == "") {
 			return problem("provider_probe_unavailable", reason)
 		}
+	}
+	if needsScopeSnapshot(r, t) {
 		if p.err != nil {
 			var e *scopeRejection
 			if errors.As(p.err, &e) {

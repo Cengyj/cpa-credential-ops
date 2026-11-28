@@ -16,7 +16,16 @@ const (
 )
 
 func objectType(t Target) string {
-	if contains(t.Reasons, "unverified_inventory_entry") || t.ObjectType == objectUnknown {
+	if contains(t.Reasons, "unverified_inventory_entry") {
+		return objectUnknown
+	}
+	switch t.ObjectType {
+	case "", objectOAuth, objectProvider:
+	default:
+		return objectUnknown
+	}
+	if t.IsProvider && t.ObjectType == objectOAuth ||
+		!t.IsProvider && (t.ObjectType == objectProvider || t.Type == "config_api_key" || t.ProviderFamily != "") {
 		return objectUnknown
 	}
 	if t.IsProvider {
@@ -69,27 +78,13 @@ func selectRuleObjects(in *Rule, old *Rule) error {
 		in.Provider == old.Provider && in.TargetAuthIndex == old.TargetAuthIndex {
 		in.TargetObjectType = old.TargetObjectType
 	}
-	if old != nil && in.AuthorizedGroups == nil {
-		in.AuthorizedGroups = slices.Clone(old.AuthorizedGroups)
-	}
-	if len(in.AuthorizedGroups) > 128 {
-		return fmt.Errorf("invalid_request: too many authorized provider groups")
-	}
-	in.AuthorizedGroups = slices.Clone(in.AuthorizedGroups)
-	slices.Sort(in.AuthorizedGroups)
-	for i, group := range in.AuthorizedGroups {
-		if group == "" || len(group) > 512 || i > 0 && in.AuthorizedGroups[i-1] == group {
-			return fmt.Errorf("invalid_request: invalid or duplicate provider group")
-		}
-	}
+	// Deprecated input from older clients has no effect on route handling.
+	in.AuthorizedGroups = nil
 	if in.TargetGroup != "" && (in.TargetScope != "single" || in.AuthID != "" || in.Provider != "" || len(in.TargetGroup) > 512) {
 		return fmt.Errorf("invalid_request: 指定配置组与单路由绑定不能同时设置")
 	}
-	if (in.TargetGroup != "" || len(in.AuthorizedGroups) != 0) && !contains(kinds, objectProvider) {
-		return fmt.Errorf("invalid_request: 配置组选项需要勾选 AI 提供商")
-	}
-	if in.LegacyProviderObservation && len(in.AuthorizedGroups) > 0 {
-		return fmt.Errorf("invalid_request: 明确采用当前规则范围后才能授权整组启停")
+	if in.TargetGroup != "" && !contains(kinds, objectProvider) {
+		return fmt.Errorf("invalid_request: 配置组选项需要勾选 Codex AI 供应商")
 	}
 	if in.LegacyScope && (!slices.Equal(kinds, old.ObjectTypes) || in.TargetScope != old.TargetScope || in.AuthID != old.AuthID || in.TargetGroup != old.TargetGroup) {
 		return fmt.Errorf("invalid_request: 请确认采用当前规则的检测范围")
@@ -193,51 +188,35 @@ func (en *Engine) previousProviderSetting() (bool, error) {
 	return cfg.IncludeProviderTargets, nil
 }
 
-func listedGroup(targets []Target, id string, wholeGroupWrite bool) bool {
+func listedGroup(targets []Target, id string) bool {
+	found := false
 	for _, t := range targets {
-		if t.IsProvider && t.ProviderGroupID == id && (!wholeGroupWrite || t.ProviderDisableUnit == "group") && !t.identityConflict && !contains(t.Reasons, "provider_route_unverified") {
-			return true
+		if t.ProviderGroupID != id {
+			continue
 		}
+		if !t.IsProvider || providerBindingProblem(t) != nil {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
 
 func validateRuleGroups(r, old *Rule, targets []Target) error {
-	if r.TargetGroup != "" && (old == nil || old.TargetGroup != r.TargetGroup) && !listedGroup(targets, r.TargetGroup, false) {
-		return fmt.Errorf("invalid_request: 无法核实指定的提供商配置组")
+	if r.TargetGroup != "" && (old == nil || old.TargetGroup != r.TargetGroup) && !listedGroup(targets, r.TargetGroup) {
+		return fmt.Errorf("invalid_request: 无法核实指定的 Codex AI 供应商配置组")
 	}
-	for _, id := range r.AuthorizedGroups {
-		if (old == nil || !contains(old.AuthorizedGroups, id)) && !listedGroup(targets, id, true) {
-			return fmt.Errorf("invalid_request: 无法核实已授权启停的提供商配置组")
-		}
-	}
+
 	return nil
 }
 
 func disabledObject(t Target) bool { return t.ManualDisabled || t.RuntimeStatus == "disabled" }
 
 func (r *Rule) acceptsSubject(t Target) bool {
+	if t.IsProvider && (t.Provider != "codex" || t.ProviderFamily != "" && t.ProviderFamily != "codex") {
+		return false
+	}
 	return contains(ruleTypes(r), objectType(t))
-}
-
-func (r *Rule) holdsGroup(t Target) bool {
-	return t.IsProvider && t.ProviderDisableUnit == "group" && contains(r.AuthorizedGroups, t.ProviderGroupID)
-}
-
-func selectedGroup(r *Rule, targets []Target) string {
-	if r.TargetGroup != "" {
-		return r.TargetGroup
-	}
-	if r.AuthID == "" {
-		return ""
-	}
-	for _, t := range targets {
-		if t.AuthID == r.AuthID && t.Provider == r.Provider && (r.TargetAuthIndex == "" || t.AuthIndex == r.TargetAuthIndex) &&
-			!r.boundOriginChanged(t.AuthID, objectType(t)) && r.holdsGroup(t) && providerBindingProblem(t) == nil {
-			return t.ProviderGroupID
-		}
-	}
-	return ""
 }
 
 func selectedIdentity(r *Rule, t Target, group string) bool {
@@ -250,27 +229,14 @@ func selectedIdentity(r *Rule, t Target, group string) bool {
 	return r.AuthID != "" && r.AuthID == t.AuthID
 }
 
-func (r *Rule) expandedProviderPeer(id string) bool {
-	return r != nil && !dynamicScope(r.TargetScope) && r.TargetGroup == "" && r.AuthID != "" && r.AuthID != id
-}
-
-// Matching the pinned member alone does not prove an expanded route remains
-// in scope. Resolve its original binding again using the same current directory.
-func (r *Rule) subjectBindingProblem(t Target, targets []Target) *scopeRejection {
+func (r *Rule) subjectBindingProblem(t Target) *scopeRejection {
 	if r.boundOriginChanged(t.AuthID, objectType(t)) {
 		return boundOriginRejection()
 	}
 	if r.AuthID == t.AuthID && (t.Provider != r.Provider || r.TargetAuthIndex != "" && t.AuthIndex != r.TargetAuthIndex) {
 		return rejectScope("blocked: bound route has changed", "identity_conflict", "已绑定对象的提供方或路由索引发生变化。")
 	}
-	group := r.TargetGroup
-	if r.expandedProviderPeer(t.AuthID) {
-		group = selectedGroup(r, targets)
-		if group == "" {
-			return rejectScope("blocked: bound provider route no longer identifies the authorized group", "group_members_changed", "无法通过规则绑定的原路由核实当前配置组。")
-		}
-	}
-	if group != "" && (!t.IsProvider || t.ProviderGroupID != group) {
+	if r.TargetGroup != "" && (!t.IsProvider || t.ProviderGroupID != r.TargetGroup) {
 		return rejectScope("blocked: provider left the selected group", "group_members_changed", "本轮对象已不在规则绑定的提供商配置组。")
 	}
 	return nil
@@ -284,7 +250,7 @@ func providerRuleProblem(rule *Rule, t Target, models []string, subject bool) *s
 		return nil
 	}
 	if (subject || rule.LegacyScope) && !contains(ruleTypes(rule), objectProvider) {
-		return rejectScope("blocked: provider targets are excluded by this rule", "provider_targets_excluded", "本条规则未选择 AI 提供商。")
+		return rejectScope("blocked: provider targets are excluded by this rule", "provider_targets_excluded", "本条规则未选择 Codex AI 供应商。")
 	}
 	if !subject || rule.LegacyScope {
 		return providerRouteProblem(t, models)
@@ -305,8 +271,8 @@ func providerBindingProblem(t Target) *scopeRejection {
 	if t.AuthID == "" || t.AuthIndex == "" || t.Provider == "" {
 		return rejectScope("blocked: unverified provider", "provider_unavailable", "CPA 返回的提供商路由标识或密钥索引不完整。")
 	}
-	if contains(t.Reasons, "provider_route_unverified") {
-		return rejectScope("blocked: unverified provider", "provider_route_unverified", "本轮未能匹配到身份和索引一致的 CPA 提供商配置路由。")
+	if !t.IsProvider || objectType(t) != objectProvider || t.Provider != "codex" || t.ProviderFamily != "codex" || contains(t.Reasons, "provider_route_unverified") {
+		return rejectScope("blocked: unverified provider", "provider_route_unverified", "本轮未能核实身份和索引一致的 Codex AI 供应商配置路由。")
 	}
 	return nil
 }
@@ -319,7 +285,7 @@ func (en *Engine) checkRuleProvidersLocked(r *Rule, c RunConfig, targets []Targe
 		}
 		subject := t.AuthID == c.AuthID
 		if subject {
-			if problem := r.subjectBindingProblem(t, targets); problem != nil {
+			if problem := r.subjectBindingProblem(t); problem != nil {
 				return problem
 			}
 		}

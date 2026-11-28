@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -22,6 +23,8 @@ var errBatchMissing = errors.New("not_found")
 // Only display-safe progress and the current write intent cross a restart.
 // The source document, converted credentials and SDK context stay in memory.
 type batchReceipt struct {
+	StartedAt       *time.Time          `json:"started_at,omitempty"`
+	UpdatedAt       *time.Time          `json:"updated_at,omitempty"`
 	CancelRequested bool                `json:"cancel_requested,omitempty"`
 	CommitID        string              `json:"-"`
 	ID              string              `json:"id,omitempty"`

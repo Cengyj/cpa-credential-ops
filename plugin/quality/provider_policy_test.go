@@ -13,6 +13,7 @@ import (
 func policyProvider() Target {
 	t := scopedTarget("provider-one", "a", "b")
 	t.IsProvider, t.Type, t.RuntimeStatus = true, "config_api_key", "registered"
+	t.Provider, t.ProviderFamily = "codex", "codex"
 	return t
 }
 
@@ -123,7 +124,7 @@ func TestConfiguredProviderFixedRuleDependenciesAndManualSelection(t *testing.T)
 	withJudge := fixed
 	withJudge.Name = "judge"
 	withJudge.ObjectTypes = []string{objectOAuth}
-	withJudge.AuthID = account.AuthID
+	withJudge.AuthID, withJudge.Provider = account.AuthID, account.Provider
 	withJudge.Judge = Judge{Mode: "llm", AuthID: provider.AuthID, Provider: provider.Provider, Model: "a"}
 	judgeRule, err := en.SaveRule(ctx, withJudge, false)
 	if err != nil {
@@ -158,6 +159,40 @@ func TestConfiguredProviderFixedRuleDependenciesAndManualSelection(t *testing.T)
 	for _, id := range pending[1:] {
 		if en.runs[id].Status != "queued" {
 			t.Fatal("editing one rule stopped another rule", id)
+		}
+	}
+}
+
+func TestMixedRuleBindsControlAndJudgeToTheirOwnCodexRoutes(t *testing.T) {
+	en, base, _ := manualOnlyFixture(t)
+	file := scopedTarget("subject.json", "a")
+	file.ObjectType, file.Provider, file.ComparisonIdentity = objectOAuth, "codex", "subject-account"
+	control, judge := policyProvider(), policyProvider()
+	control.AuthID, control.AuthIndex, control.ComparisonIdentity = "codex-control", "control-index", "control-account"
+	judge.AuthID, judge.AuthIndex, judge.ComparisonIdentity = "codex-judge", "judge-index", "judge-account"
+	base.targets = []Target{file, control, judge}
+	host := &recordingWorkflowHost{manualOnlyHost: base}
+	en.host = host
+	config := RunConfig{AuthID: file.AuthID, Provider: file.Provider, ControlAuthID: control.AuthID, ControlProvider: control.Provider,
+		Judge: Judge{Mode: "llm", AuthID: judge.AuthID, Provider: judge.Provider, Model: "a"}, Models: []string{"a"}, Samples: 1, QuestionID: "logic-boxes"}
+	rule, err := en.SaveRule(t.Context(), Rule{RunConfig: config, Name: "mixed roles", ObjectTypes: []string{objectOAuth, objectProvider}, Enabled: true, Action: "observe_only"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := en.dispatchRule(t.Context(), rule.ID, rule.Revision, false)
+	if err != nil || receipt.Count != 1 {
+		t.Fatal("expected one bound plan", receipt, err)
+	}
+	en.executeTask(en.nextRunnableLocked())
+	want := []Target{control, judge, file, judge}
+	if len(host.calls) != len(want) {
+		t.Fatal("missing subject, control or judge call", len(host.calls))
+	}
+	for i, target := range want {
+		got := host.calls[i]
+		if got.AuthID != target.AuthID || got.AuthIndex != target.AuthIndex || got.ObjectType != objectType(target) ||
+			got.Provider != target.Provider || got.ManagedProbe != nil || got.Judge != (target.AuthID == judge.AuthID) {
+			t.Fatalf("call %d used a different role's binding: %+v", i, got)
 		}
 	}
 }
