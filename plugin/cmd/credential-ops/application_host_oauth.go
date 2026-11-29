@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"path/filepath"
 
-	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-const accountCapabilitiesPath = "/v0/management/plugins/model-quality/login/capabilities"
+const accountCapabilitiesPath = "/v0/management/plugins/credential-ops/login/capabilities"
 
 type hostOAuthApplication struct {
 	*quality.Engine

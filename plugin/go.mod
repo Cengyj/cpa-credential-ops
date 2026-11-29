@@ -1,4 +1,4 @@
-module github.com/cliproxyapi-plugins/model-quality
+module github.com/Cengyj/cpa-credential-ops/plugin
 
 go 1.26.10
 

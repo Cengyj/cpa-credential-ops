@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	bolt "go.etcd.io/bbolt"
 )

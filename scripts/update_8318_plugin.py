@@ -12,17 +12,18 @@ import time
 from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 from host_8318_baseline import inspect_running_container, load_baseline, verify_package
+from release_support import require_existing_plugin_identity
 
 root = Path(__file__).resolve().parents[1]
 data = Path.home()/'Library/Application Support/CLIProxyAPI/8.1.4-docker/data'
 backups = Path.home()/'.local/share/cpa-quality-backups'
 container_name = 'cpa-814-local-cpa-1'
-asset_base = '/v0/resource/plugins/model-quality/'
-plugin = data/'plugins/model-quality.so'
-runtime = Path('plugin-data/model-quality/login-runtime')
+asset_base = '/v0/resource/plugins/credential-ops/'
+plugin = data/'plugins/credential-ops.so'
+runtime = Path('plugin-data/credential-ops/login-runtime')
 previous_plugin_sha256 = None
-quality_db = Path('plugin-data/model-quality/quality.db')
-account_db = Path('plugin-data/model-quality/accounts/credential-login.db')
+quality_db = Path('plugin-data/credential-ops/quality.db')
+account_db = Path('plugin-data/credential-ops/accounts/credential-login.db')
 private_paths = ()
 opener=build_opener(ProxyHandler({}))
 maintenance_window_seconds = 45
@@ -77,7 +78,7 @@ def get(path, tag=None):
         return stream.status,stream.headers,stream.read()
 
 def atomic_install(source, expected_digest):
-    fd,tmp=tempfile.mkstemp(prefix='.model-quality-updating-',dir=plugin.parent)
+    fd,tmp=tempfile.mkstemp(prefix='.credential-ops-updating-',dir=plugin.parent)
     temporary=Path(tmp)
     try:
         with os.fdopen(fd,'wb') as target, source.open('rb') as original:
@@ -181,7 +182,7 @@ def verify_loaded(expected, host_version, old_assets=None):
             require(status==200 and hashlib.sha256(updated).hexdigest()==digest,'old resource ETag still matches changed content')
         assets[name]=digest
     require(get('/management.html')[0]==200,'CPA management panel unavailable')
-    status,headers,_=get('/v0/management/plugins/model-quality/targets')
+    status,headers,_=get('/v0/management/plugins/credential-ops/targets')
     require(status==401 and headers.get('X-CPA-Version')==host_version,'unexpected CPA version or anonymous plugin status')
     return assets
 
@@ -207,6 +208,7 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
            current, image_id, inspectors, inspector_evidence):
     global previous_plugin_sha256, private_paths
     preflight, comparison = inspectors['background'], inspectors['upgrade_store']
+    require_existing_plugin_identity(plugin, data / 'plugin-data/credential-ops')
     require(json.loads(tool(str(preflight), '--verify-8318-config', str(data/'config.yaml')))['verified'], 'configured paths changed')
     require(not output.exists(), 'deployment report already exists')
     container=current['Id']
@@ -219,8 +221,8 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
     require(not backups.is_symlink() and backups.is_dir() and backups.stat().st_mode&0o077==0,'private backup parent missing')
     require(not plugin.is_symlink(), 'plugin must be a regular file')
     previous_plugin_sha256 = sha(plugin)
-    candidate=package/'model-quality.so'
-    require(sha(candidate)==manifest['checksums']['model-quality.so'],'candidate plugin checksum mismatch')
+    candidate=package/'credential-ops.so'
+    require(sha(candidate)==manifest['checksums']['credential-ops.so'],'candidate plugin checksum mismatch')
     old_assets={}
     for name in manifest['ui_source_sha256']:
         status,headers,body=get(asset_base+name)
@@ -235,6 +237,7 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
     report={}
     try:
         tool('docker','stop','--time','12',container)
+        require_existing_plugin_identity(plugin, data / 'plugin-data/credential-ops')
         snapshots={entry:files(data/entry) for entry in private_paths}
         for entry in private_paths:
             src,dst=data/entry,backup/entry
@@ -244,10 +247,10 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
                 shutil.copy2(src,dst)
             require(files(dst)==snapshots[entry],'stopped-instance backup checksum mismatch')
         (backup/'inventory.json').write_text(json.dumps(snapshots,indent=2)+'\n')
-        require(sha(backup/'plugins/model-quality.so')==previous_plugin_sha256,'old plugin changed between preflight and cold backup')
+        require(sha(backup/'plugins/credential-ops.so')==previous_plugin_sha256,'old plugin changed between preflight and cold backup')
         ready=preflight_report(backup, preflight)
         require_idle(ready, allow_scheduled_maintenance)
-        atomic_install(candidate,manifest['checksums']['model-quality.so'])
+        atomic_install(candidate,manifest['checksums']['credential-ops.so'])
         deployed=True
         tool('docker','start',container)
         assets=verify_loaded(manifest['ui_source_sha256'],baseline['host_version'],old_assets)
@@ -266,7 +269,7 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
             for section in ('auth','plugin-data'):
                 before,after=snapshots[section],files(data/section)
                 changed=[path for path in sorted(set(after)|set(before)) if after.get(path)!=before.get(path)]
-                runtime_prefix='model-quality/login-runtime/'
+                runtime_prefix='credential-ops/login-runtime/'
                 changed=[path for path in changed if not (section=='plugin-data' and path.startswith(runtime_prefix) and path[len(runtime_prefix):] in added_runtime)]
                 require(all(path in before and path in after and path.endswith('.db') for path in changed),
                         'a protected non-database file changed during startup')
@@ -295,7 +298,7 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
     except BaseException:
         if deployed:
             tool('docker','stop','--time','12',container)
-            atomic_install(backup/'plugins/model-quality.so',previous_plugin_sha256)
+            atomic_install(backup/'plugins/credential-ops.so',previous_plugin_sha256)
         status=json.loads(tool('docker','inspect',container))[0]['State']
         if not status['Running']:
             tool('docker','start',container)

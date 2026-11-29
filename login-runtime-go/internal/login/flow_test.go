@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
 	json "github.com/MoeForge/moego/json"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
 )
 
 func TestMain(m *testing.M) {

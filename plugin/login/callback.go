@@ -4,8 +4,8 @@ import (
 	"net/url"
 	"strconv"
 
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 	"github.com/MoeForge/moego/ojson"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
 )
 
 func validateCallback(raw, state string) (string, error) {

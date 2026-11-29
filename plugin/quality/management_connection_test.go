@@ -30,7 +30,7 @@ func editConnection(t *testing.T, m *ManagementClient, method, key, mode string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m.handleConnection(t.Context(), pluginapi.ManagementRequest{Path: "/v0/management/plugins/model-quality/connection", Method: method, Headers: http.Header{"Authorization": {"Bearer " + key}}, Body: raw})
+	return m.handleConnection(t.Context(), pluginapi.ManagementRequest{Path: "/v0/management/plugins/credential-ops/connection", Method: method, Headers: http.Header{"Authorization": {"Bearer " + key}}, Body: raw})
 }
 
 func TestConnectionConfigureOnlyOnceAndDurableClear(t *testing.T) {
@@ -563,7 +563,7 @@ func TestConfigurationBanReturnsSafeRetryAfterAndNoSavedCandidate(t *testing.T) 
 	m.Start(dir, "")
 	defer m.Close()
 	en := &Engine{host: &NativeHost{Management: m}}
-	req := pluginapi.ManagementRequest{Method: "PUT", Path: "/v0/management/plugins/model-quality/connection", Headers: http.Header{"Authorization": {"Bearer fake-banned-canary"}}, Body: []byte(fmt.Sprintf(`{"revision":%d,"mode":"configure"}`, m.snapshot().Revision))}
+	req := pluginapi.ManagementRequest{Method: "PUT", Path: "/v0/management/plugins/credential-ops/connection", Headers: http.Header{"Authorization": {"Bearer fake-banned-canary"}}, Body: []byte(fmt.Sprintf(`{"revision":%d,"mode":"configure"}`, m.snapshot().Revision))}
 	response := en.Handle(t.Context(), req)
 	if response.StatusCode != 503 || response.Headers.Get("Retry-After") != "1081" || !bytes.Contains(response.Body, []byte("management_temporarily_banned")) || bytes.Contains(response.Body, []byte("fake-banned-canary")) {
 		t.Fatal(response.StatusCode, response.Headers, string(response.Body))

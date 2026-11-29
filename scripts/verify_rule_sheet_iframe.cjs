@@ -12,8 +12,8 @@ const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const origin = 'http://127.0.0.1:8317';
-const panel = origin + '/management.html#/plugin-pages/model-quality/0';
-const prefix = '/v0/resource/plugins/model-quality/';
+const panel = origin + '/management.html#/plugin-pages/credential-ops/0';
+const prefix = '/v0/resource/plugins/credential-ops/';
 const preview = process.argv.includes('--preview');
 const release = fs.realpathSync(process.argv[2]);
 const capture = preview ? 'candidate' : 'installed';
@@ -34,7 +34,7 @@ async function main() {
     let fixtureReads = 0, detailReads = 0; const writes = [], checks = [], manual_checks = [], account_checks = [], served = {};
     await context.route('**/*', async route => {
       const req = route.request(), u = new URL(req.url());
-      if (u.origin === origin && u.pathname === '/v0/management/plugins/model-quality/rules/scope-preview' && req.method() === 'POST') {
+      if (u.origin === origin && u.pathname === '/v0/management/plugins/credential-ops/rules/scope-preview' && req.method() === 'POST') {
         assert.equal(req.headers().authorization, 'Bearer ' + fixture.management_key);
         return route.fulfill({json:{verified:true,candidates:{oauth:0,provider:0},count:0,skipped:0,recovery_count:0}});
       }
@@ -47,7 +47,7 @@ async function main() {
         served[u.pathname.slice(prefix.length)] = createHash('sha256').update(body).digest('hex');
         return route.fulfill({status:result.status,contentType:result.headers.get('content-type'),body});
       }
-      if (u.pathname.startsWith('/v0/management/plugins/model-quality/')) {
+      if (u.pathname.startsWith('/v0/management/plugins/credential-ops/')) {
         if (u.pathname.endsWith('/accounts/detail')) detailReads++;
         if (req.headers().authorization !== 'Bearer ' + fixture.management_key) return route.abort();
         const result = await fetch(local.origin + u.pathname + u.search, { headers: { authorization: 'Bearer ' + fixture.management_key }, redirect: 'error' });
@@ -62,9 +62,9 @@ async function main() {
     const remember = page.getByRole('checkbox').first(); if (await remember.isVisible()) await remember.uncheck();
     const submit = page.locator('button[type=submit]').first();
     if (await submit.isVisible()) await submit.click(); else await page.getByRole('button', { name: /^(登\s*录|Sign In|Login|Connect)$/i }).click();
-    await page.locator('.main-header, a[href="#/plugin-pages/model-quality/0"], iframe[src*="model-quality"]').first().waitFor({ state: 'attached' });
-    if (page.url() !== panel) await page.locator('a[href="#/plugin-pages/model-quality/0"]').first().click();
-    const iframe = page.locator('iframe[src*="model-quality"]').first(); await iframe.waitFor();
+    await page.locator('.main-header, a[href="#/plugin-pages/credential-ops/0"], iframe[src*="credential-ops"]').first().waitFor({ state: 'attached' });
+    if (page.url() !== panel) await page.locator('a[href="#/plugin-pages/credential-ops/0"]').first().click();
+    const iframe = page.locator('iframe[src*="credential-ops"]').first(); await iframe.waitFor();
     const frame = await (await iframe.elementHandle()).contentFrame();
     assert.equal(new URL(frame.url()).pathname, prefix + 'index.html');
     assert.equal(JSON.parse(await frame.locator('#build-info').textContent()).ui_version, ui_version);
@@ -88,7 +88,7 @@ async function main() {
       const back = frame.getByRole('button',{name:'关闭规则编辑器'});
       async function visibleInHost(control, label) {
         const rect = await control.boundingBox(); assert(rect, label);
-        const clear = await page.evaluate(({x,y,width,height}) => [2,width/2,width-2].every(dx => document.elementFromPoint(x+dx,y+height/2)?.matches('iframe[src*="model-quality"]')),rect);
+        const clear = await page.evaluate(({x,y,width,height}) => [2,width/2,width-2].every(dx => document.elementFromPoint(x+dx,y+height/2)?.matches('iframe[src*="credential-ops"]')),rect);
         if(!clear) { await page.screenshot({path:path.join(release,`${capture}-obscured-${width}.png`)}); console.log(JSON.stringify({width,label,rect,geometry:await editor.evaluate(n=>Object.fromEntries([n,n.querySelector('form'),n.querySelector('.rule-masthead'),n.querySelector('.rule-form-scroll'),n.querySelector('.editor-footer')].map((e,i)=>[i,{rect:e.getBoundingClientRect().toJSON(),scroll:e.scrollTop,scrollHeight:e.scrollHeight,clientHeight:e.clientHeight,margin:getComputedStyle(e).margin}]))),hit:await page.evaluate(({x,y,width,height})=>[2,width/2,width-2].map(dx=>{const n=document.elementFromPoint(x+dx,y+height/2);return n?{tag:n.tagName,class:n.className}:null;}),rect)})); }
         assert(clear, `CPA toolbar or viewport obscures ${label}`);
       }
@@ -199,7 +199,7 @@ async function main() {
         account_checks.push({...await checkAccountSurface(dialog),host_width:width,host_height:height});
         for(const control of [dialog.locator('.account-surface-heading button'),dialog.locator('.account-surface-footer button').last()]) {
           const rect=await control.boundingBox();
-          assert(await page.evaluate(({x,y,width,height})=>document.elementFromPoint(x+width/2,y+height/2)?.matches('iframe[src*="model-quality"]'),rect),'Account dialog controls must be reachable through the CPA shell');
+          assert(await page.evaluate(({x,y,width,height})=>document.elementFromPoint(x+width/2,y+height/2)?.matches('iframe[src*="credential-ops"]'),rect),'Account dialog controls must be reachable through the CPA shell');
         }
         await page.screenshot({path:path.join(release,`${capture}-account-${surface}-${width}.png`)});
         await dialog.locator('.account-surface-heading button').click();
@@ -213,7 +213,7 @@ async function main() {
       const profile=frame.locator('#account-editor-dialog');
       account_checks.push({...await checkAccountSurface(profile),host_width:width,host_height:height});
       for(const control of [profile.locator('#account-editor-close'),profile.locator('#account-editor-save')]){
-        const rect=await control.boundingBox();assert(await page.evaluate(({x,y,width,height})=>document.elementFromPoint(x+width/2,y+height/2)?.matches('iframe[src*="model-quality"]'),rect),'Profile controls must be reachable through CPA');
+        const rect=await control.boundingBox();assert(await page.evaluate(({x,y,width,height})=>document.elementFromPoint(x+width/2,y+height/2)?.matches('iframe[src*="credential-ops"]'),rect),'Profile controls must be reachable through CPA');
       }
       await page.screenshot({path:path.join(release,`${capture}-account-profile-${width}.png`)});
       await profile.locator('#account-editor-close').click();

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
 )
 
 func TestMain(m *testing.M) {
@@ -41,7 +41,7 @@ func ownerSupervisorFixture(inputPath, readyPath string) int {
 	defer writer.Close()
 	command := exec.Command(os.Args[0], "--owner-runtime-fixture", inputPath, readyPath)
 	command.ExtraFiles = []*os.File{reader}
-	command.Env = append(os.Environ(), "MQ_LOGIN_OWNER_FD=3")
+	command.Env = append(os.Environ(), "CREDENTIAL_OPS_LOGIN_OWNER_FD=3")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err = command.Start(); err != nil {
 		return 1
@@ -54,7 +54,7 @@ func ownerSupervisorFixture(inputPath, readyPath string) int {
 }
 
 func ownerRuntimeFixture(inputPath, readyPath string) int {
-	ctx, closeOwner, err := ownerContext(context.Background(), os.Getenv("MQ_LOGIN_OWNER_FD"))
+	ctx, closeOwner, err := ownerContext(context.Background(), os.Getenv("CREDENTIAL_OPS_LOGIN_OWNER_FD"))
 	if err != nil {
 		return 1
 	}

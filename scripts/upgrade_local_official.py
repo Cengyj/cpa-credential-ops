@@ -107,6 +107,7 @@ def compare(before, after):
 
 
 def main():
+    raise RuntimeError('This historical account migration is retired; current plugin updates require an existing credential-ops installation')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--converter", required=True, type=Path)
     args = parser.parse_args()
@@ -117,7 +118,7 @@ def main():
     require(not (EVIDENCE / "deployment.json").exists(), "this upgrade already has a deployment record")
     manifest = json.loads((DIST / "build-manifest.json").read_text())
     require(manifest["plugin_version"] == "0.14.0", "unexpected plugin release")
-    require(digest(DIST / "model-quality.dylib") == manifest["library_sha256"], "plugin does not match tested package")
+    require(digest(DIST / "credential-ops.dylib") == manifest["library_sha256"], "plugin does not match tested package")
     native_report = json.loads((ROOT / "artifacts/login-oneclick-0.14.0/official-install/report.json").read_text())
     require(native_report["status"] == "passed" and native_report["archive"]["library_sha256"] == manifest["library_sha256"], "package has no matching official installation verification")
     require(digest(DIST / "cli-proxy-api-official") == native_report["binary_sha256_after"], "official host checksum mismatch")
@@ -141,7 +142,7 @@ def main():
         stopped = True
         # Copy the small mutable data first. The large legacy helper directory
         # is moved intact into the same stopped-instance backup afterwards.
-        mutable = ["config.yaml", "access-info.json", "LOGIN_CN.txt", "kv.db", "local.cpa.model-quality.plist", "launch-mode", "deployment.json", "deployment-checks.json", "bin/cli-proxy-api", "plugins/model-quality.dylib"]
+        mutable = ["config.yaml", "access-info.json", "LOGIN_CN.txt", "kv.db", "local.cpa.credential-ops.plist", "launch-mode", "deployment.json", "deployment-checks.json", "bin/cli-proxy-api", "plugins/credential-ops.dylib"]
         for relative in mutable:
             source = SITE / relative
             if source.is_file():
@@ -165,7 +166,7 @@ def main():
         require(conversion["account_bindings_converted"] == before["accounts"]["bound_count"], "conversion did not preserve every account binding")
         require(digest(backup / "auths/.credential-login/credential-login.db") == database_digest, "conversion modified the legacy source database")
         install(DIST / "cli-proxy-api-official", SITE / "bin/cli-proxy-api")
-        install(DIST / "model-quality.dylib", SITE / "plugins/model-quality.dylib")
+        install(DIST / "credential-ops.dylib", SITE / "plugins/credential-ops.dylib")
         run(["sh", CONTROL, "start"])
         run([sys.executable, CHECKER, "--phase", "after", "--output", EVIDENCE / "after.json"])
         after = json.loads((EVIDENCE / "after.json").read_text())
@@ -195,7 +196,7 @@ def main():
                         if previous.is_file():
                             install(previous, source, previous.stat().st_mode & 0o777)
                     install(backup / "bin/cli-proxy-api", SITE / "bin/cli-proxy-api")
-                    install(backup / "plugins/model-quality.dylib", SITE / "plugins/model-quality.dylib")
+                    install(backup / "plugins/credential-ops.dylib", SITE / "plugins/credential-ops.dylib")
                     os.rename(SITE / "plugin-data", backup / "failed-plugin-data")
                     shutil.copytree(backup / "plugin-data", SITE / "plugin-data", symlinks=True)
                 if moved_login:

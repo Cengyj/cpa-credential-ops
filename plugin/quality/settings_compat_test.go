@@ -75,7 +75,7 @@ func TestRetiredLimitsNeverEnterSettingsOrOverwriteRollbackValues(t *testing.T) 
 			checkDisk()
 			request := func(method string, raw []byte) {
 				t.Helper()
-				reply := en.Handle(t.Context(), pluginapi.ManagementRequest{Method: method, Path: "/v0/management/plugins/model-quality/settings", Body: raw})
+				reply := en.Handle(t.Context(), pluginapi.ManagementRequest{Method: method, Path: "/v0/management/plugins/credential-ops/settings", Body: raw})
 				if reply.StatusCode != 200 || bytes.Contains(reply.Body, []byte("daily_call")) || bytes.Contains(reply.Body, []byte(`"max_samples"`)) || bytes.Contains(reply.Body, []byte("daily_tokens")) {
 					t.Fatalf("unexpected settings response %d %s", reply.StatusCode, reply.Body)
 				}

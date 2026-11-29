@@ -19,7 +19,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Shanghai' });
     page.setDefaultTimeout(7500);
     await page.clock.install();
-    const prefix = '/v0/management/plugins/model-quality', reads = [], writes = [], errors = [];
+    const prefix = '/v0/management/plugins/credential-ops', reads = [], writes = [], errors = [];
     const rule = { id: 'live-rule', name: '动态范围', target_scope: 'all_enabled', object_types: ['oauth'], enabled: true,
       timer_active: true, models: ['fixture-reasoner'], samples: 1, action: 'observe_only',
       last_scope_batch: 'batch-new', next_run_local: '2026-11-21T08:10:00+08:00',
@@ -61,7 +61,7 @@ async function main() {
       return route.continue();
     });
 
-    await page.goto(origin + '/management.html#/plugin-pages/model-quality/0');
+    await page.goto(origin + '/management.html#/plugin-pages/credential-ops/0');
     const view = page.frameLocator('#fixture-plugin'), el = selector => view.locator(selector);
     const query = () => reads.filter(url => url.startsWith('/runs?') && url.includes('source=scheduled_probe'));
     const tick = async ms => { await page.clock.fastForward(ms); await page.waitForTimeout(80); };

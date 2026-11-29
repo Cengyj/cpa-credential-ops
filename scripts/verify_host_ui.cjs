@@ -51,10 +51,10 @@ const check = text => report.checks.push(text);
     state = demo('start');
     assert(!state.host_url.endsWith(':8317'));
     report.host_url = state.host_url;
-    report.binary_sha256 = Object.fromEntries(['cli-proxy-api-quality', `model-quality.${process.platform === 'darwin' ? 'dylib' : 'so'}`].map(name => [`artifacts/${name}`, hash(fs.readFileSync(path.join(root, 'artifacts', name)))]));
+    report.binary_sha256 = Object.fromEntries(['cli-proxy-api-quality', `credential-ops.${process.platform === 'darwin' ? 'dylib' : 'so'}`].map(name => [`artifacts/${name}`, hash(fs.readFileSync(path.join(root, 'artifacts', name)))]));
     report.session_directory = path.relative(root, state.session_dir);
     const nativeHashes = {};
-    for (const name of names) nativeHashes[name] = hash(Buffer.from(await (await fetch(`${state.host_url}/v0/resource/plugins/model-quality/${name}`)).arrayBuffer()));
+    for (const name of names) nativeHashes[name] = hash(Buffer.from(await (await fetch(`${state.host_url}/v0/resource/plugins/credential-ops/${name}`)).arrayBuffer()));
     report.native_resource_sha256 = nativeHashes;
     if (!preview) assert.deepEqual(nativeHashes, sourceHashes, 'Native resources must match the current source');
     check(preview ? 'Development source override explicitly recorded' : 'All six actual native resource hashes equal current source');
@@ -72,7 +72,7 @@ const check = text => report.checks.push(text);
       }
       if (url.origin !== state.host_url) { await route.abort(); return; }
       if (url.pathname === '/management.html') { await route.fulfill({ contentType: 'text/html', body: fs.readFileSync(frontend) }); return; }
-      const name = names.find(name => url.pathname === `/v0/resource/plugins/model-quality/${name}`);
+      const name = names.find(name => url.pathname === `/v0/resource/plugins/credential-ops/${name}`);
       if (name && (variant === 'baseline' || preview)) {
         await route.fulfill({ contentType: mime(name), body: (variant === 'baseline' ? baseline : source)[name] }); return;
       }
@@ -143,7 +143,7 @@ const check = text => report.checks.push(text);
       report.screenshot_sha256[file] = hash(fs.readFileSync(target));
     };
     const connectPlugin = async frame => {
-      const saved = variant !== 'baseline' && await frame.evaluate(() => !!localStorage.getItem('model-quality:management-key:/v8/management/plugins/model-quality'));
+      const saved = variant !== 'baseline' && await frame.evaluate(() => !!localStorage.getItem('credential-ops:management-key:/v0/management/plugins/credential-ops'));
       if (!saved) {
         await frame.locator('#connection-open').focus();
         await frame.locator('#connection-open').press('Enter');
@@ -230,11 +230,11 @@ const check = text => report.checks.push(text);
       await setTheme(theme);
       await navigate('/plugins');
       await page.getByRole('heading', { name: '插件管理', exact: true }).waitFor();
-      await page.locator('main').getByText('model-quality', { exact: true }).first().waitFor();
+      await page.locator('main').getByText('credential-ops', { exact: true }).first().waitFor();
       await capture(`host-plugins-${theme}-1440x900.png`, { role: 'host-adjacent', theme, viewport: { width: 1440, height: 900 }, data: 'native fake-host plugin listing' });
     }
     await setTheme('light');
-    frame = await navigate('/plugin-pages/model-quality/0');
+    frame = await navigate('/plugin-pages/credential-ops/0');
     await frame.locator('html[data-theme-source="host"][data-theme="light"]').waitFor();
     assert.equal(await frame.locator('#theme-toggle').isVisible(), false);
     assert.equal(await frame.locator('body').evaluate(node => node.classList.contains('connected')), false);
@@ -432,7 +432,7 @@ const check = text => report.checks.push(text);
         await setTheme(theme);
         await navigate('/plugins');
         variant = 'baseline';
-        const oldFrame = await navigate('/plugin-pages/model-quality/0');
+        const oldFrame = await navigate('/plugin-pages/credential-ops/0');
         await connectPlugin(oldFrame);
         if (await oldFrame.locator('#theme-toggle').isVisible()) await oldFrame.locator('#theme-toggle').selectOption(theme);
         await oldFrame.locator('#samples').fill('2');
@@ -455,7 +455,7 @@ const check = text => report.checks.push(text);
         await capture(`before-configuration-${theme}-${width}x${height}.png`, { role: 'before-configuration', ui_version: baselineManifest.ui_version, theme, viewport: { width, height }, data: 'same native fake-host two-answer candy run; baseline configuration hides the current answers' });
         await navigate('/plugins');
         variant = 'current';
-        frame = await navigate('/plugin-pages/model-quality/0');
+        frame = await navigate('/plugin-pages/credential-ops/0');
         await connectPlugin(frame);
         await frame.locator('#samples').fill('2');
         await manualView(frame, 'history');
@@ -490,7 +490,7 @@ const check = text => report.checks.push(text);
       await zoomPage.getByRole('button', { name: '登录', exact: true }).click();
       await zoomPage.locator('.main-header').waitFor();
       await zoomPage.locator('.mobile-menu-btn').click();
-      await zoomPage.locator('a[href="#/plugin-pages/model-quality/0"]').click();
+      await zoomPage.locator('a[href="#/plugin-pages/credential-ops/0"]').click();
       await zoomPage.locator('iframe').waitFor();
       const zoomFrame = await zoomPage.locator('iframe').first().elementHandle().then(node => node.contentFrame());
       await zoomFrame.locator('#page-manual[data-view]').waitFor();

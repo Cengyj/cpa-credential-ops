@@ -7,9 +7,9 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/conversion"
 	json "github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
 )
 
 const (

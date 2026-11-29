@@ -23,7 +23,7 @@ function demoCommand(command) {
 }
 
 async function api(route, method = 'GET', body) {
-  const response = await fetch(`${demo.host_url}/v8/management/plugins/model-quality${route}`, {
+  const response = await fetch(`${demo.host_url}/v0/management/plugins/credential-ops${route}`, {
     method,
     headers: { Authorization: `Bearer ${demo.admin_key}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -56,7 +56,7 @@ async function finish(id) {
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   demo = demoCommand('start');
-  const unauthorized = await fetch(`${demo.host_url}/v8/management/plugins/model-quality/targets`);
+  const unauthorized = await fetch(`${demo.host_url}/v0/management/plugins/credential-ops/targets`);
   assert.equal(unauthorized.status, 401);
   checks.push('actual v8 management rejects unauthenticated targets');
   const resourceHashes = {};
@@ -101,7 +101,7 @@ async function finish(id) {
   await page.locator('#connection-form button[type=submit]').click();
   await page.waitForFunction(() => document.getElementById('connection-state').textContent === '已连接');
   assert.equal((await stats()).calls.length, initialCalls);
-  assert.deepEqual(await page.evaluate(() => ({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)) })), { local: { 'model-quality:management-key:/v8/management/plugins/model-quality': demo.admin_key }, session: {} }, 'Only the authenticated management key is saved in browser storage');
+  assert.deepEqual(await page.evaluate(() => ({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)) })), { local: { 'credential-ops:management-key:/v0/management/plugins/credential-ops': demo.admin_key }, session: {} }, 'Only the authenticated management key is saved in browser storage');
   checks.push('actual public shell and authenticated connection make no model calls');
   await page.locator('#target').selectOption(target.auth_id);
   assert.equal(await page.locator('#models').evaluate(node => node.tagName), 'SELECT');
@@ -302,7 +302,7 @@ async function finish(id) {
     idempotency_key: 'native-demo-paused-manual',
   };
   const expectBlocked = async (route, body) => {
-    const response = await fetch(`${demo.host_url}/v8/management/plugins/model-quality${route}`, {
+    const response = await fetch(`${demo.host_url}/v0/management/plugins/credential-ops${route}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${demo.admin_key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -389,11 +389,11 @@ async function finish(id) {
     result: 'passed',
     verified_at: new Date().toISOString(),
     source_sha256: Object.fromEntries(require('../plugin/ui/public_assets.json').map((name) => [name, require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'plugin/ui', name))).digest('hex')])),
-    binary_sha256: Object.fromEntries(['cli-proxy-api-quality', process.platform === 'darwin' ? 'model-quality.dylib' : 'model-quality.so'].map((name) => [name, require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'artifacts', name))).digest('hex')])),
+    binary_sha256: Object.fromEntries(['cli-proxy-api-quality', process.platform === 'darwin' ? 'credential-ops.dylib' : 'credential-ops.so'].map((name) => [name, require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'artifacts', name))).digest('hex')])),
     platform: `${process.platform}/${process.arch}`,
     browser: await browser.version(),
     host_binary: 'artifacts/cli-proxy-api-quality',
-    library: process.platform === 'darwin' ? 'artifacts/model-quality.dylib' : 'artifacts/model-quality.so',
+    library: process.platform === 'darwin' ? 'artifacts/credential-ops.dylib' : 'artifacts/credential-ops.so',
     session_dir: demo.session_dir,
     resource_sha256: resourceHashes,
     checks,

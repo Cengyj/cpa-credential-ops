@@ -14,7 +14,7 @@ async function main() {
   let browser;
   try {
     const [line] = await Promise.race([once(createInterface({input:host.stdout}),'line'),exited.then(() => { throw Error('Fixture exited'); })]);
-    const info = JSON.parse(line), base = new URL(info.url), prefix = '/v0/management/plugins/model-quality';
+    const info = JSON.parse(line), base = new URL(info.url), prefix = '/v0/management/plugins/credential-ops';
     assert.equal(base.hostname,'127.0.0.1'); assert.notEqual(base.port,'8317'); assert.equal(info.pid,host.pid);
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
     const page = await browser.newPage({viewport:{width:1360,height:900},reducedMotion:'reduce'});

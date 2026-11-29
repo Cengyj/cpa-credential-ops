@@ -31,8 +31,8 @@
 
 官方鉴权路径下新增：
 
-- `GET /v0/management/plugins/model-quality/tasks`
-- `GET /v0/management/plugins/model-quality/tasks/detail?ref=…`
+- `GET /v0/management/plugins/credential-ops/tasks`
+- `GET /v0/management/plugins/credential-ops/tasks/detail?ref=…`
 
 列表参数：`limit`（默认 30，上限 100）、`cursor`、`domain=quality|accounts`、`kind`、`source=manual|scheduled`、`state=active|attention|finished`、`object`、`q`。多值参数、未知参数及过长值返回 400。`kind` 使用明确字符串，例如 `manual_test`、`scheduled_probe`、`rule_dispatch`、`credential_action`、`login`、`security`、`inspection`、`conversion`。
 

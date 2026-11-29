@@ -14,7 +14,7 @@ import (
 func commercialOrphanedHandling(t *testing.T, en *Engine) []HandlingSummary {
 	t.Helper()
 	response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodGet,
-		Path: "/v0/management/plugins/model-quality/rules", Query: url.Values{"offset": {"100"}, "limit": {"1"}}})
+		Path: "/v0/management/plugins/credential-ops/rules", Query: url.Values{"offset": {"100"}, "limit": {"1"}}})
 	var body struct {
 		Orphaned []HandlingSummary `json:"orphaned_handling"`
 	}

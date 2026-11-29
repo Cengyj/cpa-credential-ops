@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/login"
 	json "github.com/MoeForge/moego/json"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/login"
 )
 
 const privateFixture = "PRIVATE_PASSWORD_COOKIE_TOTP_762394"

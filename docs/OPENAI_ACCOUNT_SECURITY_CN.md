@@ -56,7 +56,7 @@
 
 以下路由属于插件，由官方 CPA 的 management 鉴权保护；公共资源 GET 只提供静态页面。
 
-`POST /v0/management/plugins/model-quality/login/accounts/security`
+`POST /v0/management/plugins/credential-ops/login/accounts/security`
 
 ```json
 {
@@ -70,7 +70,7 @@
 
 `action` 仅允许 `reset_totp` 或 `logout_all`。独立退出操作使用 `logout_all_devices:false`。所有写请求都需唯一的 `Idempotency-Key`，重复提交同一意图返回同一任务，不重复发起操作。两个布尔字段均需明确给出。
 
-`POST /v0/management/plugins/model-quality/login/accounts/security/complete`
+`POST /v0/management/plugins/credential-ops/login/accounts/security/complete`
 
 ```json
 {

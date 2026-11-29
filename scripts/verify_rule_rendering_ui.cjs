@@ -7,7 +7,7 @@ const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const prefix = '/v0/management/plugins/model-quality';
+const prefix = '/v0/management/plugins/credential-ops';
 const output = path.resolve(process.env.UI_OUTPUT || 'artifacts/lifecycle-2026-11-28/rule-rendering-ui');
 const gate = () => { let release; return { wait: new Promise(resolve => { release = resolve; }), release: () => release() }; };
 
@@ -32,7 +32,7 @@ async function main() {
         target_scope: 'all_enabled', enabled: true, timer_active: true, scheduling_enabled: true, action: 'observe_only',
         object_types: ['oauth'], models: ['fixture-reasoner'], samples: 1, question_id: 'logic-candy', next_run: '2026-11-28T12:00:00Z' }));
       const control = { ruleReads: 0, writes: [], errors: [], failTargets: false, targetsHold: null };
-      await context.addInitScript(({ key, prefix }) => { if (window === window.top) localStorage.setItem('model-quality:management-key:' + prefix, key); }, { key: info.management_key, prefix });
+      await context.addInitScript(({ key, prefix }) => { if (window === window.top) localStorage.setItem('credential-ops:management-key:' + prefix, key); }, { key: info.management_key, prefix });
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url()); assert.equal(url.origin, origin);
         if (source && ['/app.js', '/view.js'].includes(url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: await fs.readFile(path.join(source, url.pathname.slice(1))) });

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/conversion"
 	bolt "go.etcd.io/bbolt"
 )
 

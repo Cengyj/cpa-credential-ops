@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 func closeReadFixture(w http.ResponseWriter, t *testing.T) {

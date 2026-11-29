@@ -13,7 +13,7 @@ async function main() {
   let browser;
   try {
     const [line] = await Promise.race([once(createInterface({ input: fixture.stdout }), 'line'), exit.then(() => { throw Error('Fixture unavailable'); })]);
-    const info = JSON.parse(line), url = new URL(info.url), prefix = '/v0/management/plugins/model-quality/login';
+    const info = JSON.parse(line), url = new URL(info.url), prefix = '/v0/management/plugins/credential-ops/login';
     assert.equal(info.fixture, 'synthetic-plugin-ui'); assert.equal(info.pid, fixture.pid);
     assert.equal(url.hostname, '127.0.0.1'); assert.notEqual(url.port, '8317');
     browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });

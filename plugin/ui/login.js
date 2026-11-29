@@ -156,7 +156,7 @@ const safeAuthorizationURL = value => {
 
 function readWorkflowPreference(workflow) {
   try {
-    const saved = JSON.parse(localStorage.getItem(`model-quality.workflow.${workflow}.v1`));
+    const saved = JSON.parse(localStorage.getItem(`credential-ops.workflow.${workflow}.v1`));
     return {
       logout: saved?.logout === true,
       reauthorize: saved?.reauthorize === true,
@@ -168,7 +168,7 @@ function readWorkflowPreference(workflow) {
 }
 function saveWorkflowPreference(workflow, choices) {
   try {
-    localStorage.setItem(`model-quality.workflow.${workflow}.v1`, JSON.stringify(choices));
+    localStorage.setItem(`credential-ops.workflow.${workflow}.v1`, JSON.stringify(choices));
   } catch { /* The current dialog remains usable if browser storage is blocked. */ }
 }
 
@@ -235,7 +235,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   let securitySubmissionUncertain = false;
   let securityRecoveryJob = '';
   let securityRecoveryCompletable = false;
-  const batches = new CommandReceipts('model-quality:account-batches:/v0/management/plugins/model-quality', key);
+  const batches = new CommandReceipts('credential-ops:account-batches:/v0/management/plugins/credential-ops', key);
   const requestedCancellations = new Set();
   const readBatch = id => request('/batches?id=' + encodeURIComponent(id));
   function showBatch(slot, id, batch) {
@@ -315,7 +315,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     if (state.open && showBatch(slot, id, result)) batches.forget(slot, id);
     return result;
   }
-  const accountCommands = new CommandReceipts('model-quality:account-commands:/v0/management/plugins/model-quality', key);
+  const accountCommands = new CommandReceipts('credential-ops:account-commands:/v0/management/plugins/credential-ops', key);
   const readAccountCommand = id => request('/commands?id=' + encodeURIComponent(id));
   function showAccountCommand(slot, id, receipt) {
     const kind = slot.split(':')[0], path = kind === 'login' ? '/accounts/start' : '/accounts/security';

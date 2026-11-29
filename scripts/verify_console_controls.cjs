@@ -7,7 +7,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const prefix = '/v0/management/plugins/model-quality';
+const prefix = '/v0/management/plugins/credential-ops';
 const output = path.resolve(process.env.UI_OUTPUT || 'artifacts/console-controls');
 const created = i => new Date(Date.UTC(2026, 10, 28, 8) - i * 60000).toISOString();
 const numbered = i => String(i).padStart(4, '0');
@@ -74,7 +74,7 @@ async function main() {
     browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
     report.browser = browser.version();
     context = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce' });
-    await context.addInitScript(({ key, prefix }) => { if (window === window.top) localStorage.setItem('model-quality:management-key:' + prefix, key); }, { key: info.management_key, prefix });
+    await context.addInitScript(({ key, prefix }) => { if (window === window.top) localStorage.setItem('credential-ops:management-key:' + prefix, key); }, { key: info.management_key, prefix });
     await context.route('**/*', async route => {
       const request = route.request(), u = new URL(request.url());
       if (u.origin !== origin) { report.errors.push('unexpected origin'); return route.abort(); }

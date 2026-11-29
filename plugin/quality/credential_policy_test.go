@@ -836,7 +836,7 @@ func TestManagementSessionAndURLBoundaries(t *testing.T) {
 	if f.probes != 0 || len(f.patches) != 0 {
 		t.Fatal("missing session used ambient authority")
 	}
-	response := f.engine.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/model-quality/settings", Headers: http.Header{"Authorization": []string{"Bearer offline-management-only"}}})
+	response := f.engine.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/credential-ops/settings", Headers: http.Header{"Authorization": []string{"Bearer offline-management-only"}}})
 	if response.StatusCode != 200 || f.host.Management.ready() {
 		t.Fatal("ordinary panel GET established background session")
 	}

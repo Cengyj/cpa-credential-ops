@@ -650,7 +650,7 @@ func (en *Engine) decideLocked(run *Run) {
 		_ = en.commitLocked(c)
 		return
 	}
-	a := Action{AuthID: r.AuthID, OwnerPlugin: "model-quality", RuleID: r.ID, RuleRevision: r.Revision, ActionID: ID(), ActionRevision: 1, EvidenceRunID: run.ID, IdentityVersion: run.Config.IdentityVersion, Reason: "all selected models explicitly failed complete comparable rounds; manual release required", CreatedAt: en.now()}
+	a := Action{AuthID: r.AuthID, OwnerPlugin: "credential-ops", RuleID: r.ID, RuleRevision: r.Revision, ActionID: ID(), ActionRevision: 1, EvidenceRunID: run.ID, IdentityVersion: run.Config.IdentityVersion, Reason: "all selected models explicitly failed complete comparable rounds; manual release required", CreatedAt: en.now()}
 	r.ActionID = a.ActionID
 	r.ActionRevision = a.ActionRevision
 	r.ActionRuleRevision = a.RuleRevision
@@ -739,19 +739,21 @@ func (en *Engine) Actions(ctx context.Context) ([]Action, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		// A retained marker without its intent does not prove plugin ownership.
+		// Preserve the restriction without assigning it to the current plugin ID.
 		action.Status = "retained_unverified"
 		retained = append(retained, action)
 		seen[action.ActionID] = true
 		return nil
 	}
 	for _, rule := range en.rules {
-		if err := add(Action{AuthID: rule.AuthID, OwnerPlugin: "model-quality", RuleID: rule.ID, RuleRevision: rule.ActionRuleRevision, ActionID: rule.ActionID, ActionRevision: rule.ActionRevision, IdentityVersion: rule.IdentityVersion}); err != nil {
+		if err := add(Action{AuthID: rule.AuthID, RuleID: rule.ID, RuleRevision: rule.ActionRuleRevision, ActionID: rule.ActionID, ActionRevision: rule.ActionRevision, IdentityVersion: rule.IdentityVersion}); err != nil {
 			return nil, err
 		}
 	}
 	for _, d := range en.managed {
 		if retainedPauseDisposition(d) {
-			if err := add(Action{AuthID: d.AuthID, OwnerPlugin: "model-quality", RuleID: d.RuleID, RuleRevision: d.RuleRevision, ActionID: d.ActionID, EvidenceRunID: d.RunID, CreatedAt: d.CreatedAt}); err != nil {
+			if err := add(Action{AuthID: d.AuthID, RuleID: d.RuleID, RuleRevision: d.RuleRevision, ActionID: d.ActionID, EvidenceRunID: d.RunID, CreatedAt: d.CreatedAt}); err != nil {
 				return nil, err
 			}
 		}
@@ -800,7 +802,7 @@ func (en *Engine) Release(ctx context.Context, ruleID, actionID string, revision
 	}
 	var action *Action
 	for i := range actions {
-		if actions[i].ActionID == actionID && actions[i].RuleID == ruleID && actions[i].AuthID == r.AuthID && actions[i].OwnerPlugin == "model-quality" {
+		if actions[i].ActionID == actionID && actions[i].RuleID == ruleID && actions[i].AuthID == r.AuthID && actions[i].OwnerPlugin == "credential-ops" {
 			action = &actions[i]
 			break
 		}

@@ -18,7 +18,7 @@ from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from zoneinfo import ZoneInfo
-from release_support import UI_NAMES as NAMES, validate_package_ui, verify_public_assets
+from release_support import UI_NAMES as NAMES, require_existing_plugin_identity, validate_package_ui, verify_public_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / 'artifacts/docker-8.0.76/runtime'
@@ -177,7 +177,7 @@ def database_inventory(directory, inspector, private, snapshot_prefix=None):
         key = digest(database.relative_to(directory).as_posix().encode())
         kind = database.name if database.name in ('quality.db', STORE_NAME, 'login-receipts.db') else 'other-database'
         snapshot = None
-        if snapshot_prefix and database == directory / 'model-quality/quality.db':
+        if snapshot_prefix and database == directory / 'credential-ops/quality.db':
             snapshot = private / (snapshot_prefix + '-quality.db')
         result[key] = {'kind': kind, 'logical': stable_store_digest(database, inspector, private, snapshot)}
         if snapshot is not None:
@@ -266,16 +266,15 @@ def update(package, output):
     image = json.loads(docker('image', 'inspect', container['Image']))[0]
     if manifest['platform'] != image['Os'] or manifest['arch'] != image['Architecture']:
         raise ValueError('plugin architecture does not match running CPA')
-    library = package / 'model-quality.so'
+    library = package / 'credential-ops.so'
     if digest(library.read_bytes()) != manifest['checksums'][library.name]:
         raise ValueError('library digest differs from build manifest')
     backup_parent = Path.home() / '.local/share/cpa-quality-backups'
     backup_parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if backup_parent.is_symlink() or backup_parent.stat().st_mode & 0o077:
         raise ValueError('backup directory is not private')
-    old_library = RUNTIME / 'plugins/model-quality.so'
-    if old_library.is_symlink() or not old_library.is_file():
-        raise ValueError('existing plugin must be a regular library file')
+    old_library = RUNTIME / 'plugins/credential-ops.so'
+    require_existing_plugin_identity(old_library, RUNTIME / 'plugin-data/credential-ops')
     output.parent.mkdir(parents=True, exist_ok=True)
     # Compilation happens before stopping CPA. Temporary private DB copies are
     # removed on success and failure, and never enter the source workspace.
@@ -297,6 +296,7 @@ def update(package, output):
                 raise ValueError('CPA did not stop')
             if verify_configuration(inspector) != configuration:
                 raise ValueError('configured storage changed before the stopped-instance backup')
+            require_existing_plugin_identity(old_library, RUNTIME / 'plugin-data/credential-ops')
             before = {}
             for name in ('config', 'auths', 'plugin-data', 'plugins'):
                 before[name] = inventory(RUNTIME / name)
@@ -305,11 +305,11 @@ def update(package, output):
                     raise ValueError('stopped-instance backup digest mismatch')
             write_report(backup / 'inventory.json', before)
             private_auths = auth_inventory(RUNTIME / 'auths', inspector, private, configuration['auth_kv_verified'])
-            accounts = RUNTIME / 'plugin-data/model-quality/accounts'
+            accounts = RUNTIME / 'plugin-data/credential-ops/accounts'
             private_accounts = account_inventory(accounts, inspector, private)
             private_databases = database_inventory(RUNTIME / 'plugin-data', inspector, private, 'before')
             report['database_count_before'] = len(private_databases)
-            if digest((backup / 'plugins/model-quality.so').read_bytes()) != report['previous_plugin_sha256']:
+            if digest((backup / 'plugins/credential-ops.so').read_bytes()) != report['previous_plugin_sha256']:
                 raise ValueError('stopped plugin differs from preflight library')
             replace_library(library, old_library, manifest['checksums'][library.name])
             replaced = True
@@ -317,7 +317,7 @@ def update(package, output):
             deadline = time.monotonic() + 40
             while True:
                 try:
-                    status, body, _ = get('/v0/resource/plugins/model-quality/index.html')
+                    status, body, _ = get('/v0/resource/plugins/credential-ops/index.html')
                     if status == 200 and digest(body) == manifest['ui_source_sha256']['index.html']:
                         break
                 except (OSError, URLError):
@@ -356,7 +356,7 @@ def update(package, output):
                     after['Mounts'] != container['Mounts'] or after['Config'].get('Cmd') != container['Config'].get('Cmd')):
                 raise ValueError('CPA container identity, image, mounts or configuration command changed')
             validate_container(after)
-            if get('/management.html')[0] != 200 or get('/v0/management/plugins/model-quality/settings')[0] != 401:
+            if get('/management.html')[0] != 200 or get('/v0/management/plugins/credential-ops/settings')[0] != 401:
                 raise ValueError('management assets or authentication boundary failed')
             report.update(status='passed', served_resource_sha256=assets, all_public_assets_revalidated=revalidates, host_image_unchanged=True,
                           mounts_unchanged=True, credential_files_unchanged=True, account_storage_unchanged=True,
@@ -374,7 +374,7 @@ def update(package, output):
                         docker('stop', '--time', '30', container_id)
                     if json.loads(docker('inspect', container_id))[0]['State']['Running']:
                         raise ValueError('cannot restore library while CPA is running')
-                    rollback_library = backup / 'plugins/model-quality.so'
+                    rollback_library = backup / 'plugins/credential-ops.so'
                     if digest(rollback_library.read_bytes()) != report['previous_plugin_sha256']:
                         raise ValueError('backup library digest mismatch')
                     replace_library(rollback_library, old_library, report['previous_plugin_sha256'])

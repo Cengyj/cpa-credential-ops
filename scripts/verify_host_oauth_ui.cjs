@@ -5,9 +5,9 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const origin = 'https://cpa.example.test';
-const resource = '/v0/resource/plugins/model-quality/';
-const management = '/v0/management/plugins/model-quality/';
-const panel = origin + '/management.html#/plugin-pages/model-quality/0';
+const resource = '/v0/resource/plugins/credential-ops/';
+const management = '/v0/management/plugins/credential-ops/';
+const panel = origin + '/management.html#/plugin-pages/credential-ops/0';
 const labels = [['添加 OAuth 账号', '/oauth'], ['管理已有凭证', '/auth-files']];
 const host = `<!doctype html><meta charset="utf-8"><title>CLI Proxy API Management Center</title>
 <style>body{margin:0}iframe{border:0;width:100%;height:100dvh;display:block}</style>

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const Version = "0.34.8"
+const Version = "0.35.0"
 
 const maxRuleModels = 50
 const maxManualModels = 16
@@ -58,7 +58,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{DataDir: "model-quality-data", Workers: 2, Queue: 32, MaxModels: 8, MaxOutputTokens: 4096, MaxResponseBytes: 262144, RetentionDays: 30, MaxStorageBytes: 128 << 20}
+	return Config{DataDir: "credential-ops-data", Workers: 2, Queue: 32, MaxModels: 8, MaxOutputTokens: 4096, MaxResponseBytes: 262144, RetentionDays: 30, MaxStorageBytes: 128 << 20}
 }
 func (c Config) Validate() error {
 	if c.DataDir == "" || c.Workers < 1 || c.Workers > 16 || c.Queue < 1 || c.Queue > 1024 || c.MaxModels < 1 || c.MaxModels > maxRuleModels || c.MaxOutputTokens < 16 || c.MaxOutputTokens > 32768 || c.MaxResponseBytes < 1024 || c.MaxResponseBytes > 2<<20 || c.RetentionDays < 1 || c.RetentionDays > 365 || c.MaxStorageBytes < 1<<20 {

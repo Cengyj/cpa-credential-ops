@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 	json "github.com/MoeForge/moego/json"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
 )
 
 const securityNewSeed = "JBSWY3DPEHPK3PXP"

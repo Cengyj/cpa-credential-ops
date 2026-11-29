@@ -176,7 +176,7 @@ def serve():
     for directory in (auth_dir, plugin_dir, data_dir):
         directory.mkdir()
     extension = "dylib" if sys.platform == "darwin" else "so"
-    library = ROOT / f"artifacts/model-quality.{extension}"
+    library = ROOT / f"artifacts/credential-ops.{extension}"
     binary = ROOT / "artifacts/cli-proxy-api-quality"
     if not binary.is_file() or not library.is_file():
         raise RuntimeError("Build the patched host and native plugin first: sh scripts/build.sh")
@@ -195,7 +195,7 @@ def serve():
         "access": {"api-keys": [BUSINESS_KEY]},
         "oauth": {"auth-dir": str(auth_dir)},
         "api-keys": {"openai-compatibility": [{"name": "mq-mock", "base-url": f"http://127.0.0.1:{upstream_port}/v1", "request-retry": 0, "keys": [{"api-key": "mq-fake-upstream-a", "proxy-url": "direct"}, {"api-key": "mq-fake-upstream-b", "proxy-url": "direct"}], "models": [{"name": "mock-reasoner-v1", "alias": "mq-reasoner", "thinking": {"levels": ["none", "low", "medium", "high"]}}, {"name": "mock-visual-v1", "alias": "mq-visual"}]}]},
-        "plugins": {"enabled": True, "dir": str(plugin_dir), "configs": {"model-quality": {"enabled": True, "data_dir": str(data_dir), "scheduling_enabled": False, "automatic_pause": False}}},
+        "plugins": {"enabled": True, "dir": str(plugin_dir), "configs": {"credential-ops": {"enabled": True, "data_dir": str(data_dir), "scheduling_enabled": False, "automatic_pause": False}}},
         "requests": {"request-retry": 0, "proxy-url": "direct"},
         "logging": {"to-file": False, "request-log": False},
     }
@@ -204,7 +204,7 @@ def serve():
     host_log = (session / "host.log").open("wb")
     env = {name: os.environ[name] for name in ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL") if name in os.environ}
     process = subprocess.Popen([str(binary), "--config", str(config_path), "--standalone", "--local-model"], cwd=session, env=env, stdin=subprocess.DEVNULL, stdout=host_log, stderr=subprocess.STDOUT)
-    state = {"status": "starting", "supervisor_pid": os.getpid(), "host_pid": process.pid, "host_url": f"http://127.0.0.1:{host_port}", "upstream_url": f"http://127.0.0.1:{upstream_port}", "page_url": f"http://127.0.0.1:{host_port}/v0/resource/plugins/model-quality/index.html", "admin_key": ADMIN_KEY, "business_key": BUSINESS_KEY, "control_token": FakeUpstream.control_token, "session_dir": str(session)}
+    state = {"status": "starting", "supervisor_pid": os.getpid(), "host_pid": process.pid, "host_url": f"http://127.0.0.1:{host_port}", "upstream_url": f"http://127.0.0.1:{upstream_port}", "page_url": f"http://127.0.0.1:{host_port}/v0/resource/plugins/credential-ops/index.html", "admin_key": ADMIN_KEY, "business_key": BUSINESS_KEY, "control_token": FakeUpstream.control_token, "session_dir": str(session)}
     write_state(state)
     signal.signal(signal.SIGTERM, lambda *_: FakeUpstream.stop.set())
     signal.signal(signal.SIGINT, lambda *_: FakeUpstream.stop.set())
@@ -214,7 +214,7 @@ def serve():
             if process.poll() is not None:
                 raise RuntimeError("Patched host exited during startup; see " + str(session / "host.log"))
             try:
-                request(state["host_url"] + "/v8/management/plugins/model-quality/targets", key=ADMIN_KEY)
+                request(state["host_url"] + "/v0/management/plugins/credential-ops/targets", key=ADMIN_KEY)
                 state["status"] = "ready"
                 write_state(state)
                 break

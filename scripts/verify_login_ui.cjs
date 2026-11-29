@@ -31,7 +31,7 @@ async function main() {
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
     const page = await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});
     page.setDefaultTimeout(6000);
-    const prefix = '/v0/management/plugins/model-quality', email = 'visible-identity@example.test';
+    const prefix = '/v0/management/plugins/credential-ops', email = 'visible-identity@example.test';
     const validURL = 'https://auth.openai.com/oauth/authorize?state=offline-state&code_challenge=offline-challenge';
     const callback = 'http://localhost:1455/auth/callback?code=CANARY_CALLBACK&state=offline-state';
     const base = {account_id:'isolated-private-account',target_auth_id:'isolated-private-target',method:'password_totp',intent:'reauthorize',
@@ -89,7 +89,7 @@ async function main() {
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     };
     await page.goto(origin + '/management.html#/auth-files');
-    await page.evaluate(([p,k]) => localStorage.setItem('model-quality:management-key:' + p,k),[prefix,info.management_key]);
+    await page.evaluate(([p,k]) => localStorage.setItem('credential-ops:management-key:' + p,k),[prefix,info.management_key]);
     await page.goto(origin + '/#login');
     assert.equal(await page.locator('#login-view-temporary,#login-form,#login-start').count(),0);
     await page.locator('#account-import-open:enabled').waitFor(); await select(done);
@@ -174,7 +174,7 @@ async function main() {
     results.navigation = {discardedDraftOnLeaving:true,oldDetailDidNotReplaceActiveJob:true};
     await input.fill(callback); forced401 = true;
     await page.click('#login-refresh'); await page.waitForSelector('body:not(.connected)');
-    assert.equal(await page.evaluate(() => localStorage.getItem('model-quality:management-key:/v0/management/plugins/model-quality')),null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('credential-ops:management-key:/v0/management/plugins/credential-ops')),null);
     assert(!await page.locator('[data-login-secret], #login-callback').evaluateAll(nodes => nodes.some(node => node.value)));
     assert.equal(await link.count(),0);
     assert.deepEqual(writes,[]); assert.deepEqual(errors,[]);

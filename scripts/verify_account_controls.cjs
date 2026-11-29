@@ -16,7 +16,7 @@ async function run() {
     const [line] = await Promise.race([once(createInterface({input:child.stdout}),'line'),exit.then(()=>{throw Error('Fixture exited');})]);
     const info = JSON.parse(line), origin = new URL(info.url).origin;
     assert.equal(info.fixture,'synthetic-plugin-ui'); assert.equal(info.pid,child.pid);
-    const prefix = '/v0/management/plugins/model-quality';
+    const prefix = '/v0/management/plugins/credential-ops';
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
     const ctx = await browser.newContext({viewport:{width:1280,height:720}});
     // Avoid putting even synthetic credentials on the user's system clipboard.
@@ -58,7 +58,7 @@ async function run() {
     const get=id=>page.locator('#'+id), click=id=>get(id).click();
     const hidden=id=>get(id).waitFor({state:'hidden'});
     await page.goto(origin+'/management.html#/auth-files');
-    await page.evaluate(([p,k])=>localStorage.setItem('model-quality:management-key:'+p,k),[prefix,info.management_key]);
+    await page.evaluate(([p,k])=>localStorage.setItem('credential-ops:management-key:'+p,k),[prefix,info.management_key]);
     await page.goto(origin+'/#login'); await click('account-import-empty');
     assert(await get('account-import-submit').isDisabled());
     await click('account-import-close'); await hidden('account-import-dialog');

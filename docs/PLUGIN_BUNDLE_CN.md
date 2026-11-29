@@ -1,3 +1,5 @@
+> **当前安装与命名**：0.35.0 起使用 Credential Ops / `credential-ops`，标准包和安装步骤见 [安装说明](INSTALL_CN.md) 与 [命名规范](NAMING_CN.md)。下文保留早期构建和验证记录，不能当作当前包名或版本。
+
 # 官方 CPA 单插件安装包
 
 当前构建交付一个原生动态库。Go＋Sobek 登录运行时、来源清单和依赖许可压缩后嵌入动态库，官方 CPA 的插件安装器只需要安装这个库；不需要替换 CPA 程序，也不需要安装 Node、Chrome、Playwright 或单独填写登录运行时路径。

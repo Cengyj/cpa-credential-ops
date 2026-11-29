@@ -51,16 +51,16 @@ def main():
               'archive': archive.name, 'archive_sha256': digest(archive), 'checks': checks,
               'scope': 'unpacked local darwin/arm64 candidate; offline fake credentials and upstream only'}
     try:
-        with tempfile.TemporaryDirectory(prefix='model-quality-package-smoke-') as temporary:
+        with tempfile.TemporaryDirectory(prefix='credential-ops-package-smoke-') as temporary:
             dest = Path(temporary)
             with tarfile.open(archive) as tar:
                 for member in tar.getmembers():
                     path = Path(member.name)
                     assert member.isfile() and not path.is_absolute() and '..' not in path.parts
-                    assert path.parts[0] == 'model-quality'
+                    assert path.parts[0] == 'credential-ops'
                 # Every member was checked above: regular files only, no absolute or parent paths.
                 tar.extractall(dest)
-            install = dest / 'model-quality'
+            install = dest / 'credential-ops'
             manifest = json.loads((install / 'artifacts/release-manifest.json').read_text())
             for rel, info in manifest['files'].items():
                 assert digest(install / rel) == info['sha256'], rel
@@ -68,8 +68,8 @@ def main():
                           build_id=manifest['build_id'], payload_files=len(manifest['files']))
             checks.append('every unpacked payload file matches the release manifest')
             build_env = {**os.environ, 'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local'}
-            rebuilt_library = dest / 'rebuilt-model-quality.dylib'
-            build_command = ['go', 'build', '-mod=readonly', '-buildmode=c-shared', '-o', str(rebuilt_library), './cmd/model-quality']
+            rebuilt_library = dest / 'rebuilt-credential-ops.dylib'
+            build_command = ['go', 'build', '-mod=readonly', '-buildmode=c-shared', '-o', str(rebuilt_library), './cmd/credential-ops']
             rebuilt = subprocess.run(build_command, cwd=install / 'plugin', env=build_env,
                                      capture_output=True, text=True, timeout=180)
             if rebuilt.returncode:
@@ -93,19 +93,19 @@ def main():
                 base = state['host_url']
                 key = state['admin_key']
                 api = lambda route, body=None, method=None, expected=200: request(
-                    base + '/v8/management/plugins/model-quality' + route,
+                    base + '/v0/management/plugins/credential-ops' + route,
                     body, key, method, expected=expected)
                 stats = lambda: request(state['upstream_url'] + '/stats')
                 mode = lambda value: request(state['upstream_url'] + '/control', {'mode': value}, state['control_token'])
                 served = {}
                 for name in UI_NAMES:
-                    data = request(base + '/v0/resource/plugins/model-quality/' + name, raw=True)
+                    data = request(base + '/v0/resource/plugins/credential-ops/' + name, raw=True)
                     expected = (install / 'plugin/ui' / name).read_bytes()
                     assert data == expected == (install / 'artifacts/ui' / name).read_bytes(), name
                     served[name] = hashlib.sha256(data).hexdigest()
                 report['served_sha256'] = served
                 checks.append('loaded package library serves all six UI assets byte-identical to source and static distribution')
-                request(base + '/v8/management/plugins/model-quality/targets', expected=401)
+                request(base + '/v0/management/plugins/credential-ops/targets', expected=401)
                 targets = api('/targets')['items']
                 target = next(item for item in targets if 'mq-reasoner' in item['models'])
                 assert len(stats()['calls']) == 0

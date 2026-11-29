@@ -104,7 +104,7 @@ class HostFixture:
         self.container = {'Id': 'fixture-container', 'Image': self.image_id,
                           'Config': {'Image': 'a-mutable-alias'}, 'State': {'Running': True},
                           'HostConfig': {'PortBindings': {'8317/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '8318'}]}}}
-        self.manifest = {'embedded_login_runtime': True, 'release_build': True,
+        self.manifest = {'plugin_id': 'credential-ops', 'embedded_login_runtime': True, 'release_build': True,
                          'platform': 'linux', 'arch': 'amd64', 'host_version': self.baseline['host_version'],
                          'host_source': {key: self.baseline[key] for key in
                                          ('source_commit', 'source_baseline', 'baseline_sha256')}}
@@ -144,7 +144,8 @@ class HostBaselineTests(HostFixture, unittest.TestCase):
                     host.load_baseline(self.baseline_path)
 
     def test_package_requires_full_build_and_current_source_provenance(self):
-        for field, value in [('embedded_login_runtime', False), ('release_build', 1), ('arch', 'arm64'),
+        for field, value in [('plugin_id', None), ('plugin_id', 'model-quality'),
+                             ('embedded_login_runtime', False), ('release_build', 1), ('arch', 'arm64'),
                              ('platform', 'darwin'), ('host_version', '8.1.4'), ('host_source', None)]:
             with self.subTest(field=field):
                 with self.assertRaises(ValueError):
@@ -249,7 +250,7 @@ class HostBaselineTests(HostFixture, unittest.TestCase):
                 return (304, {}, b'') if tag else (200, {'ETag': 'fixture-etag'}, b'fixture UI')
             if path == '/management.html':
                 return 200, {}, b''
-            self.assertEqual(path, '/v0/management/plugins/model-quality/targets')
+            self.assertEqual(path, '/v0/management/plugins/credential-ops/targets')
             return 401, {'X-CPA-Version': version}, b''
 
         with patch.object(update, 'get', side_effect=get):
@@ -267,7 +268,7 @@ class DeploymentTests(HostFixture, unittest.TestCase):
         (self.data / 'config.yaml').write_text('synthetic configuration')
         (self.data / 'auth').mkdir()
         (self.data / 'auth/fixture.json').write_text('synthetic credential')
-        self.plugin = self.data / 'plugins/model-quality.so'
+        self.plugin = self.data / 'plugins/credential-ops.so'
         self.plugin.parent.mkdir()
         self.plugin.write_bytes(b'old plugin')
         runtime = self.data / update.runtime
@@ -277,9 +278,9 @@ class DeploymentTests(HostFixture, unittest.TestCase):
         self.backups.mkdir(mode=0o700)
         self.package = self.directory / 'package'
         self.package.mkdir()
-        (self.package / 'model-quality.so').write_bytes(b'new plugin')
+        (self.package / 'credential-ops.so').write_bytes(b'new plugin')
         (self.package / 'login-runtime-linux-amd64').mkdir()
-        self.manifest.update(checksums={'model-quality.so': hashlib.sha256(b'new plugin').hexdigest()},
+        self.manifest.update(checksums={'credential-ops.so': hashlib.sha256(b'new plugin').hexdigest()},
                              ui_source_sha256={'index.html': hashlib.sha256(b'new UI').hexdigest()},
                              plugin_version='0.33.0', ui_version='14.1.0', runtime_version='2.2.1',
                              input_manifest_sha256='e' * 64)
@@ -334,8 +335,31 @@ class DeploymentTests(HostFixture, unittest.TestCase):
         report = json.loads(self.output.read_text())
         self.assertTrue(report['allow_scheduled_maintenance'])
         self.assertEqual(report['background_preflight'], self.cold_preflight.return_value)
-        self.assertEqual((Path(report['private_backup']) / 'plugins/model-quality.so').read_bytes(), b'old plugin')
+        self.assertEqual((Path(report['private_backup']) / 'plugins/credential-ops.so').read_bytes(), b'old plugin')
         self.assertEqual([p[0] for p in self.calls], ['image', 'inspect', 'stop', 'start'])
+
+    def test_old_plugin_identity_blocks_renaming_before_stop_or_private_reads(self):
+        previous = self.data / 'plugins/model-quality.so'
+        previous.write_bytes(b'previous plugin identity')
+        with self.assertRaisesRegex(ValueError, 'separate verified migration'):
+            self.run_update()
+        self.assertEqual(previous.read_bytes(), b'previous plugin identity')
+        self.assertEqual(self.plugin.read_bytes(), b'old plugin')
+        self.assertTrue(self.container['State']['Running'])
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.calls))
+        self.snapshot.assert_not_called()
+        self.loaded.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_old_private_directory_is_preserved_and_never_merged(self):
+        previous = self.data / 'plugin-data/model-quality'
+        previous.mkdir()
+        (previous / 'retained.db').write_bytes(b'untouched private state')
+        with self.assertRaisesRegex(ValueError, 'separate verified migration'):
+            self.run_update()
+        self.assertEqual((previous / 'retained.db').read_bytes(), b'untouched private state')
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.calls))
+        self.snapshot.assert_not_called()
 
     def test_maintenance_still_rechecks_cold_snapshot_for_pending_work(self):
         self.snapshot.return_value = scheduled_snapshot()
@@ -405,7 +429,7 @@ class DeploymentTests(HostFixture, unittest.TestCase):
         self.cold_preflight.assert_called_once()
         report = json.loads(self.output.read_text())
         backup = Path(report['private_backup'])
-        self.assertEqual((backup / 'plugins/model-quality.so').read_bytes(), b'old plugin')
+        self.assertEqual((backup / 'plugins/credential-ops.so').read_bytes(), b'old plugin')
         self.assertEqual((backup / 'auth/fixture.json').read_bytes(), b'synthetic credential')
         self.assertEqual((self.data / 'auth/fixture.json').read_bytes(), b'synthetic credential')
         self.assertTrue((backup / 'inventory.json').is_file())

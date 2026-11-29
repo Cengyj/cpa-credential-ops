@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_VERSION = '2.2.1'
+RUNTIME_VERSION = '2.3.0'
 _plugin_version = re.search(r'^const Version = "([0-9]+\.[0-9]+\.[0-9]+)"$',
                             (ROOT / 'plugin/quality/types.go').read_text(), re.MULTILINE)
 if _plugin_version is None:
@@ -178,19 +178,20 @@ def main():
     if args.runtime_bundle is None:
         verify_local_runtime_sources(bundle)
     payload, checksum = embed_runtime(bundle, target_os, target_arch, args.go)
-    report = {'plugin_version': PLUGIN_VERSION, 'runtime_version': RUNTIME_VERSION, 'engine': ENGINE, 'platform': target_os, 'arch': target_arch, 'runtime_manifest': str(bundle / 'manifest.json'), 'embedded_archive_sha256': checksum, 'embedded_bytes': payload.stat().st_size, 'official_sdk': sdk}
+    report = {'plugin_id': 'credential-ops', 'plugin_version': PLUGIN_VERSION, 'runtime_version': RUNTIME_VERSION, 'engine': ENGINE, 'platform': target_os, 'arch': target_arch, 'runtime_manifest': str(bundle / 'manifest.json'), 'embedded_archive_sha256': checksum, 'embedded_bytes': payload.stat().st_size, 'official_sdk': sdk}
     if not args.embed_only:
         output = args.output.resolve()
         output.mkdir(parents=True, exist_ok=True)
         extension = {'darwin': 'dylib', 'windows': 'dll'}.get(target_os, 'so')
-        library = output / f'model-quality.{extension}'
-        run([args.go, 'build', '-tags', 'loginbundle_embedded', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', str(library), './cmd/model-quality'], cwd=ROOT / 'plugin')
-        archive = output / f'model-quality-v{PLUGIN_VERSION}-{target_os}-{target_arch}.zip'
+        library = output / f'credential-ops.{extension}'
+        run([args.go, 'build', '-tags', 'loginbundle_embedded', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', str(library), './cmd/credential-ops'], cwd=ROOT / 'plugin')
+        archive = output / f'credential-ops_{PLUGIN_VERSION}_{target_os}_{target_arch}.zip'
         with zipfile.ZipFile(archive, mode='w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as package:
             package.write(library, arcname=library.name)
         report.update(library=str(library), library_sha256=digest(library), library_bytes=library.stat().st_size, archive=str(archive), archive_sha256=digest(archive), archive_bytes=archive.stat().st_size)
         (output / 'build-manifest.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
-        (output / 'SHA256SUMS').write_text(f'{report["library_sha256"]}  {library.name}\n{report["archive_sha256"]}  {archive.name}\n')
+        for name in ('checksums.txt', 'SHA256SUMS'):
+            (output / name).write_text(f'{report["library_sha256"]}  {library.name}\n{report["archive_sha256"]}  {archive.name}\n')
     print(json.dumps(report, sort_keys=True))
 
 

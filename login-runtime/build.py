@@ -60,7 +60,7 @@ def main():
         for name in expected:
             copy_file(args.playwright / name, stage / 'node_modules' / 'playwright-core' / name)
         with tempfile.TemporaryDirectory(prefix='login-runtime-selftest-') as private:
-            process = subprocess.Popen([str(stage / 'bin' / 'node'), str(stage / 'worker.mjs'), '--self-test'], cwd=stage, env={**env, 'HOME': private, 'TMPDIR': private, 'MQ_LOGIN_BROWSER_PATH': str(browser)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            process = subprocess.Popen([str(stage / 'bin' / 'node'), str(stage / 'worker.mjs'), '--self-test'], cwd=stage, env={**env, 'HOME': private, 'TMPDIR': private, 'CREDENTIAL_OPS_LOGIN_BROWSER_PATH': str(browser)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             try:
                 stdout, stderr = process.communicate(timeout=35)
             finally:

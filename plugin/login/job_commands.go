@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	bolt "go.etcd.io/bbolt"
 )
 

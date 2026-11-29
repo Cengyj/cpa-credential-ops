@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 func TestChallengeDeadlineReportsSafeStage(t *testing.T) {

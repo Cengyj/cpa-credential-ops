@@ -37,9 +37,9 @@ def check(package, output):
     manifest = json.loads((package / 'build-manifest.json').read_text())
     verify_package(manifest, baseline)
     image = inspect_image(baseline, docker)
-    library = package / 'model-quality.so'
+    library = package / 'credential-ops.so'
     digest = hashlib.sha256(library.read_bytes()).hexdigest()
-    assert digest == manifest['checksums']['model-quality.so']
+    assert digest == manifest['checksums']['credential-ops.so']
     name = 'mq-fault-' + uuid.uuid4().hex[:12]
     client = name + '-client'
     checks = []
@@ -48,13 +48,13 @@ def check(package, output):
         root = Path(temporary)
         for directory in ('auths', 'plugins', 'data'):
             (root / directory).mkdir()
-        shutil.copyfile(library, root / 'plugins/model-quality.so')
+        shutil.copyfile(library, root / 'plugins/credential-ops.so')
         config = {'config-version': 8,
                   'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False},
                              'kv-store': {'path': '/probe/kv.db'}},
                   'management': {'secret-key': key, 'disable-control-panel': True, 'disable-auto-update-panel': True},
                   'oauth': {'auth-dir': '/probe/auths'}, 'plugins': {'enabled': True, 'dir': '/probe/plugins',
-                      'configs': {'model-quality': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}}}
+                      'configs': {'credential-ops': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}}}
         (root / 'config.yaml').write_text(json.dumps(config))
         mount = 'type=bind,source=' + str(root) + ',target=/probe'
         owner = str(os.getuid()) + ':' + str(os.getgid())
@@ -120,7 +120,7 @@ ThreadingHTTPServer(('127.0.0.1',18380),Health).serve_forever()
 
         def boot():
             docker('run', '-d', '--name', name, '--network', 'container:' + client, '--platform', 'linux/amd64',
-                   '--pull=never', '--mount', mount, '--user', owner, '-e', 'MODEL_QUALITY_CPA_URL=http://127.0.0.1:18380',
+                   '--pull=never', '--mount', mount, '--user', owner, '-e', 'CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:18380',
                    image, './CLIProxyAPI', '--config', '/probe/config.yaml', '--standalone', '--local-model')
 
         def replace():
@@ -203,7 +203,7 @@ ThreadingHTTPServer(('127.0.0.1',18380),Health).serve_forever()
             docker('start', name)
             until(lambda: request('/v8/management/plugins'),
                   lambda r: r[0] == 200 and any(
-                      entry['id'] == 'model-quality' and entry['configured'] and not entry['registered']
+                      entry['id'] == 'credential-ops' and entry['configured'] and not entry['registered']
                       for entry in r[1]['plugins']), 'configured plugin refused registration')
             failures = [request(PREFIX + '/login/accounts')[0] for _ in range(5)]
             assert failures == [404] * 5

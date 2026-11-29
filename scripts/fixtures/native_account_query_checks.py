@@ -7,7 +7,7 @@ import re
 import time
 
 
-LOGIN = '/v0/management/plugins/model-quality/login'
+LOGIN = '/v0/management/plugins/credential-ops/login'
 ACCOUNT = 'qa-readonly-account'
 JOB = 'qa-readonly-history-job'
 COMMAND = 'qa-readonly-account-command'

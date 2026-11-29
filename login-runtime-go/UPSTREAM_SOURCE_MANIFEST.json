@@ -3,119 +3,133 @@
   "reference_root": "/Users/ceng/Downloads/toSub2-go-port",
   "reference_head": "2c2c841199b9ec7ba36588f6bf4ca129dd24f54e",
   "reference_has_local_changes": true,
-  "module": "github.com/cli-proxy-api/model-quality-login-runtime",
+  "module": "github.com/Cengyj/cpa-credential-ops/login-runtime-go",
   "copied_files": {
     "internal/legacyruntime/challenge.go": {
       "source_sha256": "0374f31aa42761a25f4a359e010fb41e19197c6c4d8d6e233053f02a455dc72b",
-      "adapted_sha256": "aa1c384e3f42b2c972daf5fcb9095f45e1202185b12091e495f20c3966f01db0",
+      "adapted_sha256": "6ef26b6d81d09f6fa3224909f9e80cc3567f3452f9836147a1de9fffe4e3c713",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/challenge_diagnostics_test.go": {
       "source_sha256": "9e0e4855d8d11f1e25d42c900d5c38ec415e276584f7afa843f84db0169c5688",
-      "adapted_sha256": "906dae296944a601109235f39f695295384fee3de16b8cd094f48188876094a3",
+      "adapted_sha256": "a846e78356a6f71f02284a734e6d8f755b541a3abe5657e35dbe8f5ed3bacc3c",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/challenge_handshake_test.go": {
       "source_sha256": "06198d0d102281c983df3392e0f329f7d18012e1037c00ce189d6e4907c70a02",
-      "adapted_sha256": "b229c6087da83e462ccdac7bfe5eb843a2eeb81eaa5ad7de06523531d31d7d5b",
+      "adapted_sha256": "91e28cde3304e184be570528d39d6f7b830143dd135ce34e7f2036c37d73beef",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/challenge_phase_test.go": {
       "source_sha256": "4afd5ef3b1571ec6c9a66953e2a756fff81885b2d043d392e249cb68095053db",
-      "adapted_sha256": "36918c230d42a81bc8517dbfc52257db2ef54dc610ddabe393af4609724f2d01",
+      "adapted_sha256": "50029a1fba587de44307f9e55fc60678d787e345375d6c2e14d8565f96205e2f",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/challenge_redaction_test.go": {
       "source_sha256": "6b48f6c90306bdf33b387c5d16e06fb7d443eba986770c338b76bfb4173192d6",
-      "adapted_sha256": "d1d526015881bee000a18327b5c872e80b9e09a8821d44a7c73ccb3c8a14d3e4",
+      "adapted_sha256": "faeaf1f6210eb0100763a87aa54c4deb05ec79318bd1f9c403b8f0f2964134b2",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/challenge_timer_semantics_test.go": {
       "source_sha256": "f0e979aa3b968eda026c07a82905ed634d6189e64ea94608b97ec143c8cee377",
-      "adapted_sha256": "c28d1b814c84ffd6649b5ebe0c3749eb7d5911397bebc083a940b3dd61c8f0ff",
+      "adapted_sha256": "f4e07acc7254d55732a816ef7312b5fda7259c7a997faf929b23b71197216db9",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/client.go": {
       "source_sha256": "e84243058526664044c09c3430fa5c5b00f6249d328889feaad826419d53dded",
-      "adapted_sha256": "7744a83ba4f26ac74889ccc4a10f6c198caa0eb4c9f8a89e78e1f70402d2854e",
+      "adapted_sha256": "1609c4a61808095dcb6b785d4752089cb7cd36dad03cbd39f254adbc2c25bb71",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/client_test.go": {
       "source_sha256": "1ae0e326d0ffc847dad443d9a04d7630f7bee2d8097e88d5e7a7d4c531b9c738",
-      "adapted_sha256": "e493e8d4af9e25225326d3a3abef3fe05c816f8056b4a21cd93653162dcf57a7",
+      "adapted_sha256": "deed286eb04dfcfb5510b43607d85f42620a21f1e63ba605275d992d0806823b",
       "changes": [
         "Module import path",
         "MoeForge Base64 import",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/cookie_authority_test.go": {
       "source_sha256": "279cce50a4ac1187971f772336358cba30548d7c21c72268498c057d42f51f9c",
-      "adapted_sha256": "34194ce5fa141f264c7caf2d5ed6023b6c245b3ddfeb3259650b6a5b167135b0",
+      "adapted_sha256": "e3a7eedff030249e01f947ec9132a1ba1edab5d3b7d2d4e4dc697894fb102e30",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/diagnostic_location_test.go": {
       "source_sha256": "84c98e1f320b2a220d2def7d856b22003ddd3ea42d50c2464ed04972f46878d2",
-      "adapted_sha256": "b17c495d79954292cd857bba25781fe51f7b6cdd2907271233c8fd1164baf0c7",
+      "adapted_sha256": "85eb6263cd7cb6d1ced3092ab0a11bd24d973ca8dd2d3743138dfe78c2d62fd2",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/go_host_lifecycle_test.go": {
       "source_sha256": "ab3077776fc73ae989e090bb496107662cf3b67ef1f53e39bf16228bdbcddadb",
-      "adapted_sha256": "905632bd9e5bd7e001aba76ff484d941e455c35054bdd8cd52e40dbd2f7d6ebe",
+      "adapted_sha256": "691f0f3f4c4243b929eb46dfbcbff4bdcc53711216e15f205df5f952fc6590cc",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/go_runtime_test.go": {
       "source_sha256": "ba302249375305c280b10d8b359fbd575cab128118faeb947ade8d968b67f311",
-      "adapted_sha256": "f229489437eabb77faa2c9eca93d18c37d34d021fe923784dc3b332adbbae755",
+      "adapted_sha256": "1ec254474d2cf85258763d384b8c860878ad3c53989883b9ff9abe68d5510448",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/process_tree_unix_test.go": {
       "source_sha256": "20f5b22456f417a7fefab437510ac415607a83eb208fa3999976b70ddc047ad4",
-      "adapted_sha256": "2b6bd25f80a6270d1f773954cf40a78bdcd0e45909a40dee58912f0afec81379",
+      "adapted_sha256": "6945b30850f82b09ec4fa6619a032e08301a5fad97659ddc398c6ec0bbc77b64",
       "changes": [
         "MoeForge typed and streaming JSON import",
         "Go formatting",
-        "Offline subprocess regression for inherited process group and cancellation isolation"
+        "Offline subprocess regression for inherited process group and cancellation isolation",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/process_unix.go": {
       "source_sha256": "cc4bc2526fa316bfa848ed9be7d2440d9d49ccef1578f2b1b6af201f383d562a",
-      "adapted_sha256": "3517c63db1098750d24e9b0606ae9515e768a00645b78d1888da22137500e0fb",
+      "adapted_sha256": "61a69c231f570a41cf1b43880e685a839219fde00dc3fd1d6b966f6e9ccb5c57",
       "changes": [
-        "CPA-owned process group inheritance and child-only routine termination"
+        "CPA-owned process group inheritance and child-only routine termination",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/process_windows.go": {
@@ -125,38 +139,42 @@
     },
     "internal/legacyruntime/read_retry_test.go": {
       "source_sha256": "1f6c44f37af5d03fcdaab86fb97d5bf29b8323fed446efbc542bbeff878a3cda",
-      "adapted_sha256": "7dce561a56788a13e80c0828c618d7399d877d50e16ee69a2ab04b395d9f2771",
+      "adapted_sha256": "77818d4a0ab3513c010bf40c40ea4118ebcb4172bad8f16233d40146a6907424",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/response_capture_test.go": {
       "source_sha256": "36b2a4bb486a20ce102a8cedce1ba137e6cf01a9628607093a967795fb94b877",
-      "adapted_sha256": "6764b12172c0ed25a45bd6a1d531ce6958ffa94f09e7d5ad93fba7f7e3a46a8e",
+      "adapted_sha256": "b72863608637277c7c30d9eb3449cccd86b0d16dec522e2d52d965a1958fee6c",
       "changes": [
         "Module import path",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/runtime.go": {
       "source_sha256": "6c99b6b3f2dff073629789fa05b1a59e91df012cb4fedf8802a2391fc0f92033",
-      "adapted_sha256": "dc9bbda1f8ce3757aa57e7a8f9fd218733da088a8619c8ba081eb7cd5aa57c7d",
+      "adapted_sha256": "318b5d4f61de0c8d719feb08c8ef3ad98a6f5ff09856133f72016eae98110268",
       "changes": [
         "Module import path",
         "MoeForge Base64 import",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/sentinel.go": {
       "source_sha256": "1bcb62c09505747b176f22de8fd26d8bc0400929faa117e75b6bc2e2e616c5d4",
-      "adapted_sha256": "eea3158a3851e376d77a0e0a09d0d3def371a49b19725857e45f3623ebfc2ed8",
+      "adapted_sha256": "46b4d1ee9d922677f02f5474645a4f0681de40ea77d80870a778788f16b23ce7",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/sentinel_async_frame_test.go": {
@@ -169,28 +187,31 @@
     },
     "internal/legacyruntime/window_transfer_test.go": {
       "source_sha256": "6646968ae954a52408edbb2611e5328c707cb4323ad06065b86112f37602e6f7",
-      "adapted_sha256": "e498e33dab4a534423dcd3dd01086ba98863dd1896ac72f3dadab9ec8658bf5f",
+      "adapted_sha256": "4ca4182fdd73f3b604b228d1cd86c7b71536d0261ee472118e0d22e965ba46ca",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/worker_bridge_test.go": {
       "source_sha256": "6d53b5522360e86f9ece4b785e81f455a2b823f1fd1b5cd16a1346ae0fd7e395",
-      "adapted_sha256": "97b6a77f1bfa69e6812ab2ebc31eb5f3b1eecab4d57b978befa00c8dc14130c1",
+      "adapted_sha256": "5d3e2b100e64e8ff43755cff4ec97e447a5f57e044e00217d9eaa616e623de41",
       "changes": [
         "Module import path",
         "MoeForge Base64 import",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/worker_main_test.go": {
       "source_sha256": "e11ee90dd17ead16d486878a2aa2bbfd0b209c8ee586a0ee32d124af985b63a0",
-      "adapted_sha256": "e0b4bea3be38a217d5a6d7b2e90fefb457a1ca6a44e1d05be1e8e0176e7ee10f",
+      "adapted_sha256": "2fef576a3e1693181aa5ec8d64b35f838775ffe1fef28a0cae121f75a9b099fe",
       "changes": [
-        "Module import path"
+        "Module import path",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/legacyruntime/worker_terminal_test.go": {
@@ -458,11 +479,12 @@
     },
     "internal/transport/diagnostics_test.go": {
       "source_sha256": "f2109d81fba8fe31bdbd61b24c433a6907b3cbc7fe2d8b28f1a1b9a258aa7ff0",
-      "adapted_sha256": "09026271d8151bd493d9a72e886570990b85f30605c48d0744d00809c3867c01",
+      "adapted_sha256": "085be79fe954d553ea27aed160c128e33f623f63beb39559a2431ff0ba5cd808",
       "changes": [
         "Module import path",
         "MoeForge typed and streaming JSON import",
-        "Go formatting"
+        "Go formatting",
+        "Credential Ops module and environment namespace"
       ]
     },
     "internal/transport/dial_scope.go": {
@@ -664,7 +686,7 @@
   "reference_license_status": "No root project license found in supplied checkout; dependency notices preserved. No whole-project MIT license is inferred.",
   "excluded": "Credentials, configuration, databases, logs, runtime output, binaries, app frontend and unrelated business packages",
   "lifecycle_adaptations": {
-    "unix_owner_group_marker": "MQ_LOGIN_OWNED_PROCESS_GROUP=1",
+    "unix_owner_group_marker": "CREDENTIAL_OPS_LOGIN_OWNED_PROCESS_GROUP=1",
     "worker_input_close_grace_milliseconds": 250,
     "standalone_process_group_behavior": "retained",
     "windows_job_object_behavior": "retained"

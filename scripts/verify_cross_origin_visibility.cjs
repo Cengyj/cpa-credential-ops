@@ -34,7 +34,7 @@ async function main() {
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
-    const signals = [], reads = [], unexpected = [], prefix = '/v0/management/plugins/model-quality';
+    const signals = [], reads = [], unexpected = [], prefix = '/v0/management/plugins/credential-ops';
     let hold;
     page.on('console', message => {
       if (message.text().startsWith('fixture-intersection ')) signals.push(JSON.parse(message.text().slice(21)));
@@ -48,7 +48,7 @@ async function main() {
         })));
         observer.observe(document.documentElement);
       });
-    }, {origin:child.origin,key:info.management_key,storage:'model-quality:management-key:' + prefix});
+    }, {origin:child.origin,key:info.management_key,storage:'credential-ops:management-key:' + prefix});
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (![child.origin,parent].includes(url.origin) || request.method() !== 'GET') {

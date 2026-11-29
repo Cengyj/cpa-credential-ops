@@ -48,7 +48,7 @@ def account_sources():
     # fixture. This fixture selects the standard native entry and its own assets.
     sources = {p for p in build_inputs() if not p.is_relative_to('plugin/ui')
                and p.name != 'application_host_oauth.go'}
-    sources.add(Path('plugin/cmd/model-quality/application.go'))
+    sources.add(Path('plugin/cmd/credential-ops/application.go'))
     sources.add(Path('plugin/ui/embed.go'))
     sources.update(Path('plugin/ui') / f for f in UI_NAMES)
     sources.update(Path('plugin/loginbundle') / name for name in ('bundle.go', 'embedded.go'))
@@ -91,16 +91,16 @@ def check(output, downloads):
                    'go test -mod=readonly -tags loginbundle_embedded -v -count=1 -run "^TestSeedNativeAccountQuery$" ./login\n'
                    'test -s /query-storage/accounts/credential-login.db\n'
                    'go build -mod=readonly -tags loginbundle_embedded -trimpath -buildvcs=false -buildmode=c-shared '
-                   '-o /out/model-quality.so ./cmd/model-quality')
+                   '-o /out/credential-ops.so ./cmd/credential-ops')
         subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64', '--network', 'none', '--pull=never',
                         '--mount', f'type=bind,source={downloads},target=/offline,readonly',
                         '--mount', f'type=bind,source={src},target=/src,readonly',
                         '--mount', f'type=bind,source={out},target=/out',
                         '--mount', f'type=bind,source={volume / "data"},target=/query-storage',
-                        '-v', 'model-quality-qa-arm64-modcache:/gomods',
-                        '-v', 'model-quality-qa-arm64-gocache:/gocache', *flags,
+                        '-v', 'credential-ops-qa-arm64-modcache:/gomods',
+                        '-v', 'credential-ops-qa-arm64-gocache:/gocache', *flags,
                         '-w', '/src/plugin', GO_IMAGE, 'sh', '-c', command], check=True)
-        library = (out / 'model-quality.so').read_bytes()
+        library = (out / 'credential-ops.so').read_bytes()
         version = re.search(r'^const Version = "([\d.]+)"$', (src / 'plugin/quality/types.go').read_text(), re.M)[1]
         assets = {name: inputs['plugin/ui/' + name] for name in UI_NAMES}
         previous_inspection = None

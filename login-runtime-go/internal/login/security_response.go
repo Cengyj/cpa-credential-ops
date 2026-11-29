@@ -2,8 +2,8 @@
 package login
 
 import (
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/authmaterial"
 	json "github.com/MoeForge/moego/json"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/authmaterial"
 	"strings"
 )
 

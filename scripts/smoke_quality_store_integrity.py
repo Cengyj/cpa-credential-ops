@@ -38,13 +38,13 @@ def observe_partial_store(name, get, zero_byte):
         try:
             status, raw, _ = get('/v8/management/plugins', auth=True)
             if status == 200:
-                entry = next((x for x in json.loads(raw)['plugins'] if x['id'] == 'model-quality'), None)
+                entry = next((x for x in json.loads(raw)['plugins'] if x['id'] == 'credential-ops'), None)
                 if entry and entry['configured'] and entry['enabled']:
                     # The host first discovers the file, then attempts registration.
                     # A temporary registered=false during discovery proves nothing.
                     logs = subprocess.check_output(['docker', 'logs', '--since', started_at, '--tail', '200', name],
                                                    stderr=subprocess.STDOUT)
-                    rejected = any(b'plugin model-quality plugin.register failed' in line and expected in line
+                    rejected = any(b'plugin credential-ops plugin.register failed' in line and expected in line
                                    for line in logs.splitlines())
                     if rejected or entry['registered']:
                         return dict(registry_status=status, configured=True, enabled=True, registered=entry['registered'],
@@ -77,14 +77,14 @@ def check(native, output, zero_byte=False, *, package=None):
         manifest = json.loads((package / 'build-manifest.json').read_bytes())
         verify_package(manifest, baseline)
         version, host, platform = manifest['plugin_version'], baseline['image'], baseline['image_arch']
-        archive = package / f'model-quality-v{version}-linux-amd64.zip'
+        archive = package / f'credential-ops_{version}_linux_amd64.zip'
         checksum = digest(archive)
         if checksum != manifest['checksums'][archive.name]:
             raise ValueError('Release archive differs from its build manifest')
         with zipfile.ZipFile(archive) as bundle:
-            library = bundle.read('model-quality.so')
+            library = bundle.read('credential-ops.so')
         library_checksum = hashlib.sha256(library).hexdigest()
-        if library_checksum != manifest['checksums']['model-quality.so']:
+        if library_checksum != manifest['checksums']['credential-ops.so']:
             raise ValueError('Packaged library differs from its build manifest')
         provenance = dict(image_id=inspect_image(baseline, docker), host_version=baseline['host_version'],
                           embedded_login_runtime=True, library_sha256=library_checksum, package_sha256=checksum)

@@ -35,7 +35,7 @@ func TestHistorySummaryOmitsLongEvidenceOnlyOnListRequests(t *testing.T) {
 	}
 	for _, tc := range []struct{ source, limit string }{{"manual_test", "10"}, {"scheduled_probe", "20"}} {
 		t.Run(tc.source, func(t *testing.T) {
-			req := pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/model-quality/runs", Query: url.Values{"source": {tc.source}, "limit": {tc.limit}, "offset": {"10"}}}
+			req := pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/credential-ops/runs", Query: url.Values{"source": {tc.source}, "limit": {tc.limit}, "offset": {"10"}}}
 			full := en.Handle(context.Background(), req)
 			req.Query.Set("view", "summary")
 			short := en.Handle(context.Background(), req)
@@ -162,7 +162,7 @@ func TestRunSummaryKeepsFrozenObjectIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/model-quality/runs",
+			response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/credential-ops/runs",
 				Query: url.Values{"view": {"summary"}, "source": {"scheduled_probe"}}})
 			var page struct{ Items []Run }
 			if response.StatusCode != 200 || json.Unmarshal(response.Body, &page) != nil || len(page.Items) != 1 {
@@ -239,14 +239,14 @@ func TestReviewRequiresExplicitStoredSamplePosition(t *testing.T) {
 	en, _ := lifeFixture(t)
 	en.runs["test"] = &Run{ID: "test", Status: "completed", Samples: []Sample{{Model: "a", Index: 0, Output: "first"}, {Model: "a", Index: 0, Output: "second"}}}
 	for _, body := range []string{`{"id":"test","verdict":"correct"}`, `{"id":"test","sample_index":null,"verdict":"correct"}`} {
-		response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "POST", Path: "/v0/management/plugins/model-quality/runs/review", Body: []byte(body)})
+		response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "POST", Path: "/v0/management/plugins/credential-ops/runs/review", Body: []byte(body)})
 		if response.StatusCode != 400 || en.runs["test"].Samples[0].Review != "" {
 			t.Fatalf("ambiguous review targeted sample zero: status=%d review=%q", response.StatusCode, en.runs["test"].Samples[0].Review)
 		}
 	}
 	for index, verdict := range []string{"correct", "incorrect"} {
 		body := fmt.Sprintf(`{"id":"test","sample_index":%d,"verdict":%q}`, index, verdict)
-		response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "POST", Path: "/v0/management/plugins/model-quality/runs/review", Body: []byte(body)})
+		response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "POST", Path: "/v0/management/plugins/credential-ops/runs/review", Body: []byte(body)})
 		if response.StatusCode != 200 || en.runs["test"].Samples[index].Review != verdict {
 			t.Fatalf("original position %d failed to retain its own review", index)
 		}
@@ -348,7 +348,7 @@ func TestDeleteManualRunPersistsAndPreservesIdempotency(t *testing.T) {
 	}
 	for range 2 {
 		res := en.Handle(context.Background(), pluginapi.ManagementRequest{
-			Method: "DELETE", Path: "/v0/management/plugins/model-quality/runs",
+			Method: "DELETE", Path: "/v0/management/plugins/credential-ops/runs",
 			Body: []byte(fmt.Sprintf(`{"id":%q}`, run.ID)),
 		})
 		if res.StatusCode != 200 {
@@ -401,7 +401,7 @@ func TestClearManualHistoryAcrossPages(t *testing.T) {
 		}
 	}
 	en.active["worker"] = func() { t.Error("clearing history cancelled an active worker") }
-	req := pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/model-quality/runs/history"}
+	req := pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/credential-ops/runs/history"}
 	filtered := req
 	filtered.Query = url.Values{"id": {deletedIDs[0]}}
 	if res := en.Handle(context.Background(), filtered); res.StatusCode != http.StatusBadRequest || len(en.runs) != len(deletedIDs)+len(kept) {
@@ -468,7 +468,7 @@ func TestRuleHistoryClearRejectsScopeBeforeDeletingRecords(t *testing.T) {
 			if err := en.commitLocked(change); err != nil {
 				t.Fatal(err)
 			}
-			req := pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/model-quality/rules/run-history"}
+			req := pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/credential-ops/rules/run-history"}
 			if mode == "body" {
 				req.Body = []byte(`{"rule_id":"other"}`)
 			} else {
@@ -496,7 +496,7 @@ func TestHistoryAndMetricsCorruptionReturnUnavailable(t *testing.T) {
 			if err := en.store.Write(func(tx *bolt.Tx) error { return tx.Bucket([]byte(bucket)).Put([]byte("broken"), []byte(`{`)) }); err != nil {
 				t.Fatal(err)
 			}
-			response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/model-quality/" + endpoint})
+			response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/credential-ops/" + endpoint})
 			if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(response.Body), `"code":"unavailable"`) {
 				t.Fatal(response.StatusCode, string(response.Body))
 			}

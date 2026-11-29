@@ -17,7 +17,7 @@ async function main() {
     const { origin, hostname, port } = new URL(info.url);
     assert.equal(hostname, '127.0.0.1'); assert.notEqual(port, '8317');
     browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
-    const prefix = '/v0/management/plugins/model-quality', metadata = {};
+    const prefix = '/v0/management/plugins/credential-ops', metadata = {};
     const fixtures = [
       { name: 'inspection_lost_response', route: '/login/accounts/inspect', kind: 'inspection', workspace: 'login', receipt: '/login/batches' },
       { name: 'inspection_not_accepted', missing: true, route: '/login/accounts/inspect', kind: 'inspection', workspace: 'login', receipt: '/login/batches' },
@@ -41,7 +41,7 @@ async function main() {
             state: terminal ? 'completed' : 'accepted', ...(kind === 'run' && terminal ? { result: { count: 1, skipped: 0, scope_batch_id: 'isolated-batch', run_ids: ['isolated-only'] } } : {}) };
         page.on('pageerror', e => errors.push(e.message));
         await page.goto(origin + '/management.html#/auth-files');
-        await page.evaluate(([prefix, key]) => localStorage.setItem('model-quality:management-key:' + prefix, key), [prefix, info.management_key]);
+        await page.evaluate(([prefix, key]) => localStorage.setItem('credential-ops:management-key:' + prefix, key), [prefix, info.management_key]);
         await context.route('**/*', async handler => {
           const req = handler.request(), url = new URL(req.url()), resource = url.pathname.slice(prefix.length);
           assert.equal(url.origin, origin);
@@ -117,7 +117,7 @@ async function main() {
       const first = await pair.newPage(), second = await pair.newPage();
       for (const page of [first, second]) page.setDefaultTimeout(7000);
       await first.goto(origin + '/management.html#/auth-files');
-      await first.evaluate(([p,k]) => localStorage.setItem('model-quality:management-key:' + p, k), [prefix, info.management_key]);
+      await first.evaluate(([p,k]) => localStorage.setItem('credential-ops:management-key:' + p, k), [prefix, info.management_key]);
       const pending = new Map(), recovered = new Set(), cancellationWrites = [];
       let releaseCancelRead;
       let delayedID, startDelayed, releaseDelayed;

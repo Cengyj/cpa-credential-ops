@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/authmaterial"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/authmaterial"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 // Client is the protocol-facing wrapper around the manual redirect transport.

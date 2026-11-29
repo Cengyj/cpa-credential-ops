@@ -86,7 +86,7 @@ def main(argv=None):
         if not (args.quality_scope or args.provider_targets or args.provider_route):
             verify_rule_cleanup(phase, get, fetch, prefix)
         assert get(prefix + '/tasks')[0] == 401
-        assert get('/v0/resource/plugins/model-quality/tasks')[0] == 404
+        assert get('/v0/resource/plugins/credential-ops/tasks')[0] == 404
         tasks = fetch(prefix + '/tasks?limit=30')
         assert not tasks['partial'] and len(tasks['items']) <= 30
         for task in tasks['items']:

@@ -39,7 +39,7 @@ func TestManualDispositionAcknowledgmentRequiresQuiescentUncertainOwner(t *testi
 				f.engine.credentialWrites = map[string]CredentialDisposition{d.ActionID: *d}
 			}
 			eligible := tc.state == "attention" && tc.conflict == ""
-			read := f.engine.Handle(t.Context(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/rules"})
+			read := f.engine.Handle(t.Context(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/rules"})
 			var listing struct {
 				Items []struct {
 					Handling []HandlingSummary `json:"handling"`
@@ -50,7 +50,7 @@ func TestManualDispositionAcknowledgmentRequiresQuiescentUncertainOwner(t *testi
 				listing.Items[0].Handling[0].Operation != d.Operation || tc.conflict == "independent" && listing.Items[0].Handling[0].AnswerOwnerRuleID != "" {
 				t.Fatalf("public handling eligibility differs from the action contract: %s", read.Body)
 			}
-			req := pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/model-quality/rules/handling/acknowledge"}
+			req := pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/credential-ops/rules/handling/acknowledge"}
 			req.Body, _ = json.Marshal(map[string]string{"rule_id": rule.ID, "auth_id": "one", "action_id": d.ActionID})
 			reply := f.engine.Handle(t.Context(), req)
 			if (reply.StatusCode == http.StatusOK) != eligible || (f.engine.managed["one"].State == "acknowledged") != eligible {

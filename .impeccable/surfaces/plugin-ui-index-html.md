@@ -5,7 +5,7 @@ primary_target: "plugin/ui/index.html"
 related_targets: ["plugin/ui/app.js","plugin/ui/style.css","plugin/ui/view.js","plugin/ui/login.js"]
 ---
 
-# Model Quality in CPA
+# Credential Ops in CPA
 
 Mode: Operate. Audience: a self-hosted CPA administrator. The primary setting is the CPA management iframe; direct access remains complete. The fixed CPA plugin-management page and shared UI components remain the visual authority. The 2026-11-15 instruction prioritizes configuration and primary actions in one desktop viewport, especially 1280×720, while long answers, history and rule bodies use local scrolling.
 

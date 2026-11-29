@@ -18,7 +18,7 @@ WORKDIR /src/plugin
 COPY plugin/go.mod plugin/go.sum ./
 COPY plugin/quality/*.go quality/
 COPY plugin/quality/questiondata/*.txt quality/questiondata/
-COPY plugin/cmd/model-quality/*.go cmd/model-quality/
+COPY plugin/cmd/credential-ops/*.go cmd/credential-ops/
 COPY plugin/ui/ ui/
 # Keep the verified modules in this layer so offline builds also work after cache eviction.
 RUN go list -mod=mod -tags credential_ops_host_oauth -test -deps ./... >/dev/null && go mod verify

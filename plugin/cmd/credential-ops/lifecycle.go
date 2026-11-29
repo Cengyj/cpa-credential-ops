@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 

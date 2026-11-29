@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	bolt "go.etcd.io/bbolt"
 )
 

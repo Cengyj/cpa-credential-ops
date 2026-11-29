@@ -17,7 +17,7 @@ async function reserveOnHTTP(reserve) {
   if (!globalThis.indexedDB) return reserve();
   const db = await new Promise(resolve => {
     let open;
-    try { open = indexedDB.open('model-quality-command-reservations', 1); } catch { resolve(); return; }
+    try { open = indexedDB.open('credential-ops-command-reservations', 1); } catch { resolve(); return; }
     open.onupgradeneeded = () => open.result.createObjectStore('reservations');
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => resolve();

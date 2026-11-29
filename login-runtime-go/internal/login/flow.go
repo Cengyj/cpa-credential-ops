@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/legacyruntime"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/legacyruntime"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 type policy struct {

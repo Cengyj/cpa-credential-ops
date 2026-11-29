@@ -32,15 +32,17 @@ spec.loader.exec_module(builder)
 payload, checksum = builder.embed_runtime(bundle, 'linux', ARCH, '/usr/local/go/bin/go')
 run(['go', 'test', '-tags', 'loginbundle_embedded', './...'], ROOT / 'plugin')
 run(['go', 'vet', '-tags', 'loginbundle_embedded', './...'], ROOT / 'plugin')
-library = OUT / 'model-quality.so'
-run(['go', 'build', '-tags', 'loginbundle_embedded', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', str(library), './cmd/model-quality'], ROOT / 'plugin')
-archive = OUT / f'model-quality-v{builder.PLUGIN_VERSION}-linux-{ARCH}.zip'
+library = OUT / 'credential-ops.so'
+run(['go', 'build', '-tags', 'loginbundle_embedded', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', str(library), './cmd/credential-ops'], ROOT / 'plugin')
+archive = OUT / f'credential-ops_{builder.PLUGIN_VERSION}_linux_{ARCH}.zip'
 with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as package:
     package.write(library, library.name)
 checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (library, archive)}
 shutil.copy2(ROOT / 'build-inputs.json', OUT / 'build-inputs.json')
-(OUT / 'SHA256SUMS').write_text(''.join(f'{value}  {name}\n' for name, value in checksums.items()))
+for name in ('checksums.txt', 'SHA256SUMS'):
+    (OUT / name).write_text(''.join(f'{value}  {filename}\n' for filename, value in checksums.items()))
 (OUT / 'build-manifest.json').write_text(json.dumps({
+    'plugin_id': 'credential-ops',
     'host_version': HOST_BUILD['version'], 'host_source': HOST_BUILD,
     'plugin_version': builder.PLUGIN_VERSION, 'runtime_version': builder.RUNTIME_VERSION,
     'platform': 'linux', 'arch': ARCH, 'embedded_archive_sha256': checksum,
@@ -52,3 +54,7 @@ shutil.copy2(ROOT / 'build-inputs.json', OUT / 'build-inputs.json')
     'ui_version': json.loads((ROOT / 'plugin/ui/index.html').read_text().split('<script type="application/json" id="build-info">', 1)[1].split('</script>', 1)[0])['ui_version'],
     'ui_source_sha256': {name: hashlib.sha256((ROOT / 'plugin/ui' / name).read_bytes()).hexdigest() for name in json.loads((ROOT / 'plugin/ui/public_assets.json').read_text())},
 }, indent=2) + '\n')
+installation = subprocess.check_output(
+    ['go', 'run', str(ROOT / 'scripts/verify_standard_package.go'), str(OUT)], cwd=ROOT / 'plugin')
+json.loads(installation)
+(OUT / 'package-installation.json').write_bytes(installation)

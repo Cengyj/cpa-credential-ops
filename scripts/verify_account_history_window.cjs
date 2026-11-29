@@ -53,9 +53,9 @@ async function main() {
     });
     const page = await ctx.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    const prefix = '/v0/management/plugins/model-quality';
+    const prefix = '/v0/management/plugins/credential-ops';
     await page.goto(origin + '/management.html#/auth-files');
-    await page.evaluate(([prefix,key])=>localStorage.setItem('model-quality:management-key:'+prefix,key), [prefix,info.management_key]);
+    await page.evaluate(([prefix,key])=>localStorage.setItem('credential-ops:management-key:'+prefix,key), [prefix,info.management_key]);
     await page.goto(origin + '/#login');
     await page.locator('#account-history-open:enabled').click();
     await page.locator('#login-task-search').fill('absent-from-archive');

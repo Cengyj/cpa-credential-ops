@@ -40,7 +40,7 @@ func TestDeleteRuleClearsErrorSourcesWithoutTouchingCPA(t *testing.T) {
 	}
 	before := f.probes + f.nativeCalls
 	body, _ := json.Marshal(map[string]any{"id": rule.ID, "revision": rule.Revision, "idempotency_key": "delete-error-rule"})
-	resp := en.Handle(ctx, pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/model-quality/rules", Body: body})
+	resp := en.Handle(ctx, pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/credential-ops/rules", Body: body})
 	var receipt ruleCommandReceipt
 	if resp.StatusCode != http.StatusAccepted || json.Unmarshal(resp.Body, &receipt) != nil || receipt.Kind != "delete" {
 		t.Fatal(resp.StatusCode, string(resp.Body))

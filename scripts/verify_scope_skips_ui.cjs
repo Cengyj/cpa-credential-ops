@@ -48,7 +48,7 @@ async function main() {
     let failRules = false, shortHistory = false;
     await page.route('**/*', async route => {
       const req = route.request(), u = new URL(req.url()); assert.equal(u.origin, origin);
-      const api = u.pathname.slice('/v0/management/plugins/model-quality'.length);
+      const api = u.pathname.slice('/v0/management/plugins/credential-ops'.length);
       if (req.method() === 'GET') {
         if (api === '/rules') {
           if (failRules) return route.fulfill({ status: 503, json: { error: 'temporary rule list failure' } });

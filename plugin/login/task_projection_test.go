@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	"github.com/MoeForge/moego/json"
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	bolt "go.etcd.io/bbolt"
 )
@@ -160,7 +160,7 @@ func TestDiscoveredBatchDetailsPaginateOnlySafeOutcomeFields(t *testing.T) {
 	if err != nil || listed.Partial || len(listed.Items) != 1 || listed.Items[0].ResultPage != nil {
 		t.Fatal("batch outcomes downloaded with list", err)
 	}
-	request := pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/model-quality/tasks/detail", Query: url.Values{"ref": {"account_batch:" + id}, "result_offset": {"100"}, "result_limit": {"100"}}}
+	request := pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/credential-ops/tasks/detail", Query: url.Values{"ref": {"account_batch:" + id}, "result_offset": {"100"}, "result_limit": {"100"}}}
 	response := taskquery.Handle(request, providers)
 	if response.StatusCode != 200 {
 		t.Fatal(response.StatusCode, string(response.Body))

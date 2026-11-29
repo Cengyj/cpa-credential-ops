@@ -17,6 +17,8 @@
 !.env.sample
 config.yaml
 auths/
+credential-ops-data/
+# Preserve exclusion of legacy private stores.
 model-quality-data/
 plugin-data/
 **/accounts/security/

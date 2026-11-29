@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/conversion"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	bolt "go.etcd.io/bbolt"
 )

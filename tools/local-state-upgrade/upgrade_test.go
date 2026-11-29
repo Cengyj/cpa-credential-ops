@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/account"
 	bolt "go.etcd.io/bbolt"
 )
 

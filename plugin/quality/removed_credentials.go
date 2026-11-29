@@ -128,7 +128,7 @@ func (en *Engine) watchFinishedRounds() {
 			return
 		case <-en.roundEnded:
 			if err := en.checkFinishedRounds(en.ctx); err != nil {
-				log.Debug("model-quality: could not verify removed credentials at round end")
+				log.Debug("credential-ops: could not verify removed credentials at round end")
 			}
 		}
 	}

@@ -116,7 +116,7 @@ func TestDeleteLoginHistoryRejectsActiveAndUnreconciledRecords(t *testing.T) {
 
 func TestHistoryDeletionRemovesResponseCopiesIncludingLateReplies(t *testing.T) {
 	s := offlineService(t, offlineOptions(t))
-	payload := map[string]any{"consumer_plugin": "model-quality", "method": "browser", "intent": "import"}
+	payload := map[string]any{"consumer_plugin": "credential-ops", "method": "browser", "intent": "import"}
 	start := securityRequest(t, s, "delete-start", "/start", payload)
 	if start.StatusCode != 200 {
 		t.Fatal(start.StatusCode)

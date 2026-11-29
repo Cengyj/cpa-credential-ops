@@ -406,13 +406,18 @@ func main() {
 			} `yaml:"plugins"`
 		}
 		raw, err := os.ReadFile(os.Args[2])
-		if err != nil || yaml.Unmarshal(raw, &config) != nil || config.Server.Port != 8317 ||
-			config.OAuth.AuthDir != "/data/auth" || config.Plugins.Dir != "/data/plugins" ||
-			config.Plugins.Configs["model-quality"].DataDir != "/data/plugin-data/model-quality" {
+		if err != nil || yaml.Unmarshal(raw, &config) != nil {
 			fmt.Fprintln(os.Stderr, "8318 mounted paths could not be verified")
 			os.Exit(1)
 		}
-		fmt.Println(`{"verified":true,"container_port":8317,"plugin_data_dir":"/data/plugin-data/model-quality"}`)
+		_, previous := config.Plugins.Configs["model-quality"]
+		if previous || config.Server.Port != 8317 ||
+			config.OAuth.AuthDir != "/data/auth" || config.Plugins.Dir != "/data/plugins" ||
+			config.Plugins.Configs["credential-ops"].DataDir != "/data/plugin-data/credential-ops" {
+			fmt.Fprintln(os.Stderr, "8318 mounted paths could not be verified")
+			os.Exit(1)
+		}
+		fmt.Println(`{"verified":true,"container_port":8317,"plugin_data_dir":"/data/plugin-data/credential-ops"}`)
 		return
 	}
 	if len(os.Args) != 3 {

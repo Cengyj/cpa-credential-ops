@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/authmaterial"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 	"github.com/MoeForge/moego/base64"
 	json "github.com/MoeForge/moego/json"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/authmaterial"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
 )
 
 const disableEndpoint = "/backend-api/accounts/mfa/user/disable_in_house"

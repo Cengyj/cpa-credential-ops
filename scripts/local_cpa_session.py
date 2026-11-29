@@ -40,16 +40,10 @@ def process(strict=True):
 def ready():
     access = json.loads((SITE / 'access-info.json').read_text())
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for prefix in ['/v0/management/plugins/model-quality', '/v8/management/plugins/model-quality']:
-        request = urllib.request.Request('http://127.0.0.1:8317' + prefix + '/targets',
-            headers={'Authorization': 'Bearer ' + access['management_key']})
-        try:
-            with client.open(request, timeout=2) as response:
-                json.load(response)
-            return
-        except urllib.error.HTTPError as error:
-            if error.code != 404 or prefix.startswith('/v8/'):
-                raise
+    request = urllib.request.Request('http://127.0.0.1:8317/v0/management/plugins/credential-ops/targets',
+        headers={'Authorization': 'Bearer ' + access['management_key']})
+    with client.open(request, timeout=2) as response:
+        json.load(response)
 
 
 def main():
@@ -68,7 +62,7 @@ def main():
         print('CPA stopped; configuration, credentials and plugin state are preserved.')
     elif command == 'start':
         if not pid:
-            plist = plistlib.loads((SITE / 'local.cpa.model-quality.plist').read_bytes())
+            plist = plistlib.loads((SITE / 'local.cpa.credential-ops.plist').read_bytes())
             with (SITE / 'logs/stdout.log').open('ab') as stdout, (SITE / 'logs/stderr.log').open('ab') as stderr:
                 child = subprocess.Popen(plist['ProgramArguments'], cwd=SITE, stdin=subprocess.DEVNULL,
                     stdout=stdout, stderr=stderr, start_new_session=True, close_fds=True)
@@ -79,7 +73,7 @@ def main():
         while time.monotonic() < deadline:
             try:
                 ready()
-                print('CPA and model-quality are ready: http://127.0.0.1:8317/management.html (session process)')
+                print('CPA and credential-ops are ready: http://127.0.0.1:8317/management.html (session process)')
                 return
             except (OSError, ValueError):
                 waiter.wait(.25)

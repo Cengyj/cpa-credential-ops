@@ -22,7 +22,7 @@ from smoke_scope_skips import CATALOG_EXCLUDED_MODEL, verify_scope_skips
 
 HOST = 'cliproxyapi:8.0.76-local'
 CURL = 'golang:1.26-bookworm'
-PREFIX = '/v0/management/plugins/model-quality'
+PREFIX = '/v0/management/plugins/credential-ops'
 
 
 def docker(*args, **kwargs):
@@ -44,7 +44,7 @@ def main(package, output, interrupt_status=False, upstream_errors=False, scope_s
         host, host_label, platform = HOST, 'unchanged official 8.0.76', 'linux/arm64'
         if manifest.get('arch') != 'arm64' or not manifest.get('host_version', '').startswith('8.0.76'):
             raise ValueError('unrecognized synthetic host/package combination')
-    archive = package / f'model-quality-v{manifest["plugin_version"]}-linux-{manifest["arch"]}.zip'
+    archive = package / f'credential-ops_{manifest["plugin_version"]}_linux_{manifest["arch"]}.zip'
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == manifest['checksums'][archive.name]
     name = 'mq-policy-check-' + uuid.uuid4().hex[:10]
     mock = name + '-upstream'
@@ -172,9 +172,9 @@ def main(package, output, interrupt_status=False, upstream_errors=False, scope_s
         for directory in ['auths', 'plugins', 'data']:
             (root / directory).mkdir()
         with zipfile.ZipFile(archive) as z:
-            library = z.read('model-quality.so')
-            assert hashlib.sha256(library).hexdigest() == manifest['checksums']['model-quality.so']
-            (root / 'plugins/model-quality.so').write_bytes(library)
+            library = z.read('credential-ops.so')
+            assert hashlib.sha256(library).hexdigest() == manifest['checksums']['credential-ops.so']
+            (root / 'plugins/credential-ops.so').write_bytes(library)
         def credential(name):
             return {'type': 'codex', 'access_token': 'offline-only-' + name, 'account_id': 'synthetic-' + name, 'email': name + '@example.test', 'base_url': 'http://127.0.0.1:18887/v1'}
         if queued_interruption:
@@ -200,12 +200,12 @@ def main(package, output, interrupt_status=False, upstream_errors=False, scope_s
         observed_credentials.update(account + '.json' for account in credentials)
         for account, data in credentials.items():
             (root / 'auths' / (account + '.json')).write_text(json.dumps(data))
-        config = {'config-version': 8, 'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False}, 'kv-store': {'path': '/probe/kv.db'}}, 'management': {'secret-key': key, 'disable-control-panel': True, 'disable-auto-update-panel': True}, 'oauth': {'auth-dir': '/probe/auths'}, 'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'model-quality': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}}}
+        config = {'config-version': 8, 'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False}, 'kv-store': {'path': '/probe/kv.db'}}, 'management': {'secret-key': key, 'disable-control-panel': True, 'disable-auto-update-panel': True}, 'oauth': {'auth-dir': '/probe/auths'}, 'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'credential-ops': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}}}
         if manual_readmission:
             # The second explicit test crosses a retired limit supplied by an older host config.
-            config['plugins']['configs']['model-quality'].update(daily_calls=1, max_samples=1)
+            config['plugins']['configs']['credential-ops'].update(daily_calls=1, max_samples=1)
         if queued_interruption:
-            config['plugins']['configs']['model-quality']['workers'] = 1
+            config['plugins']['configs']['credential-ops']['workers'] = 1
         native_codex = runtime_policy or manual_readmission or quality_operations or queued_interruption
         if native_codex:
             config['access'] = {'api-keys': [business_key]}
@@ -219,7 +219,7 @@ def main(package, output, interrupt_status=False, upstream_errors=False, scope_s
         adapter_port = 18479 if interrupt_status or record_writes else 18379
         business_fixture = ['--add-host', 'chatgpt.com:127.0.0.1', '-e', 'SSL_CERT_FILE=/probe/fixture-cert.pem'] if native_codex else []
         def start_host():
-            docker('run', '-d', '--platform', platform, '--pull=never', '--network', 'none', '--name', name, *business_fixture, '-e', f'MODEL_QUALITY_CPA_URL=http://127.0.0.1:{adapter_port}', '--mount', f'type=bind,source={root},target=/probe', host, './CLIProxyAPI', '--config', '/probe/config.yaml', '--standalone', '--local-model')
+            docker('run', '-d', '--platform', platform, '--pull=never', '--network', 'none', '--name', name, *business_fixture, '-e', f'CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:{adapter_port}', '--mount', f'type=bind,source={root},target=/probe', host, './CLIProxyAPI', '--config', '/probe/config.yaml', '--standalone', '--local-model')
 
         start_host()
         try:

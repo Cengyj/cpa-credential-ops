@@ -194,7 +194,7 @@ func TestFixedRuleRequestVerifiesSelectionBeforeSaving(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp := en.Handle(t.Context(), pluginapi.ManagementRequest{Method: method, Path: "/v0/management/plugins/model-quality" + path, Body: raw})
+		resp := en.Handle(t.Context(), pluginapi.ManagementRequest{Method: method, Path: "/v0/management/plugins/credential-ops" + path, Body: raw})
 		if resp.StatusCode != want {
 			t.Fatalf("%s %s wanted %d, got %d: %s", method, path, want, resp.StatusCode, resp.Body)
 		}

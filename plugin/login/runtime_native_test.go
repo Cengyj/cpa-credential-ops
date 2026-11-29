@@ -27,7 +27,7 @@ func nativeFixture(t *testing.T, script string) *Runtime {
 	if e != nil {
 		t.Fatal(e)
 	}
-	raw, _ := Encode(map[string]any{"schema_version": 2, "runtime_version": "2.0.1", "engine": "go_sobek_protocol", "platform": runtime.GOOS, "arch": runtime.GOARCH, "entrypoint": "bin/login-runtime", "files": map[string]string{"bin/login-runtime": hash}})
+	raw, _ := Encode(map[string]any{"schema_version": 2, "runtime_version": "2.3.0", "engine": "go_sobek_protocol", "platform": runtime.GOOS, "arch": runtime.GOARCH, "entrypoint": "bin/login-runtime", "files": map[string]string{"bin/login-runtime": hash}})
 	path := filepath.Join(root, "manifest.json")
 	if e = os.WriteFile(path, raw, 0600); e != nil {
 		t.Fatal(e)
@@ -39,9 +39,9 @@ func runtimeInput() RuntimeRequest {
 }
 
 const nativeSuccess = `cat >/dev/null
-test "$MQ_LOGIN_OWNER_FD" = 3 || exit 81
+test "$CREDENTIAL_OPS_LOGIN_OWNER_FD" = 3 || exit 81
 test -p /dev/fd/3 || exit 82
-test -z "${HTTPS_PROXY+x}${NODE_OPTIONS+x}${MQ_LOGIN_BROWSER_PATH+x}" || exit 83
+test -z "${HTTPS_PROXY+x}${NODE_OPTIONS+x}${CREDENTIAL_OPS_LOGIN_BROWSER_PATH+x}" || exit 83
 printf '%s\n' '{"version":1,"type":"progress","job_id":"fixture","attempt":1,"phase":"runtime_start"}' '{"version":1,"job_id":"fixture","attempt":1,"callback_url":"http://localhost:1455/auth/callback?code=fixture-code&state=fixture-state"}'
 `
 
@@ -79,19 +79,22 @@ func TestPortableNativeWorkerRejectsLegacyOrChangedBundle(t *testing.T) {
 	}
 }
 
-func TestNativeRuntimeVersionCapabilitiesIncludeWorkspaceSelection(t *testing.T) {
+func TestNativeRuntimeRequiresCredentialOpsProtocolVersion(t *testing.T) {
 	for _, tc := range []struct {
 		version  string
 		login    bool
 		security bool
 	}{
-		{version: "2.0.1", login: true, security: false},
-		{version: "2.1.0", login: true, security: false},
-		{version: "2.1.1", login: true, security: false},
-		{version: "2.1.2", login: true, security: false},
-		{version: "2.1.3", login: true, security: false},
-		{version: "2.2.0", login: true, security: false},
-		{version: "2.2.1", login: true, security: true},
+		{version: "2.0.0"},
+		{version: "2.0.1"},
+		{version: "2.1.0"},
+		{version: "2.1.1"},
+		{version: "2.1.2"},
+		{version: "2.1.3"},
+		{version: "2.2.0"},
+		{version: "2.2.1"},
+		{version: "2.3.0", login: true, security: true},
+		{version: "2.3.1"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			r := nativeFixture(t, "exit 99\n")
@@ -108,6 +111,11 @@ func TestNativeRuntimeVersionCapabilitiesIncludeWorkspaceSelection(t *testing.T)
 			}
 			if err := r.Capabilities(); (err == nil) != tc.login {
 				t.Fatalf("runtime version %s login capability: %v", tc.version, err)
+			}
+			if !tc.login {
+				if _, err := r.Run(t.Context(), runtimeInput()); err == nil || err.Error() != "runtime_invalid" {
+					t.Fatalf("runtime version %s was not rejected before execution: %v", tc.version, err)
+				}
 			}
 			opts := offlineOptions(t)
 			opts.Runtime = r
@@ -140,7 +148,7 @@ func TestPortableNativeWorkerCancellationClosesOwner(t *testing.T) {
 
 func TestNativeCommitPipeAcknowledgesOnlyAfterPersistence(t *testing.T) {
 	script := `cat >/dev/null
-test "$MQ_LOGIN_COMMIT_FD" = 4 || exit 81
+test "$CREDENTIAL_OPS_LOGIN_COMMIT_FD" = 4 || exit 81
 printf '%s\n' '{"version":1,"type":"factor_verified","job_id":"fixture","attempt":1,"factor_id":"verified-factor"}'
 dd bs=1 count=1 <&4 >/dev/null 2>&1 || exit 82
 printf '%s\n' '{"version":1,"type":"security_commit","job_id":"fixture","attempt":1}'

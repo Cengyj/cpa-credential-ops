@@ -153,7 +153,7 @@ class RecordingRelay(BaseHTTPRequestHandler):
             if (ROOT / 'calls.jsonl').is_file() and len((ROOT / 'calls.jsonl').read_text().splitlines()) >= target['calls']:
                 audit = HTTPConnection('127.0.0.1', 18379, timeout=5)
                 try:
-                    audit.request('GET', '/v0/management/plugins/model-quality/runs?rule_id=' + target['rule'],
+                    audit.request('GET', '/v0/management/plugins/credential-ops/runs?rule_id=' + target['rule'],
                                   headers={'Authorization': self.headers['Authorization']})
                     rows = json.loads(audit.getresponse().read())['items']
                 finally:

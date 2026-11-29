@@ -34,7 +34,7 @@ const REJECTION_TEXT = {
 
 export function browserExecutable() {
   // The host sets this only after checking its administrator-installed manifest.
-  if (process.env.MQ_LOGIN_BROWSER_PATH) return isAbsolute(process.env.MQ_LOGIN_BROWSER_PATH) && existsSync(process.env.MQ_LOGIN_BROWSER_PATH) ? process.env.MQ_LOGIN_BROWSER_PATH : '';
+  if (process.env.CREDENTIAL_OPS_LOGIN_BROWSER_PATH) return isAbsolute(process.env.CREDENTIAL_OPS_LOGIN_BROWSER_PATH) && existsSync(process.env.CREDENTIAL_OPS_LOGIN_BROWSER_PATH) ? process.env.CREDENTIAL_OPS_LOGIN_BROWSER_PATH : '';
   const candidates = process.platform === 'darwin'
     ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Chromium.app/Contents/MacOS/Chromium']
     : process.platform === 'win32'

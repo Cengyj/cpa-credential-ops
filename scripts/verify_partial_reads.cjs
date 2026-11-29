@@ -29,7 +29,7 @@ async function main() {
     const capture = (page, name) => out && page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' });
     const status = page => page.evaluate(() => ({
       connected: document.body.classList.contains('connected'),
-      saved: !!localStorage.getItem('model-quality:management-key:/v0/management/plugins/model-quality'),
+      saved: !!localStorage.getItem('credential-ops:management-key:/v0/management/plugins/credential-ops'),
       header: document.querySelector('#data-state').textContent,
       warning: document.querySelector('#data-state').classList.contains('stale'),
       credentialNote: document.querySelector('#target-summary').textContent,
@@ -63,7 +63,7 @@ async function main() {
             control.metricsEntered?.release();
             await control.holdMetrics.promise;
           }
-          if (control.split && u.pathname === '/v0/management/plugins/model-quality/targets') {
+          if (control.split && u.pathname === '/v0/management/plugins/credential-ops/targets') {
             const offset = Number(u.searchParams.get('offset'));
             control.offsets.push(offset);
             if (!offset) { control.firstEntered.release(); await control.split.promise; }
@@ -208,7 +208,7 @@ async function main() {
       control.split = gate(); control.firstEntered = gate(); control.offsets = [];
       await page.click('#refresh'); await control.firstEntered.promise;
       await page.click('[data-page=login]');
-      const response = outer.waitForResponse(r => new URL(r.url()).pathname === '/v0/management/plugins/model-quality/targets');
+      const response = outer.waitForResponse(r => new URL(r.url()).pathname === '/v0/management/plugins/credential-ops/targets');
       control.split.release(); await (await response).finished(); await settle();
       assert.deepEqual(control.offsets,[0]);
       return {requestedOffsets:[...control.offsets],displayReadAfterLeaving:0};

@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/internal/privatebolt"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/internal/privatebolt"
 	bolt "go.etcd.io/bbolt"
 )
 

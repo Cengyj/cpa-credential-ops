@@ -8,7 +8,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const prefix = '/v0/management/plugins/model-quality';
+const prefix = '/v0/management/plugins/credential-ops';
 const output = path.resolve(process.env.UI_OUTPUT || 'artifacts/disclosure-controls');
 const task = { ref: 'account_job:fixture-job-failed', id: 'fixture-job-failed', domain: 'accounts', kind: 'login', source: 'manual',
   status: 'failed', active: false, needs_attention: true, object: { id: 'fixture-failed', label: '合成失败任务' },

@@ -21,14 +21,14 @@ def check(library, output):
             private.mkdir(mode=0o700, parents=True)
             (root / 'auths').mkdir()
             (root / 'plugins').mkdir()
-            shutil.copyfile(library, root / 'plugins/model-quality.so')
+            shutil.copyfile(library, root / 'plugins/credential-ops.so')
             key = secrets.token_urlsafe(32)
             config = {
                 'config-version': 8,
                 'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False}, 'kv-store': {'path': '/probe/kv.db'}},
                 'management': {'secret-key': key, 'disable-control-panel': True, 'disable-auto-update-panel': True},
                 'oauth': {'auth-dir': '/probe/auths'},
-                'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'model-quality': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
+                'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'credential-ops': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
             }
             (root / 'config.yaml').write_text(json.dumps(config))
             name = 'mq-auth-storage-' + uuid.uuid4().hex[:12]
@@ -65,7 +65,7 @@ def check(library, output):
 
             def start(mounts):
                 docker('run', '-d', '--pull=never', '--network', 'none', '--name', name,
-                       '-e', 'MODEL_QUALITY_CPA_URL=http://127.0.0.1:18379', '--mount',
+                       '-e', 'CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:18379', '--mount',
                        f'type=bind,source={root},target=/probe', *mounts, HOST, './CLIProxyAPI',
                        '--config', '/probe/config.yaml', '--standalone', '--local-model')
                 docker('run', '-d', '--pull=never', '--network', 'container:' + name, '--name', sidecar,

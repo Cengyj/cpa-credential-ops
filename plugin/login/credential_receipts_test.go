@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
-	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/conversion"
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
 )
 
 // This offline host exposes only the account fixture's known file entries.

@@ -27,7 +27,7 @@
 
 ## 官方接口与实际探测
 
-CPA 源码保持不变。插件业务入口为已认证的 `/v0/management/plugins/model-quality/`；SDK `/v8` 为 Go 模块版本。静态资源 GET 不执行业务操作。
+CPA 源码保持不变。插件业务入口为已认证的 `/v0/management/plugins/credential-ops/`；SDK `/v8` 为 Go 模块版本。静态资源 GET 不执行业务操作。
 
 | 接口或通道 | 用途 |
 | --- | --- |
@@ -75,7 +75,7 @@ CPA 源码保持不变。插件业务入口为已认证的 `/v0/management/plugi
 
 后台管理授权经正式 CPA 鉴权后存入插件专用私有目录。恢复凭据、只读就绪检查与清除操作见[持久化说明](PERSISTENCE_CN.md)。管理探测或处置要求当前管理授权已就绪。页面退出对既有后台许可没有影响。
 
-默认 CPA 管理地址 `http://127.0.0.1:8317`；其他监听端口由 CPA 进程环境 `MODEL_QUALITY_CPA_URL` 指定，限回环 IP，禁止代理与重定向。容器内使用容器监听端口。
+默认 CPA 管理地址 `http://127.0.0.1:8317`；其他监听端口由 CPA 进程环境 `CREDENTIAL_OPS_CPA_URL` 指定，限回环 IP，禁止代理与重定向。容器内使用容器监听端口。
 
 ## 回归定位
 

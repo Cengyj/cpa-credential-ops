@@ -1,5 +1,5 @@
 {
-  "name": "model-quality-login-runtime",
+  "name": "credential-ops-login-runtime",
   "version": "1.2.2",
   "private": true,
   "type": "module",

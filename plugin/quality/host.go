@@ -400,7 +400,7 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 				once.Do(func() {
 					var ignored any
 					if closeErr := h.call(context.Background(), "host.model.stream_close", pluginapi.HostModelStreamCloseRequest{StreamID: opened.StreamID}, &ignored); closeErr != nil {
-						log.Warn("model-quality: host stream cleanup failed")
+						log.Warn("credential-ops: host stream cleanup failed")
 					}
 				})
 			}

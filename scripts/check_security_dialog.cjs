@@ -123,7 +123,7 @@ module.exports = async function checkSecurityDialog({ page, frame, origin, out, 
   await get('close').click(); assert(await focused(opener));
   await opener.click(); await defaults(); await get('cancel').click();
   const longEmail = `${'a'.repeat(60)}@${'b'.repeat(50)}.${'c'.repeat(40)}.example.test`;
-  const listURL = `${origin}/v0/management/plugins/model-quality/login/accounts`;
+  const listURL = `${origin}/v0/management/plugins/credential-ops/login/accounts`;
   let revisionDelta = 0;
   const customize = async route => {
     assert.equal(route.request().method(), 'GET');

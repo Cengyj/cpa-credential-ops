@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 	"github.com/MoeForge/moego/ojson"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
 )
 
 const requestFixture = `{"version":1,"type":"diagnostic","job_id":"fixture","attempt":1,"event":"request","phase":"password","request_kind":"password_verify","method":"POST","http_status":403,"duration_ms":1234,"failed":false}`

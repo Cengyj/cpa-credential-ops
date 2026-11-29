@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
 
@@ -19,7 +19,7 @@ func TestOfficialManagementRoutesUseAuthenticatedPluginNamespace(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, route := range registration["routes"].([]quality.ManagementRoute) {
-		if !strings.HasPrefix(route.Path, "/v0/management/plugins/model-quality/") {
+		if !strings.HasPrefix(route.Path, "/v0/management/plugins/credential-ops/") {
 			t.Fatalf("route outside plugin namespace: %s", route.Path)
 		}
 		key := route.Method + " " + route.Path
@@ -30,7 +30,7 @@ func TestOfficialManagementRoutesUseAuthenticatedPluginNamespace(t *testing.T) {
 	}
 	for _, required := range []string{"GET /targets", "POST /runs", "DELETE /runs/history", "GET /login/capabilities"} {
 		method, path, _ := strings.Cut(required, " ")
-		if !seen[method+" /v0/management/plugins/model-quality"+path] {
+		if !seen[method+" /v0/management/plugins/credential-ops"+path] {
 			t.Fatal("missing route:", required)
 		}
 	}

@@ -27,6 +27,7 @@ COPY host/ /src/host/
 COPY plugin/ /src/plugin/
 COPY login-runtime-go/ /src/login-runtime-go/
 COPY scripts/build_official_plugin.py /src/scripts/build_official_plugin.py
+COPY scripts/verify_standard_package.go /src/scripts/verify_standard_package.go
 COPY build_plugin.py /src/build_plugin.py
 COPY host-build.json /src/host-build.json
 COPY build-inputs.json /src/build-inputs.json

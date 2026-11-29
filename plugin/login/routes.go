@@ -11,7 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-const RoutePrefix = "/v0/management/plugins/model-quality/login"
+const RoutePrefix = "/v0/management/plugins/credential-ops/login"
 
 // These routes are plugin-owned and inherit the official host's management
 // authentication. Public plugin resources contain only static UI assets.

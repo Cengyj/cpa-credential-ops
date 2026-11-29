@@ -24,6 +24,7 @@ const runtimeOutputLimit = 12 << 10
 const runtimeStreamLimit = 128 << 10
 const runtimeProgressLimit = 64
 const runtimeManifestLimit = 512 << 10
+const nativeRuntimeVersion = "2.3.0"
 
 // Runtime executes a local, administrator-installed authorization worker.
 // No secrets are placed in command arguments, environment, or diagnostic errors.
@@ -139,7 +140,7 @@ func (r *Runtime) verify() (runtimeManifest, error) {
 	}
 	var executable string
 	var required []string
-	if manifest.Get("schema_version").Raw != "2" || (version != "2.0.0" && version != "2.0.1" && version != "2.1.0" && version != "2.1.1" && version != "2.1.2" && version != "2.1.3" && version != "2.2.0" && version != "2.2.1") || manifest.Get("engine").String() != "go_sobek_protocol" || manifest.Get("entrypoint").String() != "bin/login-runtime" || manifest.Get("node").Exists() || manifest.Get("browser").Exists() {
+	if manifest.Get("schema_version").Raw != "2" || version != nativeRuntimeVersion || manifest.Get("engine").String() != "go_sobek_protocol" || manifest.Get("entrypoint").String() != "bin/login-runtime" || manifest.Get("node").Exists() || manifest.Get("browser").Exists() {
 		return out, runtimeError("runtime_invalid")
 	}
 	executable = "bin/login-runtime"
@@ -450,10 +451,10 @@ func (r *Runtime) RunWithDiagnostics(ctx context.Context, request RuntimeRequest
 	defer commitRead.Close()
 	defer commitWrite.Close()
 	cmd.ExtraFiles = []*os.File{ownerRead, commitRead}
-	cmd.Env = append(cmd.Env, "MQ_LOGIN_COMMIT_FD=4")
+	cmd.Env = append(cmd.Env, "CREDENTIAL_OPS_LOGIN_COMMIT_FD=4")
 	stopCommit := context.AfterFunc(ctx, func() { _ = commitWrite.Close() })
 	defer stopCommit()
-	cmd.Env = append(cmd.Env, "MQ_LOGIN_OWNER_FD=3")
+	cmd.Env = append(cmd.Env, "CREDENTIAL_OPS_LOGIN_OWNER_FD=3")
 	stopOwner := context.AfterFunc(ctx, func() { _ = ownerWrite.Close() })
 	defer stopOwner()
 	cmd.Stdin = bytes.NewReader(raw)

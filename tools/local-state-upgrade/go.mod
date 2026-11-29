@@ -1,19 +1,17 @@
-module github.com/cliproxyapi-plugins/local-state-upgrade
+module github.com/Cengyj/cpa-credential-ops/tools/local-state-upgrade
 
 go 1.26.10
 
 require (
-	github.com/cliproxyapi-plugins/model-quality v0.0.0
+	github.com/Cengyj/cpa-credential-ops/plugin v0.0.0
+	github.com/MoeForge/moego v0.1.0-alpha.4
 	github.com/google/uuid v1.6.0
 	go.etcd.io/bbolt v1.5.0
 )
 
-require (
-	github.com/MoeForge/moego v0.1.0-alpha.1 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-)
+require golang.org/x/sys v0.48.0 // indirect
 
-replace github.com/cliproxyapi-plugins/model-quality => ../../plugin
+replace github.com/Cengyj/cpa-credential-ops/plugin => ../../plugin
 
 replace github.com/router-for-me/CLIProxyAPI/v8 => ../../workspaces/CLIProxyAPI-official
 

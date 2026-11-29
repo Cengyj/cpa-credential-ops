@@ -224,10 +224,10 @@ async function run() {
     await visible('#account-security-dialog'); assert(await find('#account-security-dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
     await click('#account-security-cancel');
     assert(await find(more('fixture-enabled')).evaluate(el => document.activeElement === el));
-    await page.route('**/model-quality/login/accounts', route => route.fulfill({ status: 503, json: { code: 'storage_unavailable' } }));
+    await page.route('**/credential-ops/login/accounts', route => route.fulfill({ status: 503, json: { code: 'storage_unavailable' } }));
     await click('#refresh'); await visible('#account-list-summary'); assert(await find('.account-row').count() > 0);
     assert.equal(await find('#login-sync-status').count(), 0);
-    assert(await find('#account-import-open').isDisabled()); await page.unroute('**/model-quality/login/accounts');
+    assert(await find('#account-import-open').isDisabled()); await page.unroute('**/credential-ops/login/accounts');
     await click('#refresh'); await visible('#account-import-open:enabled'); await visible('#account-list-summary', false);
     report.checks.push('Keyboard skip preserves the route; 320px import and security dialogs fit; failed reads retain the directory and block writes until explicit refresh succeeds');
     await page.goto(`${origin}/embedded.html?page=login&theme=dark`);

@@ -3,7 +3,7 @@ package legacyruntime
 import (
 	"context"
 	"errors"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 	"io"
 	"net/http"
 	"net/http/httptest"

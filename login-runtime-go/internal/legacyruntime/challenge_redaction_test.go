@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/logging"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/logging"
 )
 
 func TestChallengeFailureWordingSurvivesProductionRedaction(t *testing.T) {

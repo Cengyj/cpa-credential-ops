@@ -22,7 +22,7 @@ func TestHostErrorRetainsStructuredStatus(t *testing.T) {
 }
 
 func TestPublicResourceGETPreconditions(t *testing.T) {
-	const path = "/v0/resource/plugins/model-quality/index.html"
+	const path = "/v0/resource/plugins/credential-ops/index.html"
 	request := func(headers http.Header) pluginapi.ManagementResponse {
 		t.Helper()
 		payload, err := json.Marshal(pluginapi.ManagementRequest{Method: http.MethodGet, Path: path, Headers: headers})
@@ -60,7 +60,7 @@ func TestPublicResourceGETPreconditions(t *testing.T) {
 
 func TestPublicResourcesStayStaticAndMatchExactRegisteredPaths(t *testing.T) {
 	for _, resource := range staticResources {
-		raw, err := json.Marshal(pluginapi.ManagementRequest{Method: "GET", Path: "/v0/resource/plugins/model-quality/" + resource.name})
+		raw, err := json.Marshal(pluginapi.ManagementRequest{Method: "GET", Path: "/v0/resource/plugins/credential-ops/" + resource.name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +85,7 @@ func TestPublicResourcesStayStaticAndMatchExactRegisteredPaths(t *testing.T) {
 			{[]string{`"unrelated,tag", ` + tag}, 304}, {[]string{`"old"`, tag}, 304},
 			{[]string{`"other"`}, 200}, {[]string{"broken-" + tag}, 200},
 		} {
-			req := pluginapi.ManagementRequest{Method: "GET", Path: "/v0/resource/plugins/model-quality/" + resource.name,
+			req := pluginapi.ManagementRequest{Method: "GET", Path: "/v0/resource/plugins/credential-ops/" + resource.name,
 				Headers: http.Header{"If-None-Match": tc.validators}}
 			raw, _ := json.Marshal(req)
 			result, err := handle(pluginabi.MethodManagementHandle, raw)
@@ -102,10 +102,10 @@ func TestPublicResourcesStayStaticAndMatchExactRegisteredPaths(t *testing.T) {
 		}
 	}
 	for _, req := range []pluginapi.ManagementRequest{
-		{Method: "POST", Path: "/v0/resource/plugins/model-quality/index.html"},
-		{Method: "GET", Path: "/v0/resource/plugins/model-quality/nested/app.js"},
-		{Method: "GET", Path: "/v0/resource/plugins/model-quality/../app.js"},
-		{Method: "GET", Path: "/v0/resource/plugins/model-quality/login/accounts", Headers: http.Header{"If-None-Match": {"*"}}},
+		{Method: "POST", Path: "/v0/resource/plugins/credential-ops/index.html"},
+		{Method: "GET", Path: "/v0/resource/plugins/credential-ops/nested/app.js"},
+		{Method: "GET", Path: "/v0/resource/plugins/credential-ops/../app.js"},
+		{Method: "GET", Path: "/v0/resource/plugins/credential-ops/login/accounts", Headers: http.Header{"If-None-Match": {"*"}}},
 	} {
 		raw, _ := json.Marshal(req)
 		result, err := handle(pluginabi.MethodManagementHandle, raw)

@@ -15,7 +15,7 @@ import (
 )
 
 func TestProcessTreeCleanupStopsGoWorkerDescendants(t *testing.T) {
-	t.Setenv("MQ_LOGIN_OWNED_PROCESS_GROUP", "")
+	t.Setenv("CREDENTIAL_OPS_LOGIN_OWNED_PROCESS_GROUP", "")
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestProcessTreeCleanupStopsGoWorkerDescendants(t *testing.T) {
 }
 
 func TestHostOwnedGroupKeepsWorkerInOwnerGroupAndCancelsOnlyWorker(t *testing.T) {
-	t.Setenv("MQ_LOGIN_OWNED_PROCESS_GROUP", "1")
+	t.Setenv("CREDENTIAL_OPS_LOGIN_OWNED_PROCESS_GROUP", "1")
 	c, tmp := bridgeTestClient(t, "block", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

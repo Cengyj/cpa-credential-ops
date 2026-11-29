@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-11-14T18:36:24.805597+00:00",
-  "title": "Design System: Model Quality",
+  "title": "Design System: Credential Ops",
   "extensions": {
     "colorMeta": {
       "page": {
@@ -745,7 +745,7 @@
   ],
   "narrative": {
     "northStar": "The CPA Quality Workspace",
-    "overview": "Model Quality keeps the CPA warm light, white and dark family with lighter working surfaces, stronger primary actions, consistent navigation and status treatment. The compact manual layout preserves editor/action alignment and the header connection entry. Results, rules and operations size to content; editors and confirmations share a consistent spacing rhythm. Credential-wide pause semantics are unchanged.",
+    "overview": "Credential Ops keeps the CPA warm light, white and dark family with lighter working surfaces, stronger primary actions, consistent navigation and status treatment. The compact manual layout preserves editor/action alignment and the header connection entry. Results, rules and operations size to content; editors and confirmations share a consistent spacing rhythm. Credential-wide pause semantics are unchanged.",
     "keyCharacteristics": [
       "Separate page, card, input, floating and hover roles in all three themes.",
       "Host system type, eight-pixel controls and twelve-pixel surfaces with compact 16px card padding.",

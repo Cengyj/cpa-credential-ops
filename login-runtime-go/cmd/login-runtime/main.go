@@ -11,14 +11,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/authmaterial"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/login"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/authmaterial"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/login"
 	"github.com/grafana/sobek"
 )
 
-const version = "2.2.1"
+const version = "2.3.0"
 const engine = "go_sobek_protocol"
 const inputLimit = 16 << 10
 
@@ -26,14 +26,14 @@ type loginRunner func(context.Context, login.Input, func(string)) (string, error
 
 func main() {
 	// CPA owns the outer process group and must be able to reap every JS worker.
-	if err := os.Setenv("MQ_LOGIN_OWNED_PROCESS_GROUP", "1"); err != nil {
+	if err := os.Setenv("CREDENTIAL_OPS_LOGIN_OWNED_PROCESS_GROUP", "1"); err != nil {
 		os.Exit(1)
 	}
 	if handled, status := jshost.WorkerMain(os.Args[1:], os.Stdin, os.Stdout); handled {
 		os.Exit(status)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	ctx, closeOwner, err := ownerContext(ctx, os.Getenv("MQ_LOGIN_OWNER_FD"))
+	ctx, closeOwner, err := ownerContext(ctx, os.Getenv("CREDENTIAL_OPS_LOGIN_OWNER_FD"))
 	if err != nil {
 		cancel()
 		_ = emit(os.Stdout, map[string]any{"version": 1, "error_code": "runtime_unavailable"})
@@ -153,7 +153,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, runner
 			cancel()
 		}
 	})
-	if descriptor := os.Getenv("MQ_LOGIN_COMMIT_FD"); descriptor != "" {
+	if descriptor := os.Getenv("CREDENTIAL_OPS_LOGIN_COMMIT_FD"); descriptor != "" {
 		if descriptor != "4" {
 			return finishError(out, identity, errors.New("invalid commit descriptor"))
 		}

@@ -25,7 +25,7 @@ OUTPUT = ROOT / "artifacts/host-alignment-4.3.0"
 PLUGIN_VERSION = re.search(r'const Version = "([^\"]+)"', (ROOT / "plugin/quality/types.go").read_text()).group(1)
 UI_VERSION = re.search(r'"ui_version":"([^\"]+)"', (ROOT / "plugin/ui/index.html").read_text()).group(1)
 UI_NAMES = json.loads((ROOT / "plugin/ui/public_assets.json").read_text())
-API_PREFIX = "/v8/management/plugins/model-quality"
+API_PREFIX = "/v0/management/plugins/credential-ops"
 
 
 def require(condition, message):
@@ -43,7 +43,7 @@ def utc_now():
 
 def input_hashes():
     extension = "dylib" if sys.platform == "darwin" else "so"
-    paths = ["artifacts/cli-proxy-api-quality", f"artifacts/model-quality.{extension}",
+    paths = ["artifacts/cli-proxy-api-quality", f"artifacts/credential-ops.{extension}",
              "scripts/demo.py", "scripts/verify_question_test.py"]
     paths.extend("plugin/ui/" + name for name in UI_NAMES)
     return {name: digest(ROOT / name) for name in paths}
@@ -143,15 +143,15 @@ def main():
                 wake.wait(0.05)
             raise RuntimeError("explicit mock run did not finish within the verification window")
 
-        installed = next((ROOT / report["session_directory"] / "plugins").glob("model-quality.*"))
-        library_key = f"artifacts/model-quality.{installed.suffix.removeprefix('.')}"
+        installed = next((ROOT / report["session_directory"] / "plugins").glob("credential-ops.*"))
+        library_key = f"artifacts/credential-ops.{installed.suffix.removeprefix('.')}"
         require(digest(installed) == report["input_sha256"][library_key], "loaded library differs from the snapshotted artifact")
         plugins = client.request(base + "/v8/management/plugins", key=key)
-        plugin = next(item for item in plugins["plugins"] if item["id"] == "model-quality")
+        plugin = next(item for item in plugins["plugins"] if item["id"] == "credential-ops")
         require(plugin["effective_enabled"] and plugin["metadata"]["version"] == PLUGIN_VERSION, "native plugin version is not effective")
         served = {}
         for name in UI_NAMES:
-            data = client.request(base + "/v0/resource/plugins/model-quality/" + name, raw=True)
+            data = client.request(base + "/v0/resource/plugins/credential-ops/" + name, raw=True)
             served[name] = hashlib.sha256(data).hexdigest()
             require(served[name] == report["input_sha256"]["plugin/ui/" + name], f"served {name} differs from source")
         report["served_ui_sha256"] = served

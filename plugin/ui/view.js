@@ -1348,7 +1348,7 @@ export function renderActionItems(actions, targets) {
   const officialHost = targets.some(officialQualityUnavailable);
   return actions.map((action, index) => {
     const target = targets.find((entry) => targetID(entry) === action.auth_id);
-    const owned = action.owner_plugin === 'model-quality';
+    const owned = action.owner_plugin === 'credential-ops';
     const retained = action.status === 'retained_unverified';
     // Target capability only admits a preview; the host still validates release authority.
     const capabilityConfirmed = !officialHost && target?.can_pause === true;

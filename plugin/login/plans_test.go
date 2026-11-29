@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
 	bolt "go.etcd.io/bbolt"
 )
 

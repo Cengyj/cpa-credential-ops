@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 // This subprocess is a deterministic protocol fixture, not a JavaScript host.

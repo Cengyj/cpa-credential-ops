@@ -10,7 +10,7 @@
 
 ## 保存位置
 
-通过 CPA 配置 `plugins.configs.model-quality.data_dir` 指定目录。默认是 CPA 工作目录下 `model-quality-data`；推荐使用固定绝对路径。
+通过 CPA 配置 `plugins.configs.credential-ops.data_dir` 指定目录。默认是 CPA 工作目录下 `credential-ops-data`；推荐使用固定绝对路径。
 
 ```text
 <plugin-data-dir>/
@@ -58,7 +58,7 @@ HMAC 元数据用于去重、幂等和限流指纹，不是存储加密密钥；
 键名为：
 
 ```text
-model-quality:management-key:/v0/management/plugins/model-quality
+credential-ops:management-key:/v0/management/plugins/credential-ops
 ```
 
 浏览器按协议、域名和端口隔离这个值，鉴权成功后在插件自己的 localStorage 中明文保存。刷新或重新打开时用它恢复当前浏览器的管理访问。请求通过 Authorization 头发送密钥，URL、Cookie 和诊断导出均不含密钥。账号密码、2FA 和未保存导入文本不存入浏览器 localStorage。
@@ -69,9 +69,9 @@ model-quality:management-key:/v0/management/plugins/model-quality
 
 `data_dir/management/` 是专用的 0700 目录，`connection.json` 是 0600 的明文 JSON。模式 1 记录回环地址、配置修订、状态及用于管理鉴权的密钥。显式清除或确认失效会用无密钥的记录替换原文件。写入使用同目录临时文件、文件同步、原子更名和目录同步。目录权限异常、内容损坏、版本无法识别或已保存地址发生变化时，状态接口返回诊断代码，保留其他业务存储。更新失败的响应说明重启恢复配置未能确认。备份与数据卷需要与原文件同等保护。
 
-本机 Docker 的容器目录为 `/CLIProxyAPI/plugin-data/model-quality`。替换容器时把原数据卷挂回相同位置，并保持 `data_dir` 和回环地址一致。默认回环地址为 `http://127.0.0.1:8317`，通过 `MODEL_QUALITY_CPA_URL` 可指定其他环回 IP 和端口。容器内填写 CPA 监听端口。使用 HTTPS 时沿用正常证书验证。
+本机 Docker 的容器目录为 `/CLIProxyAPI/plugin-data/credential-ops`。替换容器时把原数据卷挂回相同位置，并保持 `data_dir` 和回环地址一致。默认回环地址为 `http://127.0.0.1:8317`，通过 `CREDENTIAL_OPS_CPA_URL` 可指定其他环回 IP 和端口。容器内填写 CPA 监听端口。使用 HTTPS 时沿用正常证书验证。
 
-初次部署也可以显式注入 `MODEL_QUALITY_MANAGEMENT_KEY`。仅在没有本地记录时读取该环境变量，随后通过相同的正式鉴权检查。已保存的配置、清除标记和失效标记优先。部署来源的有效密钥仅驻留内存，显式面板更新会建立优先的本地记录。没有记录时，重建进程会重新读取部署环境；已有失效标记后请显式提交新密钥。插件不扫描 CPA 配置、父页面存储或凭证目录寻找密钥。账号密码、TOTP、OAuth 凭证和提供商配置的使用边界见下文与[后台连接和恢复](BACKGROUND_CONNECTION_CN.md)。
+初次部署也可以显式注入 `CREDENTIAL_OPS_MANAGEMENT_KEY`。仅在没有本地记录时读取该环境变量，随后通过相同的正式鉴权检查。已保存的配置、清除标记和失效标记优先。部署来源的有效密钥仅驻留内存，显式面板更新会建立优先的本地记录。没有记录时，重建进程会重新读取部署环境；已有失效标记后请显式提交新密钥。插件不扫描 CPA 配置、父页面存储或凭证目录寻找密钥。账号密码、TOTP、OAuth 凭证和提供商配置的使用边界见下文与[后台连接和恢复](BACKGROUND_CONNECTION_CN.md)。
 
 ## 重启、升级和备份
 
@@ -110,7 +110,7 @@ model-quality:management-key:/v0/management/plugins/model-quality
 
 出现 `incomplete quality store` 时按以下顺序处理。
 
-1. 从 CPA 已鉴权的 `GET /v8/management/plugins` 查看 `model-quality`。若配置已启用但 `registered=false`，核对宿主的 `plugin.register failed` 诊断及其指出的缺项。此时插件管理路由可返回 404。
+1. 从 CPA 已鉴权的 `GET /v8/management/plugins` 查看 `credential-ops`。若配置已启用但 `registered=false`，核对宿主的 `plugin.register failed` 诊断及其指出的缺项。此时插件管理路由可返回 404。
 2. 停止 CPA，保全当前卷，查明挂载是否正确。需要恢复时使用同一时间点的插件数据、CPA 配置和凭证冷备，保留对应插件二进制及摘要。备份之后若发生凭证保存、启停或账号安全操作，先保留相关证据并核对 CPA 或远端结果。手工补空桶或降级会让查询把丢失的收据误报为从未受理。
 3. 按原挂载和权限启动，用登记接口核对版本与 `effective_enabled=true`，再读取规则和原命令收据。官方 CPA 8.0.76 隔离夹具分别验证缺少 `idempotency` 的测试卷与零字节文件，两次失败时原文件字节均得到保留。恢复停机时保存的完好测试库后，同版插件重新注册，规则和连接状态均返回 200。[缺桶冷备恢复实测](../artifacts/verification-commercial-rounds/final/qa-quality-store-new.json) · [零字节卷冷备恢复实测](../artifacts/verification-commercial-rounds/final/qa-quality-zero-new.json)
 
@@ -122,7 +122,7 @@ model-quality:management-key:/v0/management/plugins/model-quality
 
 这是经用户批准的一次性本机操作；插件安装包没有自动迁移或清空逻辑。[升级报告](LOCAL_OFFICIAL_UPGRADE_CN.md) 记录了步骤和备份，[旧持久化记录](PERSISTENCE_PATCHED_HOST_HISTORY_CN.md) 仅供历史参考。
 
-源码依据：`plugin/cmd/model-quality/application.go`、`plugin/login/store.go`、`plugin/login/accounts.go`、`plugin/login/account/host.go`、`plugin/login/service.go`、`plugin/loginbundle/` 和 `plugin/ui/app.js`。
+源码依据：`plugin/cmd/credential-ops/application.go`、`plugin/login/store.go`、`plugin/login/accounts.go`、`plugin/login/account/host.go`、`plugin/login/service.go`、`plugin/loginbundle/` 和 `plugin/ui/app.js`。
 
 ## 账号安全操作记录（0.15.0）
 

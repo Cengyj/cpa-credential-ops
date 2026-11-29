@@ -10,11 +10,28 @@ LEGACY_UI_NAMES = ('index.html', 'app.js', 'client.js', 'view.js', 'login.js', '
 UI_NAMES = tuple(json.loads((ROOT / 'plugin/ui/public_assets.json').read_text()))
 
 
+def require_plugin_identity(manifest):
+    if manifest.get('plugin_id') != 'credential-ops':
+        raise ValueError('build manifest must identify the credential-ops plugin')
+
+
+def require_existing_plugin_identity(library, data_directory):
+    # A library replacement cannot safely transfer plugin identity or private state.
+    previous_data = data_directory.parent / 'model-quality'
+    if any(library.parent.glob('model-quality*')) or previous_data.exists() or previous_data.is_symlink():
+        raise ValueError('plugin renaming requires a separate verified migration; existing data was not changed')
+    if (library.name not in {'credential-ops.so', 'credential-ops.dylib', 'credential-ops.dll'} or
+            library.is_symlink() or not library.is_file() or data_directory.name != 'credential-ops' or
+            data_directory.is_symlink() or not data_directory.is_dir()):
+        raise ValueError('expected an existing credential-ops installation; automatic plugin renaming is unavailable')
+
+
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def validate_package_ui(manifest, root):
+    require_plugin_identity(manifest)
     version = manifest['plugin_version']
     if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('invalid plugin version in build manifest')
@@ -35,7 +52,7 @@ def validate_package_ui(manifest, root):
 
 def verify_public_assets(assets, revalidates, get):
     for name in assets:
-        path = '/v0/resource/plugins/model-quality/' + name
+        path = '/v0/resource/plugins/credential-ops/' + name
         expected = assets[name]
         policy = 'private, no-cache' if revalidates else 'no-store'
         tag = f'W/"{expected}"'
@@ -58,7 +75,7 @@ def verify_public_assets(assets, revalidates, get):
 def source_candidates(directory, excluded_dirs):
     # A custom data volume can live inside a source checkout. Never traverse
     # recognized runtime stores, including partial backups of account security receipts.
-    excluded_dirs = excluded_dirs | {'model-quality-data', 'auths', 'plugin-data', 'logs'}
+    excluded_dirs = excluded_dirs | {'credential-ops-data', 'model-quality-data', 'auths', 'plugin-data', 'logs'}
     if directory.name in excluded_dirs:
         return
     for parent, dirs, names in os.walk(directory):
@@ -113,7 +130,7 @@ def snapshot(scope, root=ROOT):
         files.update(root / 'plugin/ui' / name for name in UI_NAMES)
         files.update(root / 'scripts' / name for name in ('verify_ui.cjs', 'test_question_test.mjs', 'build_ui.sh', 'verify_host_ui.cjs', 'verify_login_ui.cjs', 'verify_account_ui.cjs'))
     if scope == 'native':
-        files.update(root / 'artifacts' / name for name in ('model-quality.dylib', 'cli-proxy-api-quality'))
+        files.update(root / 'artifacts' / name for name in ('credential-ops.dylib', 'cli-proxy-api-quality'))
         files.update(root / 'scripts' / name for name in ('demo.py', 'verify_native_ui.cjs', 'verify_question_test.py'))
     return {str(p.relative_to(root)): digest(p) for p in sorted(files)}
 

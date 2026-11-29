@@ -68,7 +68,7 @@ class RouteFixture:
         self.removed = None
         for script in (Path(__file__), Path(__file__).with_name('smoke_provider_targets.py')):
             shutil.copyfile(script, root / script.name)
-        config['plugins']['configs']['model-quality']['workers'] = 1
+        config['plugins']['configs']['credential-ops']['workers'] = 1
         config['api-keys'] = {'codex': [{'name': 'Codex fake', 'base-url': 'http://127.0.0.1:18887/v1',
                     'excluded-models': ['legacy-*'], 'keys': [
                         {'api-key': KEY_PREFIX + key, 'headers': {'X-Fixture-Channel': 'channel-' + key},

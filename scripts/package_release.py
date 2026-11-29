@@ -38,7 +38,7 @@ def verify_evidence(evidence):
             'record': str(report.relative_to(ROOT)), 'record_sha256': digest(report),
             'validated_inputs': len(data['input_sha256']),
         }
-    for name, binary in (('host-compile', 'cli-proxy-api-quality'), ('plugin-build', 'model-quality.dylib')):
+    for name, binary in (('host-compile', 'cli-proxy-api-quality'), ('plugin-build', 'credential-ops.dylib')):
         data = json.loads((evidence / (name + '.json')).read_text())
         if data.get('output_sha256', {}).get('artifacts/' + binary) != digest(ROOT / 'artifacts' / binary):
             raise ValueError('Build record does not bind output: ' + name)
@@ -61,7 +61,7 @@ def verify_evidence(evidence):
             if data.get('source_sha256', {}).get(asset) != digest(ROOT / 'plugin/ui' / asset):
                 raise ValueError('Browser report source mismatch: ' + name + '/' + asset)
         if name in {'native-ui-results.json', 'host-ui-results.json'}:
-            for binary in ('model-quality.dylib', 'cli-proxy-api-quality'):
+            for binary in ('credential-ops.dylib', 'cli-proxy-api-quality'):
                 if data.get('binary_sha256', {}).get(binary, data.get('binary_sha256', {}).get('artifacts/' + binary)) != digest(ROOT / 'artifacts' / binary):
                     raise ValueError('Native browser report binary mismatch: ' + binary)
         if name == 'host-ui-results.json':
@@ -151,9 +151,9 @@ def main():
     for directory in ('plugin', 'docs', 'scripts', 'host-patches'):
         files.update(source_files(ROOT / directory))
     files.update(host_sources())
-    files.update(ROOT / 'artifacts' / name for name in ('model-quality.dylib', 'model-quality.h', 'cli-proxy-api-quality'))
+    files.update(ROOT / 'artifacts' / name for name in ('credential-ops.dylib', 'credential-ops.h', 'cli-proxy-api-quality'))
     files.update(ROOT / 'artifacts/ui' / name for name in (*UI_NAMES, 'manifest.json'))
-    files.add(ROOT / 'artifacts/config/model-quality.example.yaml')
+    files.add(ROOT / 'artifacts/config/credential-ops.example.yaml')
     files.add(ROOT / 'docs/UI_DESIGN_BRIEF.md')
     files.add(ROOT / 'docs/design-system.json')
     baseline_dir = evidence.parent / 'baseline'
@@ -196,7 +196,7 @@ def main():
         raise ValueError('Pinned host frontend build changed')
     records = {str(p.relative_to(ROOT)): {'bytes': p.stat().st_size, 'sha256': digest(p)} for p in sorted(files)}
     manifest = {
-        'name': 'model-quality', 'version': version, 'ui_version': ui_version,
+        'plugin_id': 'credential-ops', 'name': 'Credential Ops', 'version': version, 'ui_version': ui_version,
         'build_id': args.build_id, 'candidate_only': True,
         'built_platform': 'darwin/arm64',
         'go_toolchain': subprocess.check_output(['go', 'version'], text=True).strip(),
@@ -218,7 +218,7 @@ def main():
     validated = {
         'build_id': args.build_id, 'plugin_version': version, 'ui_version': ui_version,
         'created_at': manifest['created_at'], 'platform': 'darwin/arm64',
-        'sha256': {name: digest(ROOT / 'artifacts' / name) for name in ('model-quality.dylib', 'model-quality.h', 'cli-proxy-api-quality')},
+        'sha256': {name: digest(ROOT / 'artifacts' / name) for name in ('credential-ops.dylib', 'credential-ops.h', 'cli-proxy-api-quality')},
         'ui_source_sha256': {name: digest(ROOT / 'plugin/ui' / name) for name in UI_NAMES},
         'verification': checks,
     }
@@ -227,19 +227,19 @@ def main():
     records['artifacts/validated-build.json'] = {'bytes': validated_path.stat().st_size, 'sha256': digest(validated_path)}
     manifest_path = output / 'release-manifest.json'
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
-    archive = output / f'model-quality-{version}-ui-{ui_version}-{args.build_id}-darwin-arm64.tar.gz'
+    archive = output / f'credential-ops-{version}-ui-{ui_version}-{args.build_id}-darwin-arm64.tar.gz'
     with tarfile.open(archive, 'w:gz') as tar:
         for path in sorted(files):
-            tar.add(path, arcname='model-quality/' + str(path.relative_to(ROOT)), recursive=False)
-        tar.add(manifest_path, arcname='model-quality/artifacts/release-manifest.json', recursive=False)
-        tar.add(validated_path, arcname='model-quality/artifacts/validated-build.json', recursive=False)
+            tar.add(path, arcname='credential-ops/' + str(path.relative_to(ROOT)), recursive=False)
+        tar.add(manifest_path, arcname='credential-ops/artifacts/release-manifest.json', recursive=False)
+        tar.add(validated_path, arcname='credential-ops/artifacts/validated-build.json', recursive=False)
     with tarfile.open(archive) as tar:
         for rel, info in records.items():
             import hashlib
-            if hashlib.sha256(tar.extractfile('model-quality/' + rel).read()).hexdigest() != info['sha256']:
+            if hashlib.sha256(tar.extractfile('credential-ops/' + rel).read()).hexdigest() != info['sha256']:
                 raise ValueError('Archive checksum mismatch: ' + rel)
     sums = [f'{digest(archive)}  {archive.name}', f'{digest(manifest_path)}  release-manifest.json', f'{digest(validated_path)}  validated-build.json']
-    (output / 'PAYLOAD_SHA256SUMS').write_text(''.join(info['sha256'] + '  model-quality/' + rel + '\n' for rel, info in records.items()))
+    (output / 'PAYLOAD_SHA256SUMS').write_text(''.join(info['sha256'] + '  credential-ops/' + rel + '\n' for rel, info in records.items()))
     sums.append(f"{digest(output / 'PAYLOAD_SHA256SUMS')}  PAYLOAD_SHA256SUMS")
     (output / 'SHA256SUMS').write_text('\n'.join(sums) + '\n')
     print(json.dumps({'archive': str(archive), 'manifest': str(manifest_path), 'files': len(records), 'ui_version': ui_version, 'plugin_version': version}, indent=2))

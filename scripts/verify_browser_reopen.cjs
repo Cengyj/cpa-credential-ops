@@ -9,7 +9,7 @@ const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
 async function main() {
-  const profile = await fs.mkdtemp(path.join(os.tmpdir(),'model-quality-fake-browser-'));
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(),'credential-ops-fake-browser-'));
   const server = spawn(process.execPath,[path.join(__dirname,'login_ui_fixture.cjs')],{stdio:['ignore','pipe','inherit']});
   const exit = once(server,'exit');
   let context;
@@ -17,7 +17,7 @@ async function main() {
     const [line] = await once(createInterface({input:server.stdout}),'line');
     const info = JSON.parse(line), {origin,hostname,port} = new URL(info.url);
     assert.equal(hostname,'127.0.0.1'); assert.notEqual(port,'8317');
-    const prefix = '/v0/management/plugins/model-quality';
+    const prefix = '/v0/management/plugins/credential-ops';
     const writes = [], lookups = [], processes = [], errors = [];
     let completed = false;
     for (const first of [true,false]) {
@@ -48,7 +48,7 @@ async function main() {
       page.on('pageerror',error => errors.push(error.message));
       if (first) {
         await page.goto(origin + '/management.html#/auth-files');
-        await page.evaluate(([p,k]) => localStorage.setItem('model-quality:management-key:' + p,k),[prefix,info.management_key]);
+        await page.evaluate(([p,k]) => localStorage.setItem('credential-ops:management-key:' + p,k),[prefix,info.management_key]);
       }
       await page.goto(origin + '/#login');
       if (first) {

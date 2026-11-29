@@ -42,12 +42,12 @@ const server = http.createServer(async (req,res) => {
   calls.push({path:url.pathname,query:Object.fromEntries(url.searchParams),method:req.method,body});
   if(unauthorized || req.headers.authorization !== 'Bearer offline-key') { unauthorized=false;json(res,{code:'unauthorized'},401);return; }
   if(req.method!=='GET') assert(req.headers['idempotency-key']);
-  if(url.pathname.startsWith('/v0/management/plugins/') && !url.pathname.startsWith('/v0/management/plugins/model-quality/login/')) {
+  if(url.pathname.startsWith('/v0/management/plugins/') && !url.pathname.startsWith('/v0/management/plugins/credential-ops/login/')) {
     if(url.pathname.endsWith('/questions')) json(res,{items:[{id:'custom',title:'自定义题目',kind:'custom'}]});
     else json(res,{items:[],total:0});
     return;
   }
-  const suffix=url.pathname.replace('/v0/management/plugins/model-quality/login','');
+  const suffix=url.pathname.replace('/v0/management/plugins/credential-ops/login','');
   const account=accounts.find(a=>a.id===body.id);
   const job=jobs.find(j=>j.id===(body.job_id||url.searchParams.get('id')?.replace(':candidate','')));
   if(suffix==='/capabilities') return json(res,{available:true,automatic_commit:true,commit_mode:'account_auto_commit',security_actions:{reset_totp:true,logout_all:true},methods:{browser:{available:true},password_totp:{available:true}},vault:{available:storageAvailable,initialized,storage_mode:storageMode}});
@@ -162,7 +162,7 @@ const server = http.createServer(async (req,res) => {
   });
   const holdDetail=()=>{let release,received;const done=new Promise(resolve=>received=resolve);const gate=new Promise(resolve=>release=resolve);heldReads.add(release);nextAccountRead={gate,received};return {received:done,release:()=>{release();heldReads.delete(release);}};};
   const holdLogs=id=>{let release,received;const done=new Promise(resolve=>received=resolve);const gate=new Promise(resolve=>release=resolve);heldReads.add(release);nextLogRead={id,gate,received};return {received:done,release:()=>{release();heldReads.delete(release);}};};
-  const refresh=async()=>{const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/model-quality/login/accounts'));await page.locator('#login-refresh').evaluate(n=>n.click());await (await response).finished();await settle();};
+  const refresh=async()=>{const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/credential-ops/login/accounts'));await page.locator('#login-refresh').evaluate(n=>n.click());await (await response).finished();await settle();};
   await page.goto(`http://127.0.0.1:${server.address().port}/#login`);
   await page.locator('#login-connect').click();await page.locator('#management-key').fill('offline-key');await page.locator('#connection-form button[type=submit]').click();
   await page.locator('#account-import-open:enabled').waitFor();
@@ -271,7 +271,7 @@ const server = http.createServer(async (req,res) => {
   assert.equal(await page.locator('#account-proxy-url').inputValue(),'http://fixture-user:fixture-pass@127.0.0.1:7890');
   assert.equal(await page.locator('#account-password').getAttribute('type'),'text');
   assert.equal(await page.locator('#account-password').evaluate(n=>n.readOnly),true);
-  assert.equal(jobs.length,0);assert.deepEqual(await page.evaluate(()=>({local:Object.fromEntries(Object.entries(localStorage)),session:Object.fromEntries(Object.entries(sessionStorage))})),{local:{'model-quality:management-key:/v0/management/plugins/model-quality':'offline-key'},session:{}},'Account passwords and TOTP are never persisted in browser storage; only the management key is saved');
+  assert.equal(jobs.length,0);assert.deepEqual(await page.evaluate(()=>({local:Object.fromEntries(Object.entries(localStorage)),session:Object.fromEntries(Object.entries(sessionStorage))})),{local:{'credential-ops:management-key:/v0/management/plugins/credential-ops':'offline-key'},session:{}},'Account passwords and TOTP are never persisted in browser storage; only the management key is saved');
   await page.locator('#account-delete-open').click();await page.locator('#account-delete-no').click();
   assert.equal(await page.locator('#account-password').inputValue(),'  pass----word  ');assert.equal(await page.locator('#account-totp').inputValue(),'JBSWY3DPEHPK3PXP');
   await page.locator('#account-editor-close').click();assert.equal(await page.locator('#account-password').inputValue(),'');
@@ -566,7 +566,7 @@ const server = http.createServer(async (req,res) => {
   await page.locator('.account-log-read-error').waitFor({state:'hidden'});
   checks.push('A failed log read preserves already loaded records and offers retry without rendering raw server messages');
   const delayedLogRead=holdLogs(currentLogJob.id);
-  const delayedLogResponse=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/model-quality/login/logs')&&new URL(response.url()).searchParams.get('id')===currentLogJob.id);
+  const delayedLogResponse=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/credential-ops/login/logs')&&new URL(response.url()).searchParams.get('id')===currentLogJob.id);
   await logsControl('refresh').click();await delayedLogRead.received;
   await secondAccountLogRow().locator('.account-row-actions [data-account-action=logs]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.account-log-panel .account-log-entry').length===1);
@@ -796,7 +796,7 @@ const server = http.createServer(async (req,res) => {
   let releaseJobRead,jobReadReached;
   const jobReadReceived=new Promise(resolve=>jobReadReached=resolve);
   nextJobRead={gate:new Promise(resolve=>releaseJobRead=resolve),received:jobReadReached};heldReads.add(releaseJobRead);
-  const heldJobResponse=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/model-quality/login/detail')&&new URL(r.url()).searchParams.get('id')==='history-0');
+  const heldJobResponse=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/credential-ops/login/detail')&&new URL(r.url()).searchParams.get('id')==='history-0');
   await page.locator('[data-login-job=history-0]').click();await jobReadReceived;
   assert.equal(await page.locator('#login-job-detail [data-login-action]').count(),0);assert(!(await page.locator('#login-job-detail').innerText()).includes('fixture@example.test'));
   await page.locator('[data-login-job=history-3]').click();await page.locator('#login-job-detail h3').filter({hasText:'登录未完成'}).waitFor();

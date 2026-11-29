@@ -608,7 +608,7 @@ func (en *Engine) persistFailure(err error) {
 	if err != nil {
 		en.fault = err
 		en.taskFault.Store(true)
-		log.WithError(err).Error("model-quality: persistence failed; further execution blocked")
+		log.WithError(err).Error("credential-ops: persistence failed; further execution blocked")
 		for _, cancel := range en.active {
 			cancel()
 		}

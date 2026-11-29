@@ -14,7 +14,7 @@ async function main() {
   const exit = once(child,'exit'); let browser;
   try {
     const [line] = await Promise.race([once(createInterface({input:child.stdout}),'line'),exit.then(() => { throw Error('Missing fixture'); })]);
-    const info = JSON.parse(line), origin = new URL(info.url).origin, prefix = '/v0/management/plugins/model-quality';
+    const info = JSON.parse(line), origin = new URL(info.url).origin, prefix = '/v0/management/plugins/credential-ops';
     assert.equal(info.pid,child.pid); assert.notEqual(new URL(origin).port,'8317');
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
     const context = await browser.newContext({viewport:{width:1440,height:900},timezoneId:'America/Los_Angeles',reducedMotion:'reduce'});

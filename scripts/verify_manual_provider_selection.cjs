@@ -58,7 +58,7 @@ async function test() {
       const u = new URL(r.url()), name = path.basename(u.pathname);
       if(u.origin===url.origin && assets.includes(name)) hashes.push(r.body().then(buf=>[name,createHash('sha256').update(buf).digest('hex')]));
     });
-    const prefix = '/v0/management/plugins/model-quality';
+    const prefix = '/v0/management/plugins/credential-ops';
     await context.route('**/*',async route=>{
       const r = route.request(), u = new URL(r.url()), api = u.pathname.slice(prefix.length);
       if(u.origin!==url.origin || r.method()!=='GET' && !(api==='/runs' && r.method()==='POST')){

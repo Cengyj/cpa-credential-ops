@@ -17,7 +17,7 @@ import (
 
 	tlsclient "github.com/bogdanfinn/tls-client"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 var (

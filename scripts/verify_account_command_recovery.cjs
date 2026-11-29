@@ -15,7 +15,7 @@ async function main() {
     const info = JSON.parse(line), {origin,hostname,port} = new URL(info.url);
     assert.equal(hostname,'127.0.0.1'); assert.notEqual(port,'8317');
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
-    const prefix = '/v0/management/plugins/model-quality', report = {};
+    const prefix = '/v0/management/plugins/credential-ops', report = {};
     for (const [name, account, kind, status] of [
       ['first_login','fixture-new','login','accepted'],
       ['manual_reauthorization','fixture-enabled','login','accepted'],
@@ -33,7 +33,7 @@ async function main() {
         }
         await newPage();
         await page.goto(origin + '/management.html#/auth-files');
-        await page.evaluate(([p,k]) => localStorage.setItem('model-quality:management-key:' + p,k), [prefix,info.management_key]);
+        await page.evaluate(([p,k]) => localStorage.setItem('credential-ops:management-key:' + p,k), [prefix,info.management_key]);
         const path = kind === 'login' ? '/accounts/start' : '/accounts/security';
         const receipt = id => {
           const job = {id:'synthetic-job-only',account_id:account,revision:2,method:'password_totp',status:'running',

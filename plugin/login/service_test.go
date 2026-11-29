@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"encoding/json"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/account"
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/account"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -130,7 +130,7 @@ func offlineService(t *testing.T, opts Options) *Service {
 	return s
 }
 func offlineStart() StartRequest {
-	return StartRequest{ConsumerPlugin: "model-quality", Method: "password_totp", Intent: "import", Credentials: Credentials{Email: "offline@example.test", Password: "  OFFLINE_PASSWORD_SECRET  ", TOTPSecret: "JBSWY3DPEHPK3PXP"}}
+	return StartRequest{ConsumerPlugin: "credential-ops", Method: "password_totp", Intent: "import", Credentials: Credentials{Email: "offline@example.test", Password: "  OFFLINE_PASSWORD_SECRET  ", TOTPSecret: "JBSWY3DPEHPK3PXP"}}
 }
 func waitLogin(t *testing.T, s *Service, id, want string) Job {
 	t.Helper()

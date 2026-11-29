@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/account"
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/account"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
 )
 
 func TestSecurityWithMissingCPABinding(t *testing.T) {

@@ -73,7 +73,7 @@ async function main() {
     page.setDefaultTimeout(6500);
     const out = process.env.UI_OUTPUT; if (out) await fs.mkdir(out, { recursive: true });
     const capture = name => out && page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' });
-    const prefix = '/v0/management/plugins/model-quality', posts = [], errors = [], results = [], previewRequests = [], previewAttempts = [], previewFailures = [], externalRequests = [], popups = [], runs = new Map();
+    const prefix = '/v0/management/plugins/credential-ops', posts = [], errors = [], results = [], previewRequests = [], previewAttempts = [], previewFailures = [], externalRequests = [], popups = [], runs = new Map();
     let run, detailReads = 0;
     const refresh = async () => { await page.click('#refresh'); await page.waitForSelector('#refresh:not([aria-busy=true])'); };
     const showHistory = () => page.locator('[data-manual-view=history]:visible,[data-manual-pane=history]:visible').first().click();

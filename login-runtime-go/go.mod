@@ -1,4 +1,4 @@
-module github.com/cli-proxy-api/model-quality-login-runtime
+module github.com/Cengyj/cpa-credential-ops/login-runtime-go
 
 go 1.26.0
 

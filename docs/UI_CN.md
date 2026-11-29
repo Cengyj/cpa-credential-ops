@@ -20,9 +20,9 @@ UI 13.8.0 的「账号管理」「智商测试」「质量运维」共用浏览�
 
 ## 连接 CPA
 
-CPA 中的插件入口为 `/management.html#/plugin-pages/model-quality/0`，也可以直接打开 `/v0/resource/plugins/model-quality/index.html`。公共资源只提供静态页面；凭证、题目、任务、规则、结果和动作通过同源 `/v8/management/plugins/model-quality/` 接口读取或操作。
+CPA 中的插件入口为 `/management.html#/plugin-pages/credential-ops/0`，也可以直接打开 `/v0/resource/plugins/credential-ops/index.html`。公共资源只提供静态页面；凭证、题目、任务、规则、结果和动作通过同源 `/v8/management/plugins/credential-ops/` 接口读取或操作。
 
-在“管理连接”输入 CPA 管理密钥。请求使用 `Authorization: Bearer`，沿用宿主的 management 权限与远程访问策略。UI 8.3.1 起，成功连接后将密钥明文保存到当前源的 `localStorage`，键名为 `model-quality:management-key:/v8/management/plugins/model-quality`；刷新、重新打开和浏览器后退恢复页面时自动连接，不必重新输入。密钥不进入 URL、HTML 或 JSON 导出。CPA 管理中心与插件的连接分别建立，插件不读取父页面的认证存储，也不通过 URL 向 iframe 注入密钥。
+在“管理连接”输入 CPA 管理密钥。请求使用 `Authorization: Bearer`，沿用宿主的 management 权限与远程访问策略。UI 8.3.1 起，成功连接后将密钥明文保存到当前源的 `localStorage`，键名为 `credential-ops:management-key:/v8/management/plugins/credential-ops`；刷新、重新打开和浏览器后退恢复页面时自动连接，不必重新输入。密钥不进入 URL、HTML 或 JSON 导出。CPA 管理中心与插件的连接分别建立，插件不读取父页面的认证存储，也不通过 URL 向 iframe 注入密钥。
 
 点击“断开”或管理鉴权返回 401 时清除已保存的密钥；临时网络故障或服务错误不会清除已保存值。浏览器阻止本地存储时提示保存不可用，本次连接仍可在当前页面使用，刷新后需要重新输入。账号密码、2FA 和 OAuth 回调不写入浏览器存储。
 
@@ -119,7 +119,7 @@ cd plugin
 gofmt -w .
 go test ./...
 go test -race ./...
-go build -buildmode=c-shared -o ../artifacts/model-quality.dylib ./cmd/model-quality
+go build -buildmode=c-shared -o ../artifacts/credential-ops.dylib ./cmd/credential-ops
 ```
 
 UI 4.7.0 已通过插件与宿主测试、插件 race、原生加载/生命周期及当前版本的浏览器验证。证据根目录为 [artifacts/model-picker-4.7.0](../artifacts/model-picker-4.7.0/)，包括假管理 API 的 61 项、实际原生宿主的 17 项，以及实际 CPA 外壳的 16 项检查。三种主题覆盖 27 个响应式场景和 18 个桌面首屏检查；报告记录源码、实际返回资源及截图哈希。独立界面复核结论为 ship，详见 [改造与验收说明](UI_MODEL_SELECTION_CN.md)。本地 8317 已更新，未调用真实模型账户。

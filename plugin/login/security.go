@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/MoeForge/moego/ojson"
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -41,7 +41,7 @@ func securityBlocks(record storedJob) bool {
 func (s *Service) securityAvailable() bool {
 	if runtime, ok := s.opts.Runtime.(*Runtime); ok {
 		metadata, err := runtime.Metadata()
-		return err == nil && metadata["runtime_version"] == "2.2.1"
+		return err == nil && metadata["runtime_version"] == nativeRuntimeVersion
 	}
 	// Alternate runtimes are injected by offline tests only.
 	return s.opts.Runtime != nil

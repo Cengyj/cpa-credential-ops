@@ -41,7 +41,7 @@ async function main() {
       const finish = () => { control.stage = 'completed'; const index = rules.findIndex(row => row.id === 'a'); if (index >= 0) rules.splice(index, 1); runs.delete('owned'); };
       const routeRequest = async route => {
         const request = route.request(), u = new URL(request.url()); assert.equal(u.origin, origin);
-        const prefix = '/v0/management/plugins/model-quality';
+        const prefix = '/v0/management/plugins/credential-ops';
         if (!u.pathname.startsWith(prefix + '/')) return route.continue();
         const p = u.pathname.slice(prefix.length);
         const list = rows => { const offset = Number(u.searchParams.get('offset') || 0), limit = Number(u.searchParams.get('limit') || 100); return route.fulfill({ json: { items: rows.slice(offset, offset + limit), total: rows.length, offset, limit } }); };
@@ -241,7 +241,7 @@ async function main() {
     });
     await scenario('consumed former rule command clears the local reference without recreating a business task', async ({ page, control, writes }) => {
       control.consumed = 'removed-rule-command';
-      const storageKey = 'model-quality:rule-commands:/v0/management/plugins/model-quality:pending:' + control.consumed;
+      const storageKey = 'credential-ops:rule-commands:/v0/management/plugins/credential-ops:pending:' + control.consumed;
       await page.evaluate(key => localStorage.setItem(key, 'run:removed-rule:3'), storageKey);
       await page.reload();
       await page.waitForFunction(key => localStorage.getItem(key) === null, storageKey);

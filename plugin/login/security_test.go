@@ -458,7 +458,7 @@ func TestSecurityLogoutRequiresAccountIdentity(t *testing.T) {
 
 func startSecurityBrowserFixture(t *testing.T, s *Service) Job {
 	t.Helper()
-	j, err := s.Start(StartRequest{ConsumerPlugin: "model-quality", Method: "browser", Intent: "import"})
+	j, err := s.Start(StartRequest{ConsumerPlugin: "credential-ops", Method: "browser", Intent: "import"})
 	if err != nil {
 		t.Fatal(err)
 	}

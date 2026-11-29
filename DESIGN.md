@@ -1,5 +1,5 @@
 ---
-name: "Model Quality"
+name: "Credential Ops"
 description: "UI 11.18 visual baseline restored by UI 12.1; see the linked revision for contrast and small-screen changes."
 appliesTo: "11.18.0"
 supersededBy: "docs/UI_REWORK_12_1_1_CN.md"
@@ -191,7 +191,7 @@ components:
     padding: "24px"
 ---
 
-# Design System: Model Quality
+# Design System: Credential Ops
 
 ## Current service UI — 14.2.8
 
@@ -207,7 +207,7 @@ Manual results retain their frozen configuration in an accessible detail dialog,
 
 **Creative North Star: "The CPA Quality Workspace"**
 
-Model Quality follows the CPA plugin-management page and its shared UI components. Warm light, white and warm dark themes retain the host's surface hierarchy, system typography and restrained controls. Consistency makes the administrator's current task, evidence and next action easy to find.
+Credential Ops follows the CPA plugin-management page and its shared UI components. Warm light, white and warm dark themes retain the host's surface hierarchy, system typography and restrained controls. Consistency makes the administrator's current task, evidence and next action easy to find.
 
 The plugin supplies task navigation inside the existing CPA shell and keeps direct access complete. Buttons, fields, cards, primary and local navigation, switches, tables and focused dialogs share host contracts; adjustments serve readable contrast, mobile input and the plugin's precise state semantics. The interface uses native HTML, CSS and ES modules with Go embed. No raster artwork, remote fonts or runtime component library ships.
 
@@ -444,7 +444,7 @@ Account login starts from the row and leaves the directory visible. Its button s
 
 ### Management connection persistence — UI 8.3.1
 
-A successful connection saves the plugin's own management key as plaintext in localStorage under `model-quality:management-key:/v8/management/plugins/model-quality`. Reload, reopen and restored browser history reconnect using that value without opening a dialog or submitting model or login work. Explicit disconnect and HTTP 401 remove it; transient network failures retain it. If browser storage is unavailable, keep the active connection in page memory and explain that refresh will require the key again. Keep the existing connection controls and layout. Do not read the parent CPA authentication store or persist account passwords, TOTP secrets or OAuth callbacks in the browser.
+A successful connection saves the plugin's own management key as plaintext in localStorage under `credential-ops:management-key:/v8/management/plugins/credential-ops`. Reload, reopen and restored browser history reconnect using that value without opening a dialog or submitting model or login work. Explicit disconnect and HTTP 401 remove it; transient network failures retain it. If browser storage is unavailable, keep the active connection in page memory and explain that refresh will require the key again. Keep the existing connection controls and layout. Do not read the parent CPA authentication store or persist account passwords, TOTP secrets or OAuth callbacks in the browser.
 
 ### Account diagnosis and login proxies — UI 8.4.0
 

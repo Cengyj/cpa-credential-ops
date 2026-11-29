@@ -176,7 +176,10 @@ func verifyConfiguration(path string) configurationVerification {
 	}
 	out.Verified = config.OAuth.AuthDir == "/root/.cli-proxy-api" &&
 		config.Plugins.Dir == "/CLIProxyAPI/plugins" &&
-		config.Plugins.Configs["model-quality"].DataDir == "/CLIProxyAPI/plugin-data/model-quality"
+		config.Plugins.Configs["credential-ops"].DataDir == "/CLIProxyAPI/plugin-data/credential-ops"
+	if _, previous := config.Plugins.Configs["model-quality"]; previous {
+		out.Verified = false
+	}
 	_, legacyKV := fields["kv-store"]
 	kvPath := strings.TrimSpace(config.Server.KVStore.Path)
 	// Only the exact, enabled v8 auth-dir KV location gets a logical comparison.

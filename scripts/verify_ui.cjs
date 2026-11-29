@@ -15,7 +15,7 @@ const initialSourceHashes = sourceHashes();
 fs.mkdirSync(output, { recursive: true });
 const calls = [];
 const robustnessChecks = [];
-const managementStorageKey = 'model-quality:management-key:/v8/management/plugins/model-quality';
+const managementStorageKey = 'credential-ops:management-key:/v0/management/plugins/credential-ops';
 const browserStorage = (page) => page.evaluate(() => ({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)) }));
 const deferred = () => {
   let resolve;
@@ -25,7 +25,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 const staticCSP = fs
-  .readFileSync(path.join(root, 'plugin/cmd/model-quality/main.go'), 'utf8')
+  .readFileSync(path.join(root, 'plugin/cmd/credential-ops/main.go'), 'utf8')
   .match(/"Content-Security-Policy": \{"([^"]+)"\}/)[1];
 const models = ['mock-reasoner', 'mock-visual'];
 const targets = [
@@ -157,7 +157,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":"unauthorized"}');
     return;
   }
-  const apiPath = url.pathname.replace('/v8/management/plugins/model-quality', '');
+  const apiPath = url.pathname.replace('/v0/management/plugins/credential-ops', '');
   let result = {},
     status = 200;
   switch (`${req.method} ${apiPath}`) {
@@ -701,7 +701,7 @@ const server = http.createServer(async (req, res) => {
       if (new URL(request.url()).pathname.startsWith('/v8/management/')) requests.push(request);
     });
     context.on('page', testPage => testPage.on('pageerror', error => errors.push(error.message)));
-    const fixtureURL = `${base}/v0/resource/plugins/model-quality/index.html`;
+    const fixtureURL = `${base}/v0/resource/plugins/credential-ops/index.html`;
     const waitConnected = testPage => testPage.locator('body.connected').waitFor();
     const assertSaved = async (testPage, key = 'offline-test-key') => {
       assert.deepEqual(await browserStorage(testPage), { local: key ? { [managementStorageKey]: key } : {}, session: {} });
@@ -887,7 +887,7 @@ const server = http.createServer(async (req, res) => {
   };
   page.on('pageerror', (error) => errors.push(error.message));
   try {
-    await page.goto(`${base}/v0/resource/plugins/model-quality/index.html`);
+    await page.goto(`${base}/v0/resource/plugins/credential-ops/index.html`);
     await page.locator('#run-form').waitFor();
     assert.equal(await page.locator('[data-page]').count(), 3);
     assert.equal(await page.locator('#sidebar').count(), 0);
@@ -978,7 +978,7 @@ const server = http.createServer(async (req, res) => {
     await pairedCapture('evidence-mobile', 390, 844);
     if (process.env.BASELINE_CAPTURE) {
       rules = [pausedRuleFixture()];
-      actions = [{auth_id:targets[0].auth_id,owner_plugin:'model-quality',rule_id:'rule-1',rule_revision:1,action_id:'pause-1',action_revision:1,identity_version:'identity-a',reason:'所有选定模型连续 3 轮明确失败',created_at:created}];
+      actions = [{auth_id:targets[0].auth_id,owner_plugin:'credential-ops',rule_id:'rule-1',rule_revision:1,action_id:'pause-1',action_revision:1,identity_version:'identity-a',reason:'所有选定模型连续 3 轮明确失败',created_at:created}];
       targets[0].quality_paused=true; targets[0].manual_disabled=true; targets[0].effective_available=false; targets[0].reasons=['manual_disabled','quality_pause'];
       await operations(); await page.locator('#refresh').click(); await page.locator('[data-action-preview]').waitFor();
       await pairedCapture('operations-paused-desktop'); await pairedCapture('operations-paused-mobile',390,844);
@@ -1234,7 +1234,7 @@ const server = http.createServer(async (req, res) => {
     actions = [
       {
         auth_id: 'mock-credential-a',
-        owner_plugin: 'model-quality',
+        owner_plugin: 'credential-ops',
         rule_id: 'rule-1',
         rule_revision: 1,
         action_id: 'pause-1',
@@ -1577,7 +1577,7 @@ const server = http.createServer(async (req, res) => {
 
     const submitGate = deferred();
     const submitted = deferred();
-    await page.route('**/model-quality/runs', async (route) => {
+    await page.route('**/credential-ops/runs', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       submitted.resolve();
       await submitGate.promise;
@@ -1593,7 +1593,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.locator('#run-submit').isDisabled(), true);
     submitGate.resolve();
     await page.waitForFunction(() => document.getElementById('run-frozen-data').textContent.includes('run-' + String(window.__expectedRun)));
-    await page.unroute('**/model-quality/runs');
+    await page.unroute('**/credential-ops/runs');
     assert.equal(
       calls.filter((call) => call.method === 'POST' && call.path.endsWith('/runs')).length,
       beforeDouble + 1,

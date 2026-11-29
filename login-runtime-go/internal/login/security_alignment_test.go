@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 type resetLedgerEntry struct {

@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 // RequestDiagnostic is deliberately unable to carry identities, URLs, headers,

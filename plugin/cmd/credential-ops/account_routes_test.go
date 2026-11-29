@@ -13,8 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cliproxyapi-plugins/model-quality/login"
-	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -24,7 +24,7 @@ func TestBundledAccountRoutes(t *testing.T) {
 		seen[route.Method+" "+route.Path] = true
 	}
 	for _, path := range []string{"/login/accounts/import", "/login/commit"} {
-		if !seen["POST /v0/management/plugins/model-quality"+path] {
+		if !seen["POST /v0/management/plugins/credential-ops"+path] {
 			t.Errorf("missing account route %s", path)
 		}
 	}
@@ -72,7 +72,7 @@ func TestWorkspaceReadsAndRepeatedShutdownDrainBackgroundServices(t *testing.T) 
 					if err != nil {
 						t.Fatal(err)
 					}
-					result := instance.engine.Handle(instance.ctx, pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality" + path})
+					result := instance.engine.Handle(instance.ctx, pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops" + path})
 					release()
 					if result.StatusCode != http.StatusOK {
 						t.Fatalf("GET %s returned %d", path, result.StatusCode)
@@ -111,7 +111,7 @@ func TestAccountReadsNeverEstablishBackendSession(t *testing.T) {
 		{"account settings", http.MethodGet, accounts + "/settings", headers, 200, false},
 		{"wrong path", http.MethodGet, accounts + "/", headers, 404, false},
 		{"wrong method", http.MethodPost, accounts, headers, 405, false},
-		{"public path", http.MethodGet, "/v0/resource/plugins/model-quality/login/accounts", headers, 404, false},
+		{"public path", http.MethodGet, "/v0/resource/plugins/credential-ops/login/accounts", headers, 404, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

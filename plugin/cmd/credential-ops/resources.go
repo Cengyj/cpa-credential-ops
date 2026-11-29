@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cliproxyapi-plugins/model-quality/ui"
+	"github.com/Cengyj/cpa-credential-ops/plugin/ui"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 

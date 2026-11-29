@@ -1,6 +1,6 @@
 # 官方 CPA 插件管理接口
 
-以下接口使用已鉴权前缀 `/v0/management/plugins/model-quality`。
+以下接口使用已鉴权前缀 `/v0/management/plugins/credential-ops`。
 
 ## 0.34.1 规则删除与命令恢复
 
@@ -28,21 +28,21 @@
 
 规则创建与立即执行通过 `GET /rules/commands?idempotency_key=原命令键` 查询收据，手动测试通过 `GET /runs/detail?idempotency_key=原命令键` 查询。已注册的插件返回结构化 `404 command_not_accepted` 才表示本次查询未找到收据。若收到普通路由 404，先从 `GET /v8/management/plugins` 核实插件已注册。质量库启动检查失败时，宿主仍可正常鉴权并返回插件登记信息，插件路由暂不可用。保留原命令键，恢复完整数据后再查。[官方宿主验收](../artifacts/verification-commercial-rounds/final/qa-quality-store-new.json) · [持久化与恢复](PERSISTENCE_CN.md)
 
-> 0.32.1 源码增加鉴权只读接口 `GET /v0/management/plugins/model-quality/login/commands?id=原请求键`。返回 `accepted` 和确切任务 ID 时，从 `job.status` 读取执行进度；`failed`、`expired` 与 `reconciliation_required` 保留各自含义。专用 `404 command_not_accepted` 表示查询时没有该命令。关联缺失时不得使用账号最近任务代替。该查询不创建新任务。[账号命令实现](../plugin/login/job_commands.go)
+> 0.32.1 源码增加鉴权只读接口 `GET /v0/management/plugins/credential-ops/login/commands?id=原请求键`。返回 `accepted` 和确切任务 ID 时，从 `job.status` 读取执行进度；`failed`、`expired` 与 `reconciliation_required` 保留各自含义。专用 `404 command_not_accepted` 表示查询时没有该命令。关联缺失时不得使用账号最近任务代替。该查询不创建新任务。[账号命令实现](../plugin/login/job_commands.go)
 >
 > 规则创建、异步派发、账号批次、稳定分页及后台连接状态见[服务和命令契约](SERVICE_LIFECYCLE_0_32_CN.md)。
 
-> 官方插件新增 `GET /connection`、`PUT /connection` 和 `DELETE /connection`，前缀均为 `/v0/management/plugins/model-quality`。请求字段、配置修订、回执及错误码见[后台连接和恢复](BACKGROUND_CONNECTION_CN.md)。
+> 官方插件新增 `GET /connection`、`PUT /connection` 和 `DELETE /connection`，前缀均为 `/v0/management/plugins/credential-ops`。请求字段、配置修订、回执及错误码见[后台连接和恢复](BACKGROUND_CONNECTION_CN.md)。
 >
-> 当前官方 CPA：`GET /v0/management/plugins/model-quality/rules/question-preview?id=logic-candy` 在管理鉴权后只读返回固定题的 ID、版本、题面和参考答案；未知、随机、自定义或视觉题返回 404。一般 `/questions` 列表仍不含参考答案。规则范围、Cron、保留条数及官方能力限制以[质量观察说明](QUALITY_SCOPE_CN.md)为准；下文 v8 业务路由表是早期补丁宿主的历史记录。
+> 当前官方 CPA：`GET /v0/management/plugins/credential-ops/rules/question-preview?id=logic-candy` 在管理鉴权后只读返回固定题的 ID、版本、题面和参考答案；未知、随机、自定义或视觉题返回 404。一般 `/questions` 列表仍不含参考答案。规则范围、Cron、保留条数及官方能力限制以[质量观察说明](QUALITY_SCOPE_CN.md)为准；下文 v8 业务路由表是早期补丁宿主的历史记录。
 >
-> 官方接口 `GET /v0/management/plugins/model-quality/runs?view=summary` 按运行 ID 返回摘要。同一对象的不同轮次各占一条。`config.subject_auth_index` 和 `config.provider_name` 分别按当轮保存的值返回。准入跳过的原因在 `skip_detail` 中，目录预检见 `preflight_detail`，已申请取消的轮次返回 `cancel_requested: true`。
+> 官方接口 `GET /v0/management/plugins/credential-ops/runs?view=summary` 按运行 ID 返回摘要。同一对象的不同轮次各占一条。`config.subject_auth_index` 和 `config.provider_name` 分别按当轮保存的值返回。准入跳过的原因在 `skip_detail` 中，目录预检见 `preflight_detail`，已申请取消的轮次返回 `cancel_requested: true`。
 >
-> 手动提交 `POST /v0/management/plugins/model-quality/runs` 可附 `expected_object_type`（`oauth` 或 `provider`）及 `expected_auth_index`。插件用服务端读到的 CPA 对象核对这些前置条件，类型或索引变化返回 409。旧客户端可省略这两个字段。同一幂等键和相同请求可再次取得原运行回执。规则用自己的固定对象绑定。
+> 手动提交 `POST /v0/management/plugins/credential-ops/runs` 可附 `expected_object_type`（`oauth` 或 `provider`）及 `expected_auth_index`。插件用服务端读到的 CPA 对象核对这些前置条件，类型或索引变化返回 409。旧客户端可省略这两个字段。同一幂等键和相同请求可再次取得原运行回执。规则用自己的固定对象绑定。
 >
 > 新建或明确改选固定规则时，可在规则保存或范围预览请求提供 `expected_target_object_type`，并提供 `auth_id`、`provider` 和 `target_auth_index`。来源或定位发生变化返回 409。服务器在读取当前目录后记录已核实的 `target_object_type`。老客户端省略预期来源时，以服务端受理时的目录为准。
 >
-> 摘要仅投影已记录的三种 `samples[].evidence.path` 值，即 `provider_config_probe`、`provider_native_probe` 和 `cpa_management_probe`。未保存或未识别的路径省略。样本执行状态、错误与答案判定分别保留。完整冻结配置和原始样本见鉴权接口 `GET /v0/management/plugins/model-quality/runs/detail?id=运行ID`。
+> 摘要仅投影已记录的三种 `samples[].evidence.path` 值，即 `provider_config_probe`、`provider_native_probe` 和 `cpa_management_probe`。未保存或未识别的路径省略。样本执行状态、错误与答案判定分别保留。完整冻结配置和原始样本见鉴权接口 `GET /v0/management/plugins/credential-ops/runs/detail?id=运行ID`。
 >
 > 0.15.0 新增鉴权账号安全操作和本地完成接口，见 [重置 2FA 与退出设备](OPENAI_ACCOUNT_SECURITY_CN.md)。
 
@@ -50,7 +50,7 @@
 
 # 0.3.0 鉴权 API 与存储
 
-业务前缀为 `/v8/management/plugins/model-quality`。公共 `/v0/resource/plugins/model-quality/{index.html,app.js,client.js,view.js,style.css}` 只返回静态 GET，无模型调用和状态变更。业务路由精确匹配，管理鉴权与 remote-access 策略由宿主执行；管理密钥仅存在页面内存，不保存到插件或回环请求。
+业务前缀为 `/v8/management/plugins/credential-ops`。公共 `/v0/resource/plugins/credential-ops/{index.html,app.js,client.js,view.js,style.css}` 只返回静态 GET，无模型调用和状态变更。业务路由精确匹配，管理鉴权与 remote-access 策略由宿主执行；管理密钥仅存在页面内存，不保存到插件或回环请求。
 
 ## 当前规则
 

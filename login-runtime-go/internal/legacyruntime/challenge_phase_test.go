@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/logging"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/logging"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 // The same safe code can represent three different failure locations even when

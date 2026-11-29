@@ -18,7 +18,7 @@ import uuid
 import zipfile
 
 
-PLUGIN = '/v0/management/plugins/model-quality'
+PLUGIN = '/v0/management/plugins/credential-ops'
 LOGIN = PLUGIN + '/login'
 FILES = '/v8/management/credentials'
 
@@ -132,7 +132,7 @@ def probe(state, phase):
     while True:
         try:
             entry = next((entry for entry in request('/v8/management/plugins')['plugins']
-                          if entry['id'] == 'model-quality' and entry['registered'] and entry['effective_enabled']), None)
+                          if entry['id'] == 'credential-ops' and entry['registered'] and entry['effective_enabled']), None)
             if entry:
                 assert entry['metadata']['version'] == state['version']
                 break
@@ -144,7 +144,7 @@ def probe(state, phase):
 
     if phase == 'load':
         cap = request(LOGIN + '/capabilities')
-        assert cap['runtime']['runtime_version'] == '2.2.1'
+        assert cap['runtime']['runtime_version'] == '2.3.0'
         assert request(LOGIN + '/accounts')['items'] == []
         assert request(LOGIN + '/jobs')['items'] == []
         check('embedded runtime and account security fail before authentication at a loopback-only rejecting proxy',
@@ -241,7 +241,7 @@ def probe(state, phase):
         begin = time.monotonic()
         for i in range(jobs):
             target = targets[i // 3]
-            intent = dict(consumer_plugin='model-quality', method='browser', intent='reauthorize',
+            intent = dict(consumer_plugin='credential-ops', method='browser', intent='reauthorize',
                           target_auth_id=target['auth_id'], expected_identity_version=target['identity_version'])
             command = f'{run_id}-browser-{i}'
             v = request(LOGIN + '/start', 'POST', intent, command=command)
@@ -331,17 +331,17 @@ def main():
         for name in ('auths', 'plugins', 'data'):
             (root / name).mkdir()
         with zipfile.ZipFile(next(args.package.glob('*.zip'))) as archive:
-            library = archive.read('model-quality.so')
-        assert hashlib.sha256(library).hexdigest() == manifest['checksums']['model-quality.so']
-        (root / 'plugins/model-quality.so').write_bytes(library)
+            library = archive.read('credential-ops.so')
+        assert hashlib.sha256(library).hexdigest() == manifest['checksums']['credential-ops.so']
+        (root / 'plugins/credential-ops.so').write_bytes(library)
         config = {'config-version': 8, 'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False},
                   'kv-store': {'path': '/probe/kv.db'}}, 'management': {'secret-key': state['key'],
                   'disable-control-panel': True, 'disable-auto-update-panel': True}, 'oauth': {'auth-dir': '/probe/auths'},
-                  'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'model-quality':
+                  'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'credential-ops':
                   {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}}}
         (root / 'config.yaml').write_text(json.dumps(config))
         docker('run', '-d', '--pull=never', '--platform', 'linux/amd64', '--network', 'none', '--name', run_id,
-               '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'MODEL_QUALITY_CPA_URL=http://127.0.0.1:18379',
+               '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:18379',
                '--mount', f'type=bind,source={root},target=/probe', baseline['image'], './CLIProxyAPI',
                '--config', '/probe/config.yaml', '--standalone', '--local-model')
         try:
@@ -356,7 +356,7 @@ def main():
         finally:
             docker('rm', '-f', run_id)
     report = dict(run_id=run_id, host=baseline['image'], image_id=image_id, plugin=manifest['plugin_version'],
-                  library_sha256=manifest['checksums']['model-quality.so'], network='none', external_calls=0,
+                  library_sha256=manifest['checksums']['credential-ops.so'], network='none', external_calls=0,
                   killed_and_restarted=True, checks=state['checks'], container_removed=True, temporary_volume_removed=True,
                   synthetic_inventory=dict(accounts=state['accounts'], jobs=state['jobs'], credentials=state['files'],
                       batches=state['inspected'] + [run_id + suffix for suffix in ('-policy', '-upload', '-duplicate')]))

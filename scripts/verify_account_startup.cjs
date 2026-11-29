@@ -7,11 +7,11 @@ const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const fs = require('node:fs/promises');
 
-const api = '/v0/management/plugins/model-quality';
+const api = '/v0/management/plugins/credential-ops';
 const alternateKey = 'alternate-key-for-isolated-browser-test';
-const storedKey = `model-quality:management-key:${api}`;
+const storedKey = `credential-ops:management-key:${api}`;
 const accountRow = '[data-account-row="fixture-enabled"]';
-const hostPage = '/management.html#/plugin-pages/model-quality/0';
+const hostPage = '/management.html#/plugin-pages/credential-ops/0';
 
 function nextRead(page, resource) {
   return page.waitForRequest(request => new URL(request.url()).pathname === api + resource);

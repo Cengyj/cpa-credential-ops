@@ -19,7 +19,7 @@ from release_support import validate_package_ui, verify_public_assets
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'cliproxyapi:8.0.76-local'
 CURL = 'golang:1.26-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0'
-PREFIX = '/v0/management/plugins/model-quality'
+PREFIX = '/v0/management/plugins/credential-ops'
 
 
 def docker(*args, **kwargs):
@@ -60,7 +60,7 @@ def check(package, output, quality_scope=False, provider_targets=False, provider
         assert not routing_qa and manifest['embedded_login_runtime'] is False and manifest['runtime_version']
     if manifest['platform'] != 'linux' or manifest['arch'] not in ('amd64', 'arm64'):
         raise ValueError('offline package check requires a supported Linux native build')
-    archive = package / f'model-quality-v{manifest["plugin_version"]}-linux-{manifest["arch"]}.zip'
+    archive = package / f'credential-ops_{manifest["plugin_version"]}_linux_{manifest["arch"]}.zip'
     assert digest(archive.read_bytes()) == manifest['checksums'][archive.name]
     name = 'mq-ui-check-' + uuid.uuid4().hex[:12]
     key = secrets.token_urlsafe(32)
@@ -113,14 +113,14 @@ def check(package, output, quality_scope=False, provider_targets=False, provider
         for directory in ['auths', 'plugins', 'data']:
             (root / directory).mkdir()
         with zipfile.ZipFile(archive) as z:
-            assert z.namelist() == ['model-quality.so']
-            library = z.read('model-quality.so')
-            assert digest(library) == manifest['checksums']['model-quality.so']
-            (root / 'plugins/model-quality.so').write_bytes(library)
+            assert z.namelist() == ['credential-ops.so']
+            library = z.read('credential-ops.so')
+            assert digest(library) == manifest['checksums']['credential-ops.so']
+            (root / 'plugins/credential-ops.so').write_bytes(library)
         config = {
             'config-version': 8, 'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False}, 'kv-store': {'path': '/probe/kv.db'}},
             'management': {'secret-key': key, 'disable-control-panel': True, 'disable-auto-update-panel': True},
-            'oauth': {'auth-dir': '/probe/auths'}, 'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'model-quality': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
+            'oauth': {'auth-dir': '/probe/auths'}, 'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {'credential-ops': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
         }
         if provider_targets:
             from smoke_provider_targets import ProviderFixture
@@ -132,7 +132,7 @@ def check(package, output, quality_scope=False, provider_targets=False, provider
         (root / 'config.yaml').write_text(json.dumps(config))
         docker('run', '-d', '--pull=never', '--network', 'none', '--name', name,
                '--user', f'{os.getuid()}:{os.getgid()}',
-               '-e', 'TZ=Asia/Kathmandu', '-e', ('MODEL_QUALITY_CPA_URL=http://127.0.0.1:18888' if provider_targets else 'MODEL_QUALITY_CPA_URL=http://127.0.0.1:18379'), '--mount', f'type=bind,source={root},target=/probe', HOST, './CLIProxyAPI', '--config', '/probe/config.yaml', '--standalone', '--local-model')
+               '-e', 'TZ=Asia/Kathmandu', '-e', ('CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:18888' if provider_targets else 'CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:18379'), '--mount', f'type=bind,source={root},target=/probe', HOST, './CLIProxyAPI', '--config', '/probe/config.yaml', '--standalone', '--local-model')
         try:
             phases = []
             for phase in ['load', 'restart']:
@@ -143,24 +143,24 @@ def check(package, output, quality_scope=False, provider_targets=False, provider
                     try:
                         status, body = get('/v8/management/plugins', True)
                         entries = json.loads(body)['plugins'] if status == 200 else []
-                        if any(e['id'] == 'model-quality' and e['registered'] and e['effective_enabled'] for e in entries):
+                        if any(e['id'] == 'credential-ops' and e['registered'] and e['effective_enabled'] for e in entries):
                             break
                     except (subprocess.CalledProcessError, ValueError):
                         pass
                     time.sleep(.2)
                 else:
                     raise RuntimeError(f'Isolated CPA did not register the plugin: {phase}')
-                entry = next(e for e in entries if e['id'] == 'model-quality')
+                entry = next(e for e in entries if e['id'] == 'credential-ops')
                 assert entry['metadata']['version'] == manifest['plugin_version']
                 assert entry['metadata']['name'] == 'Credential Ops'
                 assert entry['metadata']['github_repository'] == 'https://github.com/Cengyj/cpa-credential-ops'
                 assert get(PREFIX + '/settings')[0] == 401
-                assert get('/v0/resource/plugins/model-quality/connection')[0] == 404
+                assert get('/v0/resource/plugins/credential-ops/connection')[0] == 404
                 assert get(PREFIX + '/runs/history', method='DELETE')[0] == 401
                 if not provider_targets or phase == 'load':
                     status, cleared = get(PREFIX + '/runs/history', True, method='DELETE')
                     assert status == 200 and json.loads(cleared) == {'deleted': 0, 'kept': 0}
-                assert get('/v0/resource/plugins/model-quality/login/accounts')[0] == 404
+                assert get('/v0/resource/plugins/credential-ops/login/accounts')[0] == 404
                 capabilities = fetch(PREFIX + '/login/capabilities')
                 if routing_qa:
                     assert not capabilities.get('runtime') and not capabilities['methods']['password_totp']['available']
@@ -367,7 +367,7 @@ ThreadingHTTPServer(('127.0.0.1',18887),Mock).serve_forever()"""
                 hashes = manifest['ui_source_sha256']
                 verify_public_assets(hashes, revalidates, lambda path, tag=None: get(path, headers=True, etag=tag))
                 if tuple(map(int, manifest['plugin_version'].split('.'))) >= (0, 30, 11):
-                    index = '/v0/resource/plugins/model-quality/index.html'
+                    index = '/v0/resource/plugins/credential-ops/index.html'
                     current = f'W/"{hashes["index.html"]}"'
                     for prerequisite, expected in ((current, 412), ('"old-package"', 412), ('*', 304)):
                         status, body, headers = get(index, headers=True, etag=current, if_match=prerequisite)

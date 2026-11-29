@@ -2,7 +2,7 @@ package login
 
 import (
 	"context"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 	"net/http"
 	"strings"
 	"time"

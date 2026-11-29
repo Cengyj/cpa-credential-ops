@@ -35,7 +35,7 @@ async function main() {
   const [phase, container, dir, rule] = process.argv.slice(2);
   assert(/^mq-policy-check-[a-f0-9]{10}-upstream$/.test(container));
   const key = fs.readFileSync(0, 'utf8').trim();
-  const base = 'http://127.0.0.1:19391/v0/resource/plugins/model-quality/index.html';
+  const base = 'http://127.0.0.1:19391/v0/resource/plugins/credential-ops/index.html';
   const browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
   const receipts = [], errors = [], reads = [];
   const checkpoint = name => path.join(dir,'browser-'+name);

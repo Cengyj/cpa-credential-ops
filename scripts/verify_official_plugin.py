@@ -28,12 +28,12 @@ import uuid
 import zipfile
 
 from demo import FakeUpstream
+from build_official_plugin import PLUGIN_VERSION as VERSION, RUNTIME_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = "/v0/management/plugins/model-quality"
+PREFIX = "/v0/management/plugins/credential-ops"
 LOGIN = PREFIX + "/login"
-VERSION = "0.15.0"
 ADMIN_KEY = "official-plugin-offline-only-management-key"
 BUSINESS_KEY = "official-plugin-offline-only-client-key"
 HTTP = build_opener(ProxyHandler({}))
@@ -239,7 +239,7 @@ def inspect_bundle(data_dir):
     require(len(manifests) == 1, "expected exactly one private native runtime installation")
     manifest_path = manifests[0]
     manifest = json.loads(manifest_path.read_text())
-    require(manifest.get("schema_version") == 2 and manifest.get("runtime_version") == "2.1.0" and manifest.get("engine") == "go_sobek_protocol", "wrong embedded runtime identity")
+    require(manifest.get("schema_version") == 2 and manifest.get("runtime_version") == RUNTIME_VERSION and manifest.get("engine") == "go_sobek_protocol", "wrong embedded runtime identity")
     require("node" not in manifest and "browser" not in manifest, "embedded runtime still depends on browser automation")
     bundle = manifest_path.parent
     actual_files = {str(path.relative_to(bundle)) for path in bundle.rglob("*") if path.is_file()}
@@ -252,7 +252,7 @@ def inspect_bundle(data_dir):
     result = subprocess.run([str(executable), "--self-test"], cwd=bundle, env={"PATH": "/usr/bin:/bin", "HOME": str(data_dir)}, capture_output=True, timeout=10)
     require(result.returncode == 0 and not result.stderr, "installed native Sobek self-test failed")
     tested = json.loads(result.stdout)
-    require(tested.get("engine") == "go_sobek_protocol" and tested.get("runtime_version") == "2.1.0" and tested.get("node_required") is False and tested.get("browser_required") is False, "installed engine self-test reported browser dependencies")
+    require(tested.get("engine") == "go_sobek_protocol" and tested.get("runtime_version") == RUNTIME_VERSION and tested.get("node_required") is False and tested.get("browser_required") is False, "installed engine self-test reported browser dependencies")
     return {"manifest": str(manifest_path), "manifest_sha256": digest(manifest_path), "executable_sha256": digest(executable), "self_test": tested}
 
 
@@ -267,17 +267,17 @@ def exercise(base, output):
     for path in ["/accounts/security", "/accounts/security/complete"]:
         require(request(base, LOGIN + path, method="POST", data={}, authenticated=False)[0] == 401, "security action is not management authenticated")
         get_json(base, LOGIN + path, method="POST", data={}, expected=400)
-    for path in ["/v8/management/plugins/model-quality/settings", "/v8/management/credential-logins/capabilities"]:
+    for path in ["/v8/management/plugins/credential-ops/settings", "/v8/management/credential-logins/capabilities"]:
         require(request(base, path)[0] == 404, f"official host unexpectedly exposes patched endpoint {path}")
     static = {}
     for name in json.loads((ROOT / "plugin/ui/public_assets.json").read_text()):
-        status, _, raw, headers = request(base, "/v0/resource/plugins/model-quality/" + name, authenticated=False)
+        status, _, raw, headers = request(base, "/v0/resource/plugins/credential-ops/" + name, authenticated=False)
         require(status == 200 and len(raw) > 0, f"embedded UI resource missing: {name}")
         static[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "content_type": headers.get("Content-Type")}
-    require(request(base, "/v0/resource/plugins/model-quality/login/accounts", authenticated=False)[0] == 404, "public resources exposed account data")
+    require(request(base, "/v0/resource/plugins/credential-ops/login/accounts", authenticated=False)[0] == 404, "public resources exposed account data")
     capabilities = get_json(base, LOGIN + "/capabilities")
     require(capabilities.get("available") is True and capabilities.get("automatic_commit") is True and capabilities.get("commit_mode") == "account_auto_commit" and capabilities.get("manual_oauth_commit") is True, "account login does not advertise automatic commit with a separate manual OAuth flow")
-    require(capabilities.get("runtime") == {"engine": "go_sobek_protocol", "runtime_version": "2.1.0", "schema_version": "2"}, "login runtime metadata does not identify Go/Sobek 2.1.0")
+    require(capabilities.get("runtime") == {"engine": "go_sobek_protocol", "runtime_version": RUNTIME_VERSION, "schema_version": "2"}, "login runtime metadata does not identify the built Go/Sobek version")
     require(capabilities.get("security_actions") == {"reset_totp": True, "logout_all": True}, "native account security actions are unavailable")
     require(capabilities["methods"]["password_totp"]["available"] is True, "native password/TOTP login is unavailable")
 
@@ -368,13 +368,13 @@ def main():
             require(library.is_file(), f"missing plugin library: {library}")
             generated_archive = output / "offline-plugin.zip"
             with zipfile.ZipFile(generated_archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-                archive.write(library, "model-quality" + extension)
+                archive.write(library, "credential-ops" + extension)
             archive_path = generated_archive
         else:
             archive_path = args.archive.resolve()
         require(archive_path.is_file(), f"missing plugin ZIP: {archive_path}")
         with zipfile.ZipFile(archive_path) as archive:
-            candidates = [entry for entry in archive.infolist() if Path(entry.filename).name in {"model-quality" + extension, f"model-quality-v{VERSION}" + extension}]
+            candidates = [entry for entry in archive.infolist() if entry.filename == "credential-ops" + extension]
             require(len(candidates) == 1 and "/" not in candidates[0].filename, "plugin ZIP must contain one expected library at its root")
             with archive.open(candidates[0]) as source:
                 library_digest = hashlib.file_digest(source, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(source.read()).hexdigest()
@@ -387,7 +387,7 @@ def main():
         Fixture.origin = urlsplit(upstream_base).netloc
         registry_url = upstream_base + "/registry.json"
         Fixture.archive = archive_path
-        Fixture.registry = {"schema_version": 2, "plugins": [{"id": "model-quality", "name": "Offline Model Quality", "description": "Local offline verification fixture", "author": "offline-smoke", "version": VERSION, "install": {"type": "direct", "artifacts": [{"goos": goos, "goarch": goarch, "url": upstream_base + "/plugin.zip", "sha256": digest(archive_path), "size": archive_path.stat().st_size}]}}]}
+        Fixture.registry = {"schema_version": 2, "plugins": [{"id": "credential-ops", "name": "Credential Ops", "description": "Local offline verification fixture", "author": "offline-smoke", "version": VERSION, "install": {"type": "direct", "artifacts": [{"goos": goos, "goarch": goarch, "url": upstream_base + "/plugin.zip", "sha256": digest(archive_path), "size": archive_path.stat().st_size}]}}]}
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         port = free_port()
@@ -407,7 +407,7 @@ def main():
             "server": {"host": "127.0.0.1", "port": port, "discovery": {"enabled": False}, "kv-store": {"path": str(output / "kv.db")}},
             "management": {"allow-remote": False, "secret-key": ADMIN_KEY, "disable-control-panel": True, "disable-auto-update-panel": True},
             "access": {"api-keys": [BUSINESS_KEY]}, "oauth": {"auth-dir": str(output / "auths")},
-            "plugins": {"enabled": True, "dir": str(output / "plugins"), "store-sources": [registry_url], "store-auth": [{"match": upstream_base + "/", "type": "none", "apply-to": ["registry", "artifact"], "allow-insecure": True}], "configs": {"model-quality": {"enabled": True, "data_dir": str(output / "plugin-data"), "scheduling_enabled": False, "automatic_pause": False}}},
+            "plugins": {"enabled": True, "dir": str(output / "plugins"), "store-sources": [registry_url], "store-auth": [{"match": upstream_base + "/", "type": "none", "apply-to": ["registry", "artifact"], "allow-insecure": True}], "configs": {"credential-ops": {"enabled": True, "data_dir": str(output / "plugin-data"), "scheduling_enabled": False, "automatic_pause": False}}},
             "requests": {"proxy-url": upstream_base},
             "routing": {"retry": {"request-retry": 0}},
             "observability": {"logs": {"logging-to-file": False, "request-log": False}},
@@ -420,12 +420,12 @@ def main():
         require(not any((output / "plugins").iterdir()), "plugin directory was not empty before installation")
         require(not any((output / "plugin-data").iterdir()), "private helper was present before installation")
         source_id = "source-" + hashlib.sha256(registry_url.encode()).hexdigest()[:12]
-        install = get_json(base, "/v8/management/plugins/store/model-quality/install?" + urlencode({"source": source_id}), method="POST", data={}, timeout=45)
+        install = get_json(base, "/v8/management/plugins/store/credential-ops/install?" + urlencode({"source": source_id}), method="POST", data={}, timeout=45)
         require(install.get("status") == "installed", f"official plugin store installation failed: {install}")
         write_json(output / "installation.json", install)
         host.ready(base, LOGIN + "/capabilities")
         plugins = get_json(base, "/v8/management/plugins")
-        entries = [entry for entry in plugins["plugins"] if entry["id"] == "model-quality"]
+        entries = [entry for entry in plugins["plugins"] if entry["id"] == "credential-ops"]
         require(len(entries) == 1 and entries[0]["registered"] and entries[0]["effective_enabled"], "official host did not load the installed native plugin")
         require(entries[0]["metadata"]["version"] == VERSION, "wrong plugin version loaded")
         installed = Path(entries[0]["path"]).resolve()

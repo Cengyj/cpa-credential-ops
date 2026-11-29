@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/MoeForge/moego/ojson"
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
 )
 
 type Credentials struct {
@@ -207,7 +207,7 @@ func DecodeStart(raw []byte) (StartRequest, error) {
 			return s, err
 		}
 	}
-	if s.ConsumerPlugin != "model-quality" || (s.Method != "password_totp" && s.Method != "browser") || (s.Intent != "import" && s.Intent != "reauthorize") {
+	if s.ConsumerPlugin != "credential-ops" || (s.Method != "password_totp" && s.Method != "browser") || (s.Intent != "import" && s.Intent != "reauthorize") {
 		return s, errors.New("invalid_request")
 	}
 	if s.Intent == "import" && (s.TargetAuthID != "" || s.ExpectedIdentityVersion != "" || s.UseSavedCredentials) {

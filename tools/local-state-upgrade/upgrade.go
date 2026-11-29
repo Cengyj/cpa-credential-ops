@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/account"
 	"github.com/google/uuid"
 	bolt "go.etcd.io/bbolt"
 )

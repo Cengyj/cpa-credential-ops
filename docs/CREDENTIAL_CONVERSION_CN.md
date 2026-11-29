@@ -1,6 +1,6 @@
 # sub2api → CPA 凭证转换
 
-适用于 CLIProxyAPI 的 model-quality 插件，支持 sub2api 导出的 OpenAI / Codex OAuth 凭证。
+适用于 CLIProxyAPI 的 credential-ops 插件，支持 sub2api 导出的 OpenAI / Codex OAuth 凭证。
 
 ## 使用
 
@@ -40,7 +40,7 @@
 - 上传请求的幂等记录不存放 token；token 只通过官方 `host.auth.save` 写入 CPA 正式凭证文件。转换预览不进入幂等缓存，响应为 `no-store`。
 - 官方 SDK 没有跨进程原子 create-only / CAS 接口。插件串行化自身提交并在保存前复查，不能宣称与同时从其他 CPA 管理入口写入之间具备原子互斥。
 
-接口使用官方已有的鉴权插件通道：`POST /v0/management/plugins/model-quality/login/conversion/preview` 和 `/conversion/upload`。宿主源码和镜像未修改。
+接口使用官方已有的鉴权插件通道：`POST /v0/management/plugins/credential-ops/login/conversion/preview` 和 `/conversion/upload`。宿主源码和镜像未修改。
 
 ## 初版验证记录（0.20.0）
 

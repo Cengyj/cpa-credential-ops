@@ -61,9 +61,9 @@ async function readPages(path, key, getPage, fresh, current) {
 // initial setup. It never supplies a backend revision or verifies CPA access.
 export class BrowserAuthorization {
   constructor(prefix, storage = () => window.localStorage, clock = Date.now, random = Math.random) {
-    this.keyName = 'model-quality:management-key:' + prefix;
-    this.intentName = 'model-quality:connection-migration:' + prefix;
-    this.revisionName = 'model-quality:connection-revision:' + prefix;
+    this.keyName = 'credential-ops:management-key:' + prefix;
+    this.intentName = 'credential-ops:connection-migration:' + prefix;
+    this.revisionName = 'credential-ops:connection-revision:' + prefix;
     this.storage = storage;
     this.clock = clock;
     this.random = random;

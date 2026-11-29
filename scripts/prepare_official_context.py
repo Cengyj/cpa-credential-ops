@@ -43,6 +43,7 @@ def prepare(destination, source=None, baseline_path=None):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
     for name, target in (('scripts/build_official_plugin.py', 'scripts/build_official_plugin.py'),
+                         ('scripts/verify_standard_package.go', 'scripts/verify_standard_package.go'),
                          ('deploy/docker/build_plugin.py', 'build_plugin.py'),
                          ('deploy/docker/Dockerfile', 'Dockerfile')):
         (destination / target).parent.mkdir(parents=True, exist_ok=True)

@@ -137,13 +137,13 @@ func (en *Engine) background() {
 		case now := <-ticker.C:
 			if en.Capabilities().QualityPause && now.Sub(lastReconcile) >= 30*time.Second {
 				if err := en.Reconcile(en.ctx); err != nil {
-					log.Debug("model-quality: reconciliation remains pending")
+					log.Debug("credential-ops: reconciliation remains pending")
 				}
 				lastReconcile = now
 			}
 			if now.Sub(lastRetention) >= time.Hour {
 				if err := en.Prune(now.UTC()); err != nil {
-					log.WithError(err).Error("model-quality: retention failed")
+					log.WithError(err).Error("credential-ops: retention failed")
 				}
 				lastRetention = now
 			}
@@ -204,7 +204,7 @@ func (en *Engine) Tick(now time.Time) {
 				en.deferOccurrenceLocked(r, &scheduled, "后台暂未能受理本轮，正在等待重新核实。", false)
 			}
 			en.mu.Unlock()
-			log.WithField("rule_id", scheduled.id).Debug("model-quality: scheduled run not admitted")
+			log.WithField("rule_id", scheduled.id).Debug("credential-ops: scheduled run not admitted")
 		}
 	}
 }

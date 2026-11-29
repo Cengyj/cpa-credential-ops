@@ -102,7 +102,7 @@ func TestManualReceiptReadAndRetention(t *testing.T) {
 	config.IdempotencyKey = "synthetic-request"
 	lookup := func(want int) *Run {
 		t.Helper()
-		req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/runs/detail", Query: url.Values{"idempotency_key": {config.IdempotencyKey}}}
+		req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/runs/detail", Query: url.Values{"idempotency_key": {config.IdempotencyKey}}}
 		res := en.Handle(context.Background(), req)
 		if res.StatusCode != want {
 			t.Fatalf("status %d, want %d: %s", res.StatusCode, want, res.Body)
@@ -276,7 +276,7 @@ func TestIntentReconciliationNeverReplaysReleasedAction(t *testing.T) {
 		rule = r
 	}
 	run := semanticRound(en, rule, "incorrect", "incorrect")
-	a := Action{OwnerPlugin: "model-quality", AuthID: rule.AuthID, RuleID: rule.ID, RuleRevision: rule.Revision, ActionID: "intent", ActionRevision: 1, EvidenceRunID: run.ID, IdentityVersion: "identity-a"}
+	a := Action{OwnerPlugin: "credential-ops", AuthID: rule.AuthID, RuleID: rule.ID, RuleRevision: rule.Revision, ActionID: "intent", ActionRevision: 1, EvidenceRunID: run.ID, IdentityVersion: "identity-a"}
 	rule.ActionID = a.ActionID
 	rule.ActionRuleRevision = a.RuleRevision
 	rule.Enabled = false

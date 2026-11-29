@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/account"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/conversion"
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/account"
-	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 

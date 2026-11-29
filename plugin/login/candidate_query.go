@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 )
 
 // Candidate is a display query, not commit permission. Slow SDK reads must not

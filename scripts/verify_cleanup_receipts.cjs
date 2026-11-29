@@ -29,7 +29,7 @@ async function main() {
       report.source[file] = createHash('sha256').update(await fs.readFile(path.join(__dirname, '../plugin/ui', file))).digest('hex');
     }
     const observed = process.argv.includes('--observe');
-    const prefix = '/v0/management/plugins/model-quality', a = 'rule-a', b = 'rule-b';
+    const prefix = '/v0/management/plugins/credential-ops', a = 'rule-a', b = 'rule-b';
     async function scenario(name, interact, { width = 1440, height = 900, theme = 'light', bulkHistory = false, confirmedHandling = false, groupHandling = false, onlyHandledRuns = false } = {}) {
       const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
       try {
@@ -73,7 +73,7 @@ async function main() {
               config: { ...reference.config, auth_id: authID, scope_batch_id: 'finished-batch' } });
           }
         }
-        const receiptStorage = 'model-quality:manual-receipt:' + prefix;
+        const receiptStorage = 'credential-ops:manual-receipt:' + prefix;
         if (bulkHistory) {
           for (let i = 1; i <= 11; i++) runs.set('archived-' + i, run('archived-' + i, ''));
           const running = run('active-manual', '', 'running');
@@ -381,7 +381,7 @@ async function main() {
       assert(await page.locator('[data-delete-run=active-manual]').isDisabled());
       assert(await page.locator('#history-pagination').isHidden());
       assert.equal(await page.evaluate(storage => sessionStorage.getItem(storage), receiptStorage), null);
-      const activeReceipt = 'model-quality:manual-commands:' + prefix + ':pending:synthetic-active-receipt';
+      const activeReceipt = 'credential-ops:manual-commands:' + prefix + ':pending:synthetic-active-receipt';
       assert.equal(await page.evaluate(storage => localStorage.getItem(storage), activeReceipt), 'legacy');
       assert.equal(await page.locator('#run-submit').getAttribute('aria-busy'), 'true');
       assert.match(await page.locator('#manual-config-summary').textContent(), /测试中/);

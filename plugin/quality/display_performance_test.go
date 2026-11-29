@@ -40,7 +40,7 @@ func BenchmarkDisplayHistoryAndMetrics(b *testing.B) {
 	}
 	for _, scenario := range []string{"history", "metrics"} {
 		b.Run(scenario, func(b *testing.B) {
-			req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/" + scenario, Query: url.Values{"view": {"summary"}, "limit": {"20"}}}
+			req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/" + scenario, Query: url.Values{"view": {"summary"}, "limit": {"20"}}}
 			b.ReportAllocs()
 			for b.Loop() {
 				if response := en.Handle(b.Context(), req); response.StatusCode != http.StatusOK {

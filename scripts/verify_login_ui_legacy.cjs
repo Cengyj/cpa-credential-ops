@@ -36,15 +36,15 @@ const server = http.createServer(async (req, res) => {
   const body = raw ? JSON.parse(raw) : null;
   calls.push({ path: url.pathname, query: url.search, method: req.method, body, key: req.headers['idempotency-key'] });
   if (req.headers.authorization !== 'Bearer offline-management-key' || unauthorizedNext) { unauthorizedNext = false; json(res, { code: 'unauthorized' }, 401); return; }
-  if (url.pathname.startsWith('/v0/management/plugins/model-quality') && !url.pathname.startsWith('/v0/management/plugins/model-quality/login/')) {
+  if (url.pathname.startsWith('/v0/management/plugins/credential-ops') && !url.pathname.startsWith('/v0/management/plugins/credential-ops/login/')) {
     if (qualityGate) await qualityGate;
-    const suffix = url.pathname.split('model-quality')[1];
+    const suffix = url.pathname.split('credential-ops')[1];
     if (suffix === '/questions') json(res, { items: [{ id: 'custom', kind: 'custom', title: '自定义题目', prompt: '' }] });
     else if (suffix === '/targets') json(res, { items: [{ ...target, provider: 'codex', type: 'oauth', models: ['offline-model'], reasons: ['quality_paused'], effective_available: false }] });
     else json(res, { items: [], total: 0 });
     return;
   }
-  const suffix = url.pathname.replace('/v0/management/plugins/model-quality/login', '');
+  const suffix = url.pathname.replace('/v0/management/plugins/credential-ops/login', '');
   const job = jobs.find(item => item.id === (body?.job_id || url.searchParams.get('id')?.replace(':candidate', '')));
   if (req.method !== 'GET') assert(req.headers['idempotency-key'], 'Every login write carries an idempotency key');
   if (rejectNextAction && req.method !== 'GET') { rejectNextAction = false; json(res, { code: 'revision_conflict', message: 'DO_NOT_RENDER_SERVER_SECRET' }, 409); return; }
@@ -228,7 +228,7 @@ const server = http.createServer(async (req, res) => {
     let releaseFailure, failureReceived;
     const receivedFailure = new Promise(resolve => { failureReceived = resolve; });
     nextJobsFailure = { gate: new Promise(resolve => { releaseFailure = resolve; }), received: failureReceived }; heldReads.add(releaseFailure);
-    const failedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/model-quality/login/jobs') && response.status() === 503);
+    const failedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/credential-ops/login/jobs') && response.status() === 503);
     await refresh(); await receivedFailure;
     await page.locator('[data-page=manual]').click(); await page.locator('[data-page=login]').click(); await ready();
     releaseFailure(); heldReads.delete(releaseFailure); await (await failedResponse).finished(); await settle();
@@ -274,7 +274,7 @@ const server = http.createServer(async (req, res) => {
     assert(clientResult.rejected.every(Boolean)); assert(clientResult.obsoleteRejected.every(Boolean)); assert(clientResult.missingKeyRejected);
     assert(!calls.some(call => /\/(start|vault\/entry|vault\/initialize)$/.test(call.path)));
     assert(!calls.some(call => /\/(runs|release)$/.test(call.path) && call.method !== 'GET'));
-    assert.deepEqual(await page.evaluate(() => ({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)) })), { local: { 'model-quality:management-key:/v0/management/plugins/model-quality': 'offline-management-key' }, session: {} });
+    assert.deepEqual(await page.evaluate(() => ({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)) })), { local: { 'credential-ops:management-key:/v0/management/plugins/credential-ops': 'offline-management-key' }, session: {} });
     checks.push('Strict endpoint and idempotency validation rejects removed task-creation and storage-edit routes; task review never invokes models or quality release');
     assert.deepEqual(errors, []); assert.deepEqual(sourceHashes(), source);
     fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ status: 'passed', fixture_scope: 'Loopback-only synthetic retained tasks; no real credentials or remote model calls', checks, screenshots, source_sha256: source }, null, 2) + '\n');

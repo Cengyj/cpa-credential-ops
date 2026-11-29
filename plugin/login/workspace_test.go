@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 )
 
 func TestBoundLoginOperationsPinExpectedWorkspace(t *testing.T) {

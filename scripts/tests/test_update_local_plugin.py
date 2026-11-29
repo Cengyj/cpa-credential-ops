@@ -157,31 +157,31 @@ class LocalUpdateTests(unittest.TestCase):
         self.home = self.directory / 'private-home'
         self.home.mkdir(mode=0o700)
         self.runtime = self.root / 'runtime'
-        for relative in ('config', 'auths', 'plugins', 'plugin-data/model-quality/accounts'):
+        for relative in ('config', 'auths', 'plugins', 'plugin-data/credential-ops/accounts'):
             (self.runtime / relative).mkdir(parents=True)
         (self.runtime / 'config/config.yaml').write_text(json.dumps({
             'oauth': {'auth-dir': '/root/.cli-proxy-api'},
-            'plugins': {'dir': '/CLIProxyAPI/plugins', 'configs': {'model-quality': {'data_dir': '/CLIProxyAPI/plugin-data/model-quality'}}}}))
+            'plugins': {'dir': '/CLIProxyAPI/plugins', 'configs': {'credential-ops': {'data_dir': '/CLIProxyAPI/plugin-data/credential-ops'}}}}))
         self.auth = self.runtime / 'auths/account.json'
         self.auth.write_text('synthetic credential unchanged')
         self.kv = self.runtime / 'auths/kv.db'
         self.write_store(self.kv, 'seed')
-        self.old_library = self.runtime / 'plugins/model-quality.so'
+        self.old_library = self.runtime / 'plugins/credential-ops.so'
         self.old_library.write_bytes(b'previous-library')
-        self.accounts = self.runtime / 'plugin-data/model-quality/accounts'
+        self.accounts = self.runtime / 'plugin-data/credential-ops/accounts'
         (self.accounts / 'vault.key').write_bytes(b'synthetic-vault-key')
         self.store = self.accounts / update.STORE_NAME
         self.write_store(self.store, 'seed')
         self.original_db = update.digest(self.store.read_bytes())
-        self.quality = self.runtime / 'plugin-data/model-quality/quality.db'
+        self.quality = self.runtime / 'plugin-data/credential-ops/quality.db'
         self.receipts = self.accounts / 'login-receipts.db'
         self.write_store(self.quality, 'qualityseed')
         self.write_store(self.receipts, 'seed')
-        self.runtime_file = self.runtime / 'plugin-data/model-quality/runtime-existing.bin'
+        self.runtime_file = self.runtime / 'plugin-data/credential-ops/runtime-existing.bin'
         self.runtime_file.write_bytes(b'keep-existing-runtime')
         self.package = self.directory / 'package'
         self.package.mkdir()
-        (self.package / 'model-quality.so').write_bytes(b'new-library')
+        (self.package / 'credential-ops.so').write_bytes(b'new-library')
         ui = self.root / 'plugin/ui'
         ui.mkdir(parents=True)
         legacy_names = ('index.html', 'app.js', 'client.js', 'view.js', 'login.js', 'style.css')
@@ -191,9 +191,9 @@ class LocalUpdateTests(unittest.TestCase):
         quality_source = self.root / 'plugin/quality'
         quality_source.mkdir()
         (quality_source / 'types.go').write_text('const Version = "0.30.10"\n')
-        self.manifest = {'platform': 'linux', 'arch': 'arm64', 'plugin_version': '0.30.10',
+        self.manifest = {'plugin_id': 'credential-ops', 'platform': 'linux', 'arch': 'arm64', 'plugin_version': '0.30.10',
                          'ui_version': 'fixture-ui', 'runtime_version': 'fixture-runtime',
-                         'checksums': {'model-quality.so': update.digest(b'new-library')},
+                         'checksums': {'credential-ops.so': update.digest(b'new-library')},
                          'ui_source_sha256': {name: update.digest(value) for name, value in self.assets.items()}}
         (self.package / 'build-manifest.json').write_text(json.dumps(self.manifest))
         self.container = {'Id': 'original-container-id', 'Image': 'original-image-id', 'State': {'Running': True},
@@ -241,9 +241,9 @@ class LocalUpdateTests(unittest.TestCase):
         self.requests.append(path)
         if path == '/management.html':
             return 200, b'panel', None
-        if path == '/v0/management/plugins/model-quality/settings':
+        if path == '/v0/management/plugins/credential-ops/settings':
             return 401, b'unauthorized', None
-        prefix = '/v0/resource/plugins/model-quality/'
+        prefix = '/v0/resource/plugins/credential-ops/'
         self.assertTrue(path.startswith(prefix))
         name = path.removeprefix(prefix)
         data = self.assets[name]
@@ -294,14 +294,52 @@ class LocalUpdateTests(unittest.TestCase):
         self.assertEqual(self.old_library.read_bytes(), b'new-library')
         self.assertNotEqual(update.digest(self.store.read_bytes()), self.original_db)
         backup = Path(report['backup'])
-        self.assertEqual(update.digest((backup / 'plugin-data/model-quality/accounts/credential-login.db').read_bytes()), self.original_db)
-        self.assertEqual((backup / 'plugins/model-quality.so').read_bytes(), b'previous-library')
+        self.assertEqual(update.digest((backup / 'plugin-data/credential-ops/accounts/credential-login.db').read_bytes()), self.original_db)
+        self.assertEqual((backup / 'plugins/credential-ops.so').read_bytes(), b'previous-library')
         self.assertFalse(report['data_restored'])
         self.assertEqual(self.starts, 1)
         self.assertEqual(self.report.stat().st_mode & 0o777, 0o600)
-        self.assertTrue(all(route.startswith('/v0/resource/plugins/model-quality/') or
-                            route in ('/management.html', '/v0/management/plugins/model-quality/settings')
+        self.assertTrue(all(route.startswith('/v0/resource/plugins/credential-ops/') or
+                            route in ('/management.html', '/v0/management/plugins/credential-ops/settings')
                             for route in self.requests))
+
+    def test_prior_plugin_identity_is_rejected_before_stopping_or_changing_data(self):
+        previous = self.runtime / 'plugins/model-quality.so'
+        previous.write_bytes(b'previous plugin identity')
+        with self.assertRaisesRegex(ValueError, 'separate verified migration'):
+            self.invoke()
+        self.assertEqual(previous.read_bytes(), b'previous plugin identity')
+        self.assertEqual(self.old_library.read_bytes(), b'previous-library')
+        self.assertEqual(update.digest(self.store.read_bytes()), self.original_db)
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.commands))
+        self.assertFalse(self.report.exists())
+
+    def test_prior_private_directory_is_rejected_without_merging_it(self):
+        previous = self.runtime / 'plugin-data/model-quality'
+        previous.mkdir()
+        (previous / 'retained.db').write_bytes(b'untouched private state')
+        with self.assertRaisesRegex(ValueError, 'separate verified migration'):
+            self.invoke()
+        self.assertEqual((previous / 'retained.db').read_bytes(), b'untouched private state')
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.commands))
+
+    def test_old_configuration_key_is_rejected_even_with_new_configuration_present(self):
+        path = self.runtime / 'config/config.yaml'
+        config = json.loads(path.read_text())
+        config['plugins']['configs']['model-quality'] = {'data_dir': '/CLIProxyAPI/plugin-data/model-quality'}
+        path.write_text(json.dumps(config))
+        with self.assertRaisesRegex(ValueError, 'configured credential or plugin storage'):
+            self.invoke()
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.commands))
+
+    def test_package_identity_is_checked_before_any_docker_read(self):
+        for value in (None, 'model-quality'):
+            with self.subTest(plugin_id=value):
+                self.manifest['plugin_id'] = value
+                (self.package / 'build-manifest.json').write_text(json.dumps(self.manifest))
+                with self.assertRaisesRegex(ValueError, 'credential-ops plugin'):
+                    self.invoke()
+                self.assertFalse(self.commands)
 
     def test_noop_cpa_kv_update_passes_with_exact_credential_and_backup(self):
         original = update.digest(self.kv.read_bytes())
@@ -415,7 +453,7 @@ class LocalUpdateTests(unittest.TestCase):
         self.assertEqual(self.commands, [])
 
     def test_rebuilt_library_after_preflight_is_never_installed(self):
-        candidate = self.package / 'model-quality.so'
+        candidate = self.package / 'credential-ops.so'
         original_copy = shutil.copy2
 
         def rebuild_during_backup(source, destination, *args, **kwargs):
@@ -555,7 +593,7 @@ class LocalUpdateTests(unittest.TestCase):
         self.assertIn('data files disappeared', json.loads(self.report.read_text())['failure_reason'])
 
     def test_changed_private_authorization_is_not_reported_as_preserved(self):
-        record = self.runtime / 'plugin-data/model-quality/management/connection.json'
+        record = self.runtime / 'plugin-data/credential-ops/management/connection.json'
         record.parent.mkdir(mode=0o700)
         record.write_bytes(b'synthetic initial authorization')
         self.on_start = lambda: record.write_bytes(b'synthetic changed authorization')

@@ -29,7 +29,7 @@ func TestAgePrunePreservesHistoricalPauseEvidenceOnReload(t *testing.T) {
 		c.runs[item.id] = &Run{ID: item.id, Source: "scheduled_probe", Status: "completed", CreatedAt: old, CompletedAt: &old, Config: Frozen{RuleID: item.rule}, Samples: []Sample{{Output: "retained answer"}}}
 		c.audits = append(c.audits, Audit{ID: item.id, RunID: item.id, RuleID: item.rule, Kind: "result", Time: old})
 	}
-	c.intent = &Action{OwnerPlugin: "model-quality", RuleID: "owner", AuthID: "auth-a", ActionID: "pause", EvidenceRunID: "owner-evidence"}
+	c.intent = &Action{OwnerPlugin: "credential-ops", RuleID: "owner", AuthID: "auth-a", ActionID: "pause", EvidenceRunID: "owner-evidence"}
 	c.audits = append(c.audits,
 		Audit{ID: "pause-adopted", ActionID: "pause", RuleID: "owner", Kind: "reconciled_pause", Time: old},
 		Audit{ID: "old-released-action", ActionID: "different", RuleID: "owner", Kind: "manual_release", Time: old},

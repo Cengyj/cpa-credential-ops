@@ -1,6 +1,20 @@
-# Model Quality Plugin Workspace
+# Credential Ops Plugin Workspace
 
 This workspace is for a standalone CLIProxyAPI native plugin with manual model evaluation and credential quality operations.
+
+## Current naming decision (2026-11-29)
+
+The user requested one standard name with no legacy naming compatibility.
+Use **Credential Ops** as the display name and **credential-ops** as the native
+plugin ID, library basename, configuration key, routes, and new data-directory
+prefix. Standard release archives are
+`credential-ops_<version>_<goos>_<goarch>.zip` with `checksums.txt`.
+Go modules use the actual `github.com/Cengyj/cpa-credential-ops/` repository.
+Do not add aliases for the former ID. Historical source baselines, release
+evidence, stored pause ownership, and private-data exclusions remain factual
+records and must not be rewritten or cleared to implement the rename.
+The current checkout is `/Users/ceng/Downloads/cpa-credential-ops`.
+See `docs/NAMING_CN.md` for installation and first-cutover boundaries.
 
 ## Local CPA updates
 

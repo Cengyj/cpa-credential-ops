@@ -237,13 +237,13 @@ func TestOfficialSettingsAndTargetsExposeCapabilitiesOnAuthenticatedPrefix(t *te
 	en, base, _ := semanticsEngine(t)
 	en.host = &observationHost{base}
 	for _, endpoint := range []string{"settings", "targets"} {
-		response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/model-quality/" + endpoint})
+		response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/plugins/credential-ops/" + endpoint})
 		caps := ojson.ParseBytes(response.Body).Get("capabilities")
 		if response.StatusCode != 200 || caps.Get("mode").String() != "official_observation" || caps.Get("quality_pause").Bool() || caps.Get("verified_evidence").Bool() || !caps.Get("stream_close").Bool() {
 			t.Fatal("missing official capability disclosure", string(response.Body))
 		}
 	}
-	response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v8/management/plugins/model-quality/settings"})
+	response := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: "GET", Path: "/v8/management/plugins/credential-ops/settings"})
 	if response.StatusCode != 404 {
 		t.Fatal("continued to advertise a patched v8 route")
 	}

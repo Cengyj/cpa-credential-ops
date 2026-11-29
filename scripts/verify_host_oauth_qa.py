@@ -24,11 +24,11 @@ SCENARIOS = {'scheduled-addition': 'cron', 'manual-readmission': 'manual',
 BUILD = """set -eu
 go version | tee /out/go-version.txt
 test "$(go env GOOS)/$(go env GOARCH)/$(go env CGO_ENABLED)" = linux/arm64/1
-go list -mod=readonly -tags "$QA_TAG" -deps ./cmd/model-quality > /out/linked-packages.txt
-if grep -E '^github.com/(cliproxyapi-plugins/model-quality/login|cli-proxy-api/model-quality-login-runtime)' /out/linked-packages.txt; then exit 11; fi
-go build -mod=readonly -tags "$QA_TAG" -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w' -o /out/model-quality.so ./cmd/model-quality
-readelf -h /out/model-quality.so
-go version -m /out/model-quality.so
+go list -mod=readonly -tags "$QA_TAG" -deps ./cmd/credential-ops > /out/linked-packages.txt
+if grep -E '^github.com/(cliproxyapi-plugins/credential-ops/login|cli-proxy-api/credential-ops-login-runtime)' /out/linked-packages.txt; then exit 11; fi
+go build -mod=readonly -tags "$QA_TAG" -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w' -o /out/credential-ops.so ./cmd/credential-ops
+readelf -h /out/credential-ops.so
+go version -m /out/credential-ops.so
 """
 
 
@@ -45,7 +45,7 @@ def checked_library(native):
     if (info.get('kind'), info.get('build_tag'), info.get('platform'), info.get('embedded_login_runtime')) != (
             'QA-only', TAG, 'linux/arm64', False):
         raise ValueError('Expected the Linux arm64 host-OAuth QA build')
-    library = (native / 'model-quality.so').read_bytes()
+    library = (native / 'credential-ops.so').read_bytes()
     if (hashlib.sha256(library).hexdigest() != info['library_sha256'] or
             digest(native / 'input-sources.json') != info['input_manifest_sha256']):
         raise ValueError('QA library or source inventory differs from its build manifest')
@@ -54,7 +54,7 @@ def checked_library(native):
 
 def build_inputs():
     ui = Path('plugin/ui')
-    entry = Path('plugin/cmd/model-quality')
+    entry = Path('plugin/cmd/credential-ops')
     if any(Path(name).name != name or Path(name).suffix not in {'.html', '.css', '.js'} for name in UI_NAMES):
         raise ValueError('Unexpected public asset path')
     embeds = re.search(r'^//go:embed (.*)$', (ROOT / ui / 'embed_host_oauth.go').read_text(), re.M)[1].split()
@@ -105,12 +105,12 @@ def build(output, downloads, baseline):
                         '--mount', f'type=bind,source={src},target=/src,readonly',
                         '--mount', f'type=bind,source={downloads},target=/offline,readonly',
                         '--mount', f'type=bind,source={out},target=/out',
-                        '-v', 'model-quality-qa-arm64-modcache:/gomods', '-v', 'model-quality-qa-arm64-gocache:/gocache',
+                        '-v', 'credential-ops-qa-arm64-modcache:/gomods', '-v', 'credential-ops-qa-arm64-gocache:/gocache',
                         '-e', 'GOMODCACHE=/gomods', '-e', 'GOCACHE=/gocache', '-e', 'GOPROXY=file:///offline',
                         '-e', 'GOSUMDB=off', '-e', 'GOTOOLCHAIN=local', '-e', 'CGO_ENABLED=1', '-e', 'QA_TAG=' + TAG,
                         '-w', '/src/plugin', GO_IMAGE, 'sh', '-c', BUILD], check=True, stdout=log, stderr=subprocess.STDOUT)
         write_json(out / 'input-sources.json', sources)
-        so = out / 'model-quality.so'
+        so = out / 'credential-ops.so'
         version = re.search(r'^const Version = "([\d.]+)"$', (src / 'plugin/quality/types.go').read_text(), re.M)[1]
         info = dict(kind='QA-only', build_tag=TAG, embedded_login_runtime=False, network='none', platform='linux/arm64',
                     plugin_version=version, host_version=host_version, go_version=(out / 'go-version.txt').read_text().split()[2],
@@ -119,7 +119,7 @@ def build(output, downloads, baseline):
                     input_manifest_sha256=digest(out / 'input-sources.json'), library_sha256=digest(so),
                     library_bytes=so.stat().st_size, dependency_count=len((out / 'linked-packages.txt').read_text().splitlines()))
         write_json(out / 'qa-build.json', info)
-        (out / 'model-quality.h').unlink()
+        (out / 'credential-ops.h').unlink()
         (out / 'go-version.txt').unlink()
         # Publish the verified library, sources and manifest as one directory.
         # Repeated verification in one report directory can reuse identical bytes.
@@ -130,23 +130,23 @@ def build(output, downloads, baseline):
                 raise ValueError('This report directory contains a different QA build; select another --output-dir')
         else:
             out.rename(native)
-        print(native / 'model-quality.so', info['library_sha256'])
+        print(native / 'credential-ops.so', info['library_sha256'])
 
 
 def fixtures(output, native, scenarios):
     info, library = checked_library(native)
     with tempfile.TemporaryDirectory(prefix='mq-qa-fixtures-') as tmp:
         package = Path(tmp)
-        archive = package / f'model-quality-v{info["plugin_version"]}-linux-arm64.zip'
-        member = zipfile.ZipInfo('model-quality.so')
+        archive = package / f'credential-ops_{info["plugin_version"]}_linux_arm64.zip'
+        member = zipfile.ZipInfo('credential-ops.so')
         member.create_system = 3
         member.external_attr = 0o100755 << 16
         with zipfile.ZipFile(archive, 'w') as f:
             f.writestr(member, library, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
         checksum = digest(archive)
         write_json(package / 'build-manifest.json',
-                   dict(plugin_version=info['plugin_version'], qa_variant=TAG, embedded_login_runtime=False,
-                        checksums={archive.name: checksum, 'model-quality.so': info['library_sha256']}))
+                   dict(plugin_id='credential-ops', plugin_version=info['plugin_version'], qa_variant=TAG, embedded_login_runtime=False,
+                        checksums={archive.name: checksum, 'credential-ops.so': info['library_sha256']}))
 
         def run(case):
             prefix = 'qa-' + SCENARIOS[case]

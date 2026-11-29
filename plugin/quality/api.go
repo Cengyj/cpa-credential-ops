@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) pluginapi.ManagementResponse {
 
-	path := strings.TrimPrefix(req.Path, "/v0/management/plugins/model-quality")
+	path := strings.TrimPrefix(req.Path, "/v0/management/plugins/credential-ops")
 	var result any
 	var err error
 	status := 200

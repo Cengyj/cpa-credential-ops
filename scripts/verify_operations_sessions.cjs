@@ -52,7 +52,7 @@ async function main() {
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         assert.equal(url.origin, origin);
-        const api = url.pathname.slice('/v0/management/plugins/model-quality'.length);
+        const api = url.pathname.slice('/v0/management/plugins/credential-ops'.length);
         if (request.method() === 'GET') {
           if (control.actionTasks && (api === '/tasks' || api === '/tasks/detail')) {
             assert.equal(request.headers().authorization, 'Bearer ' + info.management_key);

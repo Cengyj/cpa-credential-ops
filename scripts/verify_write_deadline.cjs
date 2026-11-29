@@ -8,7 +8,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const prefix = '/v0/management/plugins/model-quality';
+const prefix = '/v0/management/plugins/credential-ops';
 function gate() {
   let open;
   const promise = new Promise(resolve => { open = resolve; });
@@ -53,7 +53,7 @@ async function scenario(browser, fixture, mode, observeBaseline) {
     assert(![8317, 8318].includes(server.address().port));
     const origin = 'http://127.0.0.1:' + server.address().port;
     context = await browser.newContext({ reducedMotion: 'reduce' });
-    await context.addInitScript(([prefix, key]) => localStorage.setItem('model-quality:management-key:' + prefix, key), [prefix, fixture.management_key]);
+    await context.addInitScript(([prefix, key]) => localStorage.setItem('credential-ops:management-key:' + prefix, key), [prefix, fixture.management_key]);
     const page = await context.newPage(); page.setDefaultTimeout(8000);
     await page.goto(origin + '/#manual'); await page.waitForSelector('body.connected');
     await page.selectOption('#target', 'fixture-quality-primary'); await page.selectOption('#models', 'fixture-reasoner');

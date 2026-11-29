@@ -23,7 +23,7 @@ type processTree struct {
 }
 
 func prepareProcessTree(cmd *exec.Cmd) (*processTree, error) {
-	tree := &processTree{ownerGroup: os.Getenv("MQ_LOGIN_OWNED_PROCESS_GROUP") == "1"}
+	tree := &processTree{ownerGroup: os.Getenv("CREDENTIAL_OPS_LOGIN_OWNED_PROCESS_GROUP") == "1"}
 	if !tree.ownerGroup {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}

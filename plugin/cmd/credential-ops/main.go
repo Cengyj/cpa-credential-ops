@@ -64,7 +64,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/cliproxyapi-plugins/model-quality/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	log "github.com/sirupsen/logrus"
@@ -149,7 +149,7 @@ func cliproxyPluginFree(ptr unsafe.Pointer, length C.size_t) {
 //export cliproxyPluginShutdown
 func cliproxyPluginShutdown() {
 	if err := runtime.close(); err != nil {
-		log.WithError(err).Error("model-quality: shutdown store")
+		log.WithError(err).Error("credential-ops: shutdown store")
 	}
 }
 func failure(code, message string) []byte {
@@ -184,7 +184,7 @@ func callback(method string, request, response any) error {
 	return decodeHostResponse(b, int(status), response)
 }
 func registration() any {
-	return map[string]any{"schema_version": pluginabi.SchemaVersion, "metadata": pluginapi.Metadata{Name: "Credential Ops", Version: quality.Version, Author: "Cengyj", GitHubRepository: "https://github.com/Cengyj/cpa-credential-ops", ConfigFields: []pluginapi.ConfigField{{Name: "data_dir", Type: pluginapi.ConfigFieldTypeString, Default: "model-quality-data", Description: "Dedicated persistent plugin database directory"}, {Name: "scheduling_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Default: false, Description: "Enable scheduled observation"}}}, "capabilities": map[string]bool{"management_api": true, "usage_plugin": true}}
+	return map[string]any{"schema_version": pluginabi.SchemaVersion, "metadata": pluginapi.Metadata{Name: "Credential Ops", Version: quality.Version, Author: "Cengyj", GitHubRepository: "https://github.com/Cengyj/cpa-credential-ops", ConfigFields: []pluginapi.ConfigField{{Name: "data_dir", Type: pluginapi.ConfigFieldTypeString, Default: "credential-ops-data", Description: "Dedicated persistent plugin database directory"}, {Name: "scheduling_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Default: false, Description: "Enable scheduled observation"}}}, "capabilities": map[string]bool{"management_api": true, "usage_plugin": true}}
 }
 func handle(method string, raw []byte) (any, error) {
 	switch method {
@@ -210,7 +210,7 @@ func handle(method string, raw []byte) (any, error) {
 			return nil, err
 		}
 		cfg.DataDir = directory
-		managementURL := os.Getenv("MODEL_QUALITY_CPA_URL")
+		managementURL := os.Getenv("CREDENTIAL_OPS_CPA_URL")
 		if err := runtime.configure(runtimeConfig{settings: cfg, managementURL: managementURL}, method == pluginabi.MethodPluginReconfigure, func() (runtimeEngine, error) {
 			management := quality.RuntimeManagementClient(managementURL)
 			native := &quality.NativeHost{Call: callback, MaxResponseBytes: cfg.MaxResponseBytes, Management: management}
@@ -219,7 +219,7 @@ func handle(method string, raw []byte) (any, error) {
 				management.Close()
 				return nil, err
 			}
-			management.Start(cfg.DataDir, os.Getenv("MODEL_QUALITY_MANAGEMENT_KEY"))
+			management.Start(cfg.DataDir, os.Getenv("CREDENTIAL_OPS_MANAGEMENT_KEY"))
 			return &connectedApplication{runtimeEngine: app, management: management}, nil
 		}); err != nil {
 			return nil, err
@@ -239,7 +239,7 @@ func handle(method string, raw []byte) (any, error) {
 		}
 		routes := quality.ManagementRoutes()
 		for index := range routes {
-			routes[index].Path = "/v0/management/plugins/model-quality" + routes[index].Path
+			routes[index].Path = "/v0/management/plugins/credential-ops" + routes[index].Path
 		}
 		routes = append(routes, accountManagementRoutes()...)
 		return map[string]any{"routes": routes, "resources": resources}, nil
@@ -251,7 +251,7 @@ func handle(method string, raw []byte) (any, error) {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
 		}
-		if name, ok := strings.CutPrefix(req.Path, "/v0/resource/plugins/model-quality/"); ok {
+		if name, ok := strings.CutPrefix(req.Path, "/v0/resource/plugins/credential-ops/"); ok {
 			return serveStaticResource(name, req.ManagementRequest)
 		}
 		instance, release, err := runtime.acquire()

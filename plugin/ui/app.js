@@ -115,11 +115,11 @@ function readSampleCount(id) {
 const checked = (id) => $(id).checked;
 const findTarget = (id) => state.targets.find((target) => targetID(target) === id);
 const ruleHeld = (rule) => holdsPause(rule, state.targets);
-const managementPrefix = '/v0/management/plugins/model-quality';
+const managementPrefix = '/v0/management/plugins/credential-ops';
 const browserAuth = new BrowserAuthorization(managementPrefix);
-const workspaceStorage = `model-quality:workspace:${managementPrefix}`;
-const manualReceiptStorage = `model-quality:manual-receipt:${managementPrefix}`;
-const manualCommands = new CommandReceipts('model-quality:manual-commands:' + managementPrefix, newKey);
+const workspaceStorage = `credential-ops:workspace:${managementPrefix}`;
+const manualReceiptStorage = `credential-ops:manual-receipt:${managementPrefix}`;
+const manualCommands = new CommandReceipts('credential-ops:manual-commands:' + managementPrefix, newKey);
 let manualReceiptKey = '';
 function restoreManualReceipt() {
   if (!state.connected) return;
@@ -136,10 +136,10 @@ function clearManualReceipt() {
   manualReceiptKey = '';
 }
 
-const ruleCommands = new CommandReceipts('model-quality:rule-commands:' + managementPrefix, newKey);
+const ruleCommands = new CommandReceipts('credential-ops:rule-commands:' + managementPrefix, newKey);
 const deletedRuleIDs = new Set(), deletingRuleCommands = new Map();
 let ruleCleanupGeneration = 0;
-const shortcutStorage = `model-quality:rule-model-shortcuts:${managementPrefix}`;
+const shortcutStorage = `credential-ops:rule-model-shortcuts:${managementPrefix}`;
 let selectedRuleModels = [], customShortcuts = [], shortcutsLoaded = false, shortcutStorageNote = '';
 const client = new ManagementClient(managementPrefix, key => {
   if (pageAccess && syncStoredAccess()) return;
@@ -3213,7 +3213,7 @@ function exportRun(run) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `model-quality-${run.id || run.run_id || 'run'}.json`;
+  link.download = `credential-ops-${run.id || run.run_id || 'run'}.json`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }

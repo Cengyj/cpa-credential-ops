@@ -44,13 +44,13 @@ async function main() {
     if (out) await fs.mkdir(out, { recursive: true });
     const served = {};
     for (const name of assetNames) {
-      const response = await page.request.get(origin + '/v0/resource/plugins/model-quality/' + name);
+      const response = await page.request.get(origin + '/v0/resource/plugins/credential-ops/' + name);
       assert.equal(response.status(), 200);
       served[name] = createHash('sha256').update(await response.body()).digest('hex');
     }
     assert.deepEqual(served, hashes, 'The browser fixture must serve the exact product assets under test');
     const shot = name => out && page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' });
-    const prefix = '/v0/management/plugins/model-quality';
+    const prefix = '/v0/management/plugins/credential-ops';
     const rule = { id: 'identity-rule', name: '冻结身份回归', revision: 3, enabled: true, timer_active: false,
       target_scope: 'all_credentials', object_types: ['provider', 'oauth'], action: 'observe_only',
       models: ['fixture-reasoner'], samples: 1, question_id: 'logic-candy', judge: { mode: 'deterministic' } };

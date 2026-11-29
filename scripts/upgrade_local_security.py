@@ -28,6 +28,7 @@ def check(name, plugin, runtime):
 
 
 def main():
+    raise RuntimeError('This historical account migration is retired; current plugin updates require an existing credential-ops installation')
     os.umask(0o077)
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     support.EVIDENCE = EVIDENCE
@@ -36,7 +37,7 @@ def main():
     verified = json.loads((ROOT / 'artifacts/account-security-0.15.0/official-install/report.json').read_text())
     support.require(manifest['plugin_version'] == '0.15.0' and manifest['runtime_version'] == '2.1.0', 'unexpected build')
     support.require(verified['status'] == 'passed' and verified['archive']['library_sha256'] == manifest['library_sha256'], 'missing matching installation verification')
-    support.require(support.digest(DIST / 'model-quality.dylib') == manifest['library_sha256'], 'package checksum changed')
+    support.require(support.digest(DIST / 'credential-ops.dylib') == manifest['library_sha256'], 'package checksum changed')
     before = check('preflight.json', '0.14.0', '2.0.1')
     support.require(not before['account_settings']['inspection_enabled'] and not before['account_settings']['auto_relogin_enabled'], 'account automation must be quiescent')
     stamp = datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d-%H%M%S')
@@ -48,7 +49,7 @@ def main():
         support.run(['sh', CONTROL, 'stop'])
         support.confirm_stopped()
         stopped = True
-        for name in ['plugins/model-quality.dylib', 'config.yaml', 'kv.db', 'deployment.json', 'deployment-checks.json', 'access-info.json']:
+        for name in ['plugins/credential-ops.dylib', 'config.yaml', 'kv.db', 'deployment.json', 'deployment-checks.json', 'access-info.json']:
             source = SITE / name
             if source.is_file():
                 target = backup / name
@@ -59,7 +60,7 @@ def main():
         backed_up = True
         host_hash = support.digest(SITE / 'bin/cli-proxy-api')
         config_hash = support.digest(SITE / 'config.yaml')
-        support.install(DIST / 'model-quality.dylib', SITE / 'plugins/model-quality.dylib')
+        support.install(DIST / 'credential-ops.dylib', SITE / 'plugins/credential-ops.dylib')
         support.run(['sh', CONTROL, 'start'])
         after = check('after.json', '0.15.0', '2.1.0')
         state['preservation_checks'] = support.compare(before, after)
@@ -80,7 +81,7 @@ def main():
                 support.run(['sh', CONTROL, 'stop'])
                 support.confirm_stopped()
                 if backed_up:
-                    for name in ['plugins/model-quality.dylib', 'config.yaml', 'kv.db', 'deployment.json', 'deployment-checks.json']:
+                    for name in ['plugins/credential-ops.dylib', 'config.yaml', 'kv.db', 'deployment.json', 'deployment-checks.json']:
                         previous = backup / name
                         if previous.is_file():
                             support.install(previous, SITE / name, previous.stat().st_mode & 0o777)

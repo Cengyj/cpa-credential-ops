@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
 )
 
 func TestMain(m *testing.M) {

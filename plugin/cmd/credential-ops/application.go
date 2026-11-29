@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cliproxyapi-plugins/model-quality/login"
-	"github.com/cliproxyapi-plugins/model-quality/loginbundle"
-	"github.com/cliproxyapi-plugins/model-quality/quality"
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login"
+	"github.com/Cengyj/cpa-credential-ops/plugin/loginbundle"
+	"github.com/Cengyj/cpa-credential-ops/plugin/quality"
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -71,7 +71,7 @@ func (a *application) Close() error {
 }
 
 func (a *application) Handle(ctx context.Context, request pluginapi.ManagementRequest) pluginapi.ManagementResponse {
-	path := strings.TrimPrefix(request.Path, "/v0/management/plugins/model-quality")
+	path := strings.TrimPrefix(request.Path, "/v0/management/plugins/credential-ops")
 	if request.Method == "GET" && (path == "/tasks" || path == "/tasks/detail") {
 		return taskquery.Handle(request, []taskquery.Provider{a.quality.TaskProvider(), a.login.TaskProvider()})
 	}

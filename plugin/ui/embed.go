@@ -1,6 +1,6 @@
 //go:build !credential_ops_host_oauth
 
-// Package ui provides the public, inert model-quality browser application.
+// Package ui provides the public, inert credential-ops browser application.
 package ui
 
 import "embed"

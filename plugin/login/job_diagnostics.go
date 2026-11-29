@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/MoeForge/moego/json"
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
 )
 
 // Job summaries are exported independently of their retained event stream.

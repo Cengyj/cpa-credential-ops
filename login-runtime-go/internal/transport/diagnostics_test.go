@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/logging"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/logging"
 
 	fhttp "github.com/bogdanfinn/fhttp"
 	tlsclient "github.com/bogdanfinn/tls-client"

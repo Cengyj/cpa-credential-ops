@@ -137,13 +137,13 @@ func TestManualNativeHTMLStreamUsesAnswerLimitForOAuthFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reply := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/model-quality/runs", Body: body, Headers: http.Header{"Authorization": {"Bearer offline-panel"}}})
+			reply := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/credential-ops/runs", Body: body, Headers: http.Header{"Authorization": {"Bearer offline-panel"}}})
 			if reply.StatusCode != http.StatusAccepted {
 				t.Fatalf("normal manual submission failed: %d %s", reply.StatusCode, reply.Body)
 			}
 			id := ojson.GetBytes(reply.Body, "run_id").String()
 			en.execute(<-en.queue)
-			detail := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/runs/detail", Query: url.Values{"id": {id}}})
+			detail := en.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/runs/detail", Query: url.Values{"id": {id}}})
 			var run Run
 			if err := json.Unmarshal(detail.Body, &run); err != nil || detail.StatusCode != http.StatusOK || run.Status != "completed" || len(run.Samples) != 1 {
 				t.Fatalf("manual result unavailable: %d %s %v", detail.StatusCode, detail.Body, err)

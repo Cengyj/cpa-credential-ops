@@ -155,7 +155,7 @@ func TestProviderScopeSessionRestoresSameTargetOnce(t *testing.T) {
 		!en.rules[rule.ID].NextRun.Equal(armed.NextRun) || len(en.runs) != 0 || len(en.queue) != 0 {
 		t.Fatal("timer lost its missing-session cause or created work", waiting.timerWaitReason)
 	}
-	response := en.Handle(ctx, pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/settings",
+	response := en.Handle(ctx, pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/settings",
 		Headers: http.Header{"Authorization": {"Bearer offline-panel"}}})
 	if response.StatusCode != http.StatusOK || host.Management.ready() {
 		t.Fatal("a panel read configured background authorization")

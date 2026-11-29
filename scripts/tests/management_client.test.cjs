@@ -10,7 +10,7 @@ const sourcePath = path.resolve(__dirname, '../../plugin/ui/client.js');
 const source = fs.readFileSync(sourcePath, 'utf8')
   .replace(/^export\s+(?=class |const )/gm, '')
   + '\nglobalThis.clientModule = { ManagementClient, DiscardedRequest, isDiscarded };\n';
-const prefix = '/v0/management/plugins/model-quality';
+const prefix = '/v0/management/plugins/credential-ops';
 
 function deferred() {
   let resolve, reject;

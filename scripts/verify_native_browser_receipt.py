@@ -16,7 +16,7 @@ from threading import Thread
 from host_8318_baseline import inspect_image, load_baseline, verify_package
 from smoke_ui_package import CURL, PREFIX
 
-RESOURCE = '/v0/resource/plugins/model-quality/'
+RESOURCE = '/v0/resource/plugins/credential-ops/'
 # The gate lets the browser close after real admission, before the fake model replies.
 UPSTREAM = """
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -90,7 +90,7 @@ def check_spent_day_upgrade(package, name, root, fetch):
     assert day['calls'] == 1 and day['reserved_tokens'] == 2048 and day['known_tokens'] == fake_usage['total_tokens']
     assert (root / 'calls').read_text().splitlines() == ['k2.5']
     docker('stop', '--time', '10', name)
-    shutil.copyfile(package / 'model-quality.so', root / 'plugins/model-quality.so')
+    shutil.copyfile(package / 'credential-ops.so', root / 'plugins/credential-ops.so')
     (root / 'release').unlink()
     (root / 'reported-usage.json').unlink()
     (root / 'calls').rename(root / 'old-upstream-calls')
@@ -126,8 +126,8 @@ def check(package, output, upgrade_from=None):
     name = 'mq-browser-' + uuid.uuid4().hex[:10]
     client = name + '-fixture'
     key = secrets.token_urlsafe(32)
-    digest = hashlib.sha256((package/'model-quality.so').read_bytes()).hexdigest()
-    assert digest == manifest['checksums']['model-quality.so']
+    digest = hashlib.sha256((package/'credential-ops.so').read_bytes()).hexdigest()
+    assert digest == manifest['checksums']['credential-ops.so']
     report = {'run_id': name, 'host': baseline['host_version'], 'plugin_version': manifest['plugin_version'],
               'library_sha256': digest, 'network': 'none', 'external_calls': 0}
     with tempfile.TemporaryDirectory(prefix=name) as tmp:
@@ -140,17 +140,17 @@ def check(package, output, upgrade_from=None):
         if upgrade_from:
             old = json.loads((upgrade_from / 'build-manifest.json').read_bytes())
             verify_package(old, baseline)
-            assert hashlib.sha256((upgrade_from / 'model-quality.so').read_bytes()).hexdigest() == old['checksums']['model-quality.so']
-        shutil.copyfile(initial_package/'model-quality.so', root/'plugins/model-quality.so')
+            assert hashlib.sha256((upgrade_from / 'credential-ops.so').read_bytes()).hexdigest() == old['checksums']['credential-ops.so']
+        shutil.copyfile(initial_package/'credential-ops.so', root/'plugins/credential-ops.so')
         (root/'fake.py').write_text(UPSTREAM)
         (root/'auth/offline.json').write_text(json.dumps({'type': 'kimi', 'access_token': 'offline', 'base_url': 'http://127.0.0.1:18887'}))
         (root/'synthetic-header').write_text('Authorization: Bearer ' + key + '\n')
         (root/'synthetic-header').chmod(0o600)
         config = {'config-version': 8, 'server': {'host':'127.0.0.1','port':18379,'discovery':{'enabled':False},'kv-store':{'path':'/probe/kv.db'}},
                   'management': {'secret-key':key,'disable-control-panel':True,'disable-auto-update-panel':True}, 'oauth':{'auth-dir':'/probe/auth'},
-                  'plugins':{'enabled':True,'dir':'/probe/plugins','configs':{'model-quality':{'enabled':True,'data_dir':'/probe/data','scheduling_enabled':False}}}}
+                  'plugins':{'enabled':True,'dir':'/probe/plugins','configs':{'credential-ops':{'enabled':True,'data_dir':'/probe/data','scheduling_enabled':False}}}}
         if upgrade_from:
-            config['plugins']['configs']['model-quality']['daily_tokens'] = 2048
+            config['plugins']['configs']['credential-ops']['daily_tokens'] = 2048
         (root/'config.yaml').write_text(json.dumps(config))
 
         def fetch(route, method='GET', payload=None, authenticated=True):
@@ -208,7 +208,7 @@ def check(package, output, upgrade_from=None):
         try:
             docker('run','-d','--name',client,'--pull=never','--network','none','--user',owner,'--mount',mount,CURL,'python3','-u','/probe/fake.py')
             docker('run','-d','--name',name,'--pull=never','--network','container:'+client,'--platform','linux/amd64',
-                   '--mount',mount,'--user',owner,'-e','MODEL_QUALITY_CPA_URL=http://127.0.0.1:18379',image,'./CLIProxyAPI','--config','/probe/config.yaml','--standalone','--local-model')
+                   '--mount',mount,'--user',owner,'-e','CREDENTIAL_OPS_CPA_URL=http://127.0.0.1:18379',image,'./CLIProxyAPI','--config','/probe/config.yaml','--standalone','--local-model')
             deadline=time.monotonic()+30
             while time.monotonic()<deadline:
                 try:

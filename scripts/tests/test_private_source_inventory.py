@@ -24,6 +24,7 @@ class PrivateSourceInventoryTests(unittest.TestCase):
             'plugin/local-volume/management/.connection-123.json',
             'login-runtime-go/runtime-volume/management/connection.json',
             'login-runtime-go/runtime-volume/management/.connection-123',
+            'plugin/nested/credential-ops-data/accounts/job.json',
             'plugin/nested/model-quality-data/accounts/job.json',
             'plugin/arbitrary-volume/accounts/security/fake-job.json',
             'plugin/nested/auths/fake-token.json',
@@ -37,7 +38,8 @@ class PrivateSourceInventoryTests(unittest.TestCase):
             'login-runtime-go/maps/management/metadata.json',
         }
         for name in self.private | self.public | {
-            'scripts/build_official_plugin.py', 'deploy/docker/build_plugin.py', 'deploy/docker/Dockerfile',
+            'scripts/build_official_plugin.py', 'scripts/verify_standard_package.go',
+            'deploy/docker/build_plugin.py', 'deploy/docker/Dockerfile',
         }:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)

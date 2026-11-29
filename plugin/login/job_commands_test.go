@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/cliproxyapi-plugins/model-quality/login/account"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	bolt "go.etcd.io/bbolt"
 )
@@ -211,7 +211,7 @@ func TestJobCreationCommandsHaveExactReadOnlyReceipt(t *testing.T) {
 			var body any
 			switch path {
 			case "/start":
-				body = map[string]any{"consumer_plugin": "model-quality", "method": "browser", "intent": "import"}
+				body = map[string]any{"consumer_plugin": "credential-ops", "method": "browser", "intent": "import"}
 			case "/accounts/start":
 				body = map[string]any{"id": a.ID, "revision": a.Revision, "upload_to_cpa": false}
 			default:
@@ -301,7 +301,7 @@ func BenchmarkLoginAdmissionWithHistory(b *testing.B) {
 	var seq int
 	for b.Loop() {
 		seq++
-		j, err := s.Start(StartRequest{ConsumerPlugin: "model-quality", Method: "browser", Intent: "import", Credentials: Credentials{Email: fmt.Sprintf("run-%d@example.test", seq)}})
+		j, err := s.Start(StartRequest{ConsumerPlugin: "credential-ops", Method: "browser", Intent: "import", Credentials: Credentials{Email: fmt.Sprintf("run-%d@example.test", seq)}})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -363,7 +363,7 @@ func benchmarkReauthAdmissionDetail(b *testing.B, queryID string) {
 		armed.Store(true)
 		ret := make(chan error, 1)
 		go func() {
-			j, e := s.Start(StartRequest{ConsumerPlugin: "model-quality", Method: "browser", Intent: "reauthorize", TargetAuthID: id, ExpectedIdentityVersion: snapshot.IdentityVersion, ProxyURL: "direct"})
+			j, e := s.Start(StartRequest{ConsumerPlugin: "credential-ops", Method: "browser", Intent: "reauthorize", TargetAuthID: id, ExpectedIdentityVersion: snapshot.IdentityVersion, ProxyURL: "direct"})
 			if e == nil {
 				_, e = s.Cancel(j.ID, true)
 			}

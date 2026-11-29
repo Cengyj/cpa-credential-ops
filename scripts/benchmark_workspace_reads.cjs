@@ -15,7 +15,7 @@ const root = path.join(__dirname, '..');
 const legacy = ['index.html','style.css','client.js','app.js','view.js','login.js'];
 const median = values => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
 async function benchmark() {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'model-quality-ui-read-benchmark-'));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'credential-ops-ui-read-benchmark-'));
   let browser;
   try {
     for (const file of ['scripts/login_ui_fixture.cjs', ...legacy.map(name => 'plugin/ui/' + name)]) {
@@ -39,10 +39,10 @@ async function benchmark() {
             const context = await browser.newContext();
             try {
               const page = await context.newPage();
-              const prefix = '/v0/management/plugins/model-quality';
+              const prefix = '/v0/management/plugins/credential-ops';
               let count = 0;
               await context.addInitScript(([prefix,key]) => {
-                if (window === window.top) localStorage.setItem('model-quality:management-key:' + prefix, key);
+                if (window === window.top) localStorage.setItem('credential-ops:management-key:' + prefix, key);
               }, [prefix, info.management_key]);
               await page.route('**/*', async route => {
                 const req = route.request(), u = new URL(req.url());

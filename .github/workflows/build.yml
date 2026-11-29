@@ -72,7 +72,7 @@ jobs:
       - name: Verify package, embedded assets, login runtime, and restart offline
         run: |
           cd artifacts/github-build/package
-          sha256sum --check SHA256SUMS
+          sha256sum --check checksums.txt
           cd "$GITHUB_WORKSPACE"
           docker pull --platform linux/amd64 golang:1.26-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
           python3 scripts/smoke_ui_package.py artifacts/github-build/package artifacts/github-build/lifecycle.json
@@ -82,9 +82,11 @@ jobs:
         with:
           name: credential-ops-linux-amd64-${{ github.sha }}
           path: |
-            artifacts/github-build/package/model-quality-v*-linux-amd64.zip
+            artifacts/github-build/package/credential-ops_*_linux_amd64.zip
+            artifacts/github-build/package/checksums.txt
             artifacts/github-build/package/SHA256SUMS
             artifacts/github-build/package/build-manifest.json
+            artifacts/github-build/package/package-installation.json
             artifacts/github-build/context-manifest.json
             artifacts/github-build/lifecycle.json
           if-no-files-found: error

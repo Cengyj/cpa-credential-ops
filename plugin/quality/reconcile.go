@@ -57,7 +57,7 @@ func (en *Engine) Reconcile(ctx context.Context) error {
 	}
 	for _, a := range actions {
 		r := en.rules[a.RuleID]
-		if a.OwnerPlugin == "model-quality" && r != nil && r.AuthID == a.AuthID && r.ActionID == "" {
+		if a.OwnerPlugin == "credential-ops" && r != nil && r.AuthID == a.AuthID && r.ActionID == "" {
 			c := changes()
 			held := cloneRule(r)
 			held.ActionID = a.ActionID
@@ -191,7 +191,7 @@ func (en *Engine) Reconcile(ctx context.Context) error {
 }
 
 func matchesActionBinding(r *Rule, a *Action) bool {
-	return a != nil && a.OwnerPlugin == "model-quality" && a.ActionID == r.ActionID && a.RuleID == r.ID && a.AuthID == r.AuthID && a.RuleRevision == r.ActionRuleRevision && a.ActionRevision == r.ActionRevision && a.IdentityVersion == r.IdentityVersion
+	return a != nil && a.OwnerPlugin == "credential-ops" && a.ActionID == r.ActionID && a.RuleID == r.ID && a.AuthID == r.AuthID && a.RuleRevision == r.ActionRuleRevision && a.ActionRevision == r.ActionRevision && a.IdentityVersion == r.IdentityVersion
 }
 
 func (en *Engine) Prune(now time.Time) error {

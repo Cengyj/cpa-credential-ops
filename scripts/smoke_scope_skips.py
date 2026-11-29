@@ -81,7 +81,7 @@ def verify_scope_skips(prefix, request, restart, root, targets, recorded_calls, 
     rows = request(prefix + '/runs?source=scheduled_probe&rule_id=' + rule['id'])
     report = {
         'plugin_version': package['plugin_version'], 'host_version': package['host_version'],
-        'package_sha256': package['checksums'][f"model-quality-v{package['plugin_version']}-linux-{package['arch']}.zip"],
+        'package_sha256': package['checksums'][f"credential-ops_{package['plugin_version']}_linux_{package['arch']}.zip"],
         'network': 'none', 'model': model, 'catalog_registration': catalog, 'receipt': receipt,
         'rule_before_restart': before, 'rule_after_restart': after,
         'restart_authorization_states': restart_states,

@@ -46,7 +46,7 @@ flowchart TD
 
 | 模块 | 主要职责 | 关键入口或类型 |
 | --- | --- | --- |
-| `plugin/cmd/model-quality/main.go`、`lifecycle.go` | 原生 ABI、管理路由注册、资源服务、用量回调、实例租约与关闭 | `engineRuntime`、管理与 usage 回调 |
+| `plugin/cmd/credential-ops/main.go`、`lifecycle.go` | 原生 ABI、管理路由注册、资源服务、用量回调、实例租约与关闭 | `engineRuntime`、管理与 usage 回调 |
 | `plugin/quality/api.go`、`routes.go` | 鉴权后的插件接口分派、严格请求解析、分页响应 | `Handle`、`ManagementRoutes` |
 | `types.go`、`engine.go` | 领域结构、能力、配置、实例状态、加载与重启 | `Engine`、`Rule`、`Run`、`Frozen`、`Target` |
 | `rules.go`、`rule_schedule.go` | 规则增删改、版本、启停、Cron、单规则定时授权、结果决策入口 | `saveRuleLocked`、`setRuleTimer`、`decideLocked` |
@@ -73,7 +73,7 @@ flowchart TD
 
 ### 3.1 两种管理路径
 
-插件业务接口注册在官方已经鉴权的 `/v0/management/plugins/model-quality/` 扩展通道。SDK 模块名中的 `/v8` 不决定插件扩展 URL。
+插件业务接口注册在官方已经鉴权的 `/v0/management/plugins/credential-ops/` 扩展通道。SDK 模块名中的 `/v8` 不决定插件扩展 URL。
 
 插件调用 CPA 原有管理接口时使用 `/v8/management/...`。静态页面由资源通道服务，不在公共资源 GET 中执行业务变更。
 

@@ -4,8 +4,8 @@ set -eu
 TASK_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TASK_DEPLOY="$TASK_ROOT/artifacts/local-cpa"
 TASK_DOMAIN="gui/$(id -u)"
-TASK_SERVICE="$TASK_DOMAIN/local.cpa.model-quality"
-TASK_PLIST="$TASK_DEPLOY/local.cpa.model-quality.plist"
+TASK_SERVICE="$TASK_DOMAIN/local.cpa.credential-ops"
+TASK_PLIST="$TASK_DEPLOY/local.cpa.credential-ops.plist"
 
 # A session process uses the current application's existing directory access.
 # It does not change macOS privacy permissions or run automatically at login.
@@ -40,19 +40,13 @@ waiter = threading.Event()
 deadline = time.monotonic() + 45
 while time.monotonic() < deadline:
     try:
-        for prefix in ['/v0/management/plugins/model-quality', '/v8/management/plugins/model-quality']:
-            request = Request(
-                'http://127.0.0.1:8317' + prefix + '/targets',
-                headers={'Authorization': 'Bearer ' + access['management_key']},
-            )
-            try:
-                with client.open(request, timeout=2) as response:
-                    json.load(response)
-                break
-            except HTTPError as error:
-                if error.code != 404 or prefix.startswith('/v8/'):
-                    raise
-        print('CPA and model-quality are ready: http://127.0.0.1:8317/management.html')
+        request = Request(
+            'http://127.0.0.1:8317/v0/management/plugins/credential-ops/targets',
+            headers={'Authorization': 'Bearer ' + access['management_key']},
+        )
+        with client.open(request, timeout=2) as response:
+            json.load(response)
+        print('CPA and credential-ops are ready: http://127.0.0.1:8317/management.html')
         break
     except (OSError, URLError, ValueError):
         waiter.wait(0.25)

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -197,7 +197,7 @@ func TestRetainedIndependentMarkerWithoutOwnerRuleProtectsAllDependencies(t *tes
 	c.disposition = d
 	c.runs[d.RunID] = &Run{ID: d.RunID, Source: "scheduled_probe", Status: "completed", Config: Frozen{RuleID: d.RuleID}, CreatedAt: old, CompletedAt: &old}
 	c.runs["earlier-owner-evidence"] = &Run{ID: "earlier-owner-evidence", Source: "scheduled_probe", Status: "completed", Config: Frozen{RuleID: d.RuleID}, CreatedAt: old, CompletedAt: &old}
-	c.intent = &Action{OwnerPlugin: "model-quality", AuthID: d.AuthID, ActionID: d.ActionID, RuleID: d.RuleID, EvidenceRunID: "earlier-owner-evidence"}
+	c.intent = &Action{OwnerPlugin: "credential-ops", AuthID: d.AuthID, ActionID: d.ActionID, RuleID: d.RuleID, EvidenceRunID: "earlier-owner-evidence"}
 	c.audits = []Audit{{ID: "pause-audit", RuleID: d.RuleID, ActionID: d.ActionID, Time: old}}
 	if err := en.commitLocked(c); err != nil {
 		t.Fatal(err)

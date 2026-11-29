@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
+	"github.com/Cengyj/cpa-credential-ops/plugin/login/conversion"
 	"github.com/MoeForge/moego/ojson"
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
-	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
 )
 
 func conversionSource(raw []byte, upload bool) (string, []int, error) {

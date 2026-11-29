@@ -60,7 +60,7 @@ function get(url, headers) {
 
 async function main() {
   const [origin, currentFile, priorFile, reportFile] = process.argv.slice(2);
-  const indexURL = new URL('/v0/resource/plugins/model-quality/index.html', origin);
+  const indexURL = new URL('/v0/resource/plugins/credential-ops/index.html', origin);
   assert.equal(indexURL.protocol, 'http:');
   assert.equal(indexURL.hostname, '127.0.0.1');
   assert.equal(indexURL.username + indexURL.password, '');

@@ -232,7 +232,7 @@ func TestManualSupplierKeepsSelectedRoute(t *testing.T) {
 func TestProviderTargetsSettingsCompatibility(t *testing.T) {
 	en, _, _ := scopeFixture(t, policyProvider())
 	req := func(method, route, body string) pluginapi.ManagementResponse {
-		return en.Handle(context.Background(), pluginapi.ManagementRequest{Method: method, Path: "/v0/management/plugins/model-quality/" + route, Body: []byte(body)})
+		return en.Handle(context.Background(), pluginapi.ManagementRequest{Method: method, Path: "/v0/management/plugins/credential-ops/" + route, Body: []byte(body)})
 	}
 	response := req(http.MethodGet, "settings", "")
 	if response.StatusCode != 200 || !strings.Contains(string(response.Body), `"include_provider_targets":false`) {

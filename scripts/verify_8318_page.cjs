@@ -6,9 +6,9 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const origin = 'http://127.0.0.1:8318';
-const prefix = '/v0/management/plugins/model-quality';
-const panel = origin + '/management.html#/plugin-pages/model-quality/0';
-const resource = '/v0/resource/plugins/model-quality/';
+const prefix = '/v0/management/plugins/credential-ops';
+const panel = origin + '/management.html#/plugin-pages/credential-ops/0';
+const resource = '/v0/resource/plugins/credential-ops/';
 const output = process.argv[2];
 const before = process.argv.includes('--baseline');
 const zoom = process.argv.includes('--zoom');
@@ -271,7 +271,7 @@ async function main() {
     stage = 'host login';
     await page.goto(panel);
     async function enterHost() {
-      await page.locator('input[name=cpa-management-key],.main-header,iframe[src*="model-quality"]').first().waitFor({ state: 'attached' });
+      await page.locator('input[name=cpa-management-key],.main-header,iframe[src*="credential-ops"]').first().waitFor({ state: 'attached' });
       const input = page.locator('input[name=cpa-management-key]');
       if (await input.isVisible()) {
         await input.fill(key);
@@ -280,13 +280,13 @@ async function main() {
         const submit = page.locator('button[type=submit]').first();
         if (await submit.isVisible()) await submit.click(); else await page.getByRole('button', { name: /^(登\s*录|Sign In|Login|Connect)$/i }).click();
       }
-      await page.locator('.main-header,iframe[src*="model-quality"],a[href="#/plugin-pages/model-quality/0"]').first().waitFor({ state: 'attached' });
-      if (page.url() !== panel) await page.locator('a[href="#/plugin-pages/model-quality/0"]').first().click();
+      await page.locator('.main-header,iframe[src*="credential-ops"],a[href="#/plugin-pages/credential-ops/0"]').first().waitFor({ state: 'attached' });
+      if (page.url() !== panel) await page.locator('a[href="#/plugin-pages/credential-ops/0"]').first().click();
     }
     await enterHost();
     stage = 'iframe login';
     async function pluginFrame() {
-      const iframe = page.locator('iframe[src*="model-quality"]').first();
+      const iframe = page.locator('iframe[src*="credential-ops"]').first();
       // CPA may replace the iframe element during its page transition. Wait for
       // the installed document and take its owning frame after navigation.
       const buildInfo = iframe.contentFrame().locator('#build-info');
@@ -417,8 +417,8 @@ async function main() {
     if (!zoom) {
       stage = 'CPA plugins and iframe recreation';
       await page.locator('a[href="#/plugins"]').first().click();
-      await page.locator('iframe[src*="model-quality"]').waitFor({state:'detached'});
-      await page.locator('a[href="#/plugin-pages/model-quality/0"]').first().click();
+      await page.locator('iframe[src*="credential-ops"]').waitFor({state:'detached'});
+      await page.locator('a[href="#/plugin-pages/credential-ops/0"]').first().click();
       frame = await pluginFrame(); await frame.locator('body.connected').waitFor();
       report.checks.push('Visited CPA plugin management and returned through its sidebar; a newly attached iframe restored the existing browser identity.');
       stage = 'account and manual views';

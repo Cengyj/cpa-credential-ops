@@ -14,7 +14,7 @@ async function main() {
   try {
     const context = await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce'});
     context.setDefaultTimeout(15000);
-    const base = origin+'/v0/resource/plugins/model-quality/index.html';
+    const base = origin+'/v0/resource/plugins/credential-ops/index.html';
     let page = await context.newPage();
     await page.goto(base+'#manual');
     await page.waitForFunction(() => document.querySelector('#connection-build')?.textContent.startsWith('UI '));
@@ -36,7 +36,7 @@ async function main() {
     while(!fs.existsSync(path.join(checkpoint,'calls')) && Date.now()<blockedUntil)
       await new Promise(done=>setTimeout(done,40));
     assert(fs.existsSync(path.join(checkpoint,'calls')),'fake upstream must be waiting at its checkpoint');
-    const clearBeforeCompletion=await context.request.delete(origin+'/v0/management/plugins/model-quality/runs/history',{
+    const clearBeforeCompletion=await context.request.delete(origin+'/v0/management/plugins/credential-ops/runs/history',{
       headers:{Authorization:'Bearer '+key}
     });
     assert.equal(clearBeforeCompletion.status(),200);
@@ -55,7 +55,7 @@ async function main() {
     await page.waitForFunction(expected=>document.querySelector('#run-frozen-data')?.textContent.includes(expected),id);
     await page.click('[data-page=operations]');
     const request = async (route,method='GET',body) => {
-      const response=await context.request.fetch(origin+'/v0/management/plugins/model-quality'+route,{
+      const response=await context.request.fetch(origin+'/v0/management/plugins/credential-ops'+route,{
         method,headers:{Authorization:'Bearer '+key},data:body
       });
       assert(response.ok(), method+' '+route+' returned '+response.status());

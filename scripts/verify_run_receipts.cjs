@@ -57,7 +57,7 @@ async function main() {
           return route.fulfill({ json: {} });
         }
         assert.equal(req.method(), 'GET');
-        if (p.endsWith('/plugins/model-quality/targets')) {
+        if (p.endsWith('/plugins/credential-ops/targets')) {
           control.targetReads = (control.targetReads || 0) + 1;
           const held = control.targetHolds?.shift();
           if (control.targetState || held) {
@@ -227,7 +227,7 @@ async function main() {
       };
       const attempt = async () => {
         const before = control.targetReads;
-        const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/plugins/model-quality/targets'));
+        const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/plugins/credential-ops/targets'));
         await submit(page).click();
         await (await refreshed).finished();
         await page.waitForSelector('#run-submit:not([aria-busy="true"])');
@@ -273,7 +273,7 @@ async function main() {
         await latest.entered.promise;
         const early = order === 'visibility_first' ? latest : first;
         const late = early === first ? latest : first;
-        const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/plugins/model-quality/targets'));
+        const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/plugins/credential-ops/targets'));
         early.wait.release(); await (await response).finished();
         await page.waitForTimeout(80);
         assert.equal(posts.length, 0, 'A superseded preflight must not submit using old enabled state');

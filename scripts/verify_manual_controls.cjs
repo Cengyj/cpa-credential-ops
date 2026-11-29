@@ -22,7 +22,7 @@ async function main() {
     const out = process.env.UI_OUTPUT, report = [], posted = [], runs = [], errors = [];
     if (out) await fs.mkdir(out, { recursive: true });
     const capture = name => out && page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' });
-    const model = 'synthetic-model', prefix = '/v0/management/plugins/model-quality';
+    const model = 'synthetic-model', prefix = '/v0/management/plugins/credential-ops';
     const routeID = name => 'codex:apikey:' + createHash('sha256').update(name).digest('hex').slice(0,12);
     const provider = id => ({ auth_id: routeID(id), auth_index: 'index-' + id, provider: 'codex', provider_name: '合成供应商', object_type: 'provider', provider_family: 'codex',
       is_provider: true, type: 'config_api_key', models: [model], runtime_status: 'registered', effective_available: true });

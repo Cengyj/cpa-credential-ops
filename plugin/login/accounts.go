@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/google/uuid"
 	bolt "go.etcd.io/bbolt"
 )
@@ -552,7 +552,7 @@ func (s *Service) startAccountOperationLocked(a storedAccount, target string, au
 	if err != nil {
 		return Job{}, err
 	}
-	r := StartRequest{commandID: commandID, securityAction: action, logoutAllDevices: logoutAll, reauthorize: reauthorize, ConsumerPlugin: "model-quality", Method: "password_totp", Intent: "import", Credentials: c, ProxyURL: a.View.ProxyURL, accountID: a.View.ID, automatic: automatic, autoEvidence: evidence, autoCommit: upload, enableCredential: action == "" || reauthorize}
+	r := StartRequest{commandID: commandID, securityAction: action, logoutAllDevices: logoutAll, reauthorize: reauthorize, ConsumerPlugin: "credential-ops", Method: "password_totp", Intent: "import", Credentials: c, ProxyURL: a.View.ProxyURL, accountID: a.View.ID, automatic: automatic, autoEvidence: evidence, autoCommit: upload, enableCredential: action == "" || reauthorize}
 	r.accountSequence = a.View.Revision
 	if action != "" || manualLogin && (target == "" || target == a.View.AuthID) {
 		r.workspaceID = a.WorkspaceID

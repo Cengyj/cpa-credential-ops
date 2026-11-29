@@ -117,7 +117,7 @@ func TestManualRequestChecksSelectedIdentityBeforeQueueing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response := en.Handle(t.Context(), pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/model-quality/runs", Body: raw})
+		response := en.Handle(t.Context(), pluginapi.ManagementRequest{Method: http.MethodPost, Path: "/v0/management/plugins/credential-ops/runs", Body: raw})
 		if response.StatusCode != status {
 			t.Fatalf("wanted %d, got %d: %s", status, response.StatusCode, response.Body)
 		}

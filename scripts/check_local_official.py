@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "artifacts/local-cpa"
 BASE = "http://127.0.0.1:8317"
 OLD_LOGIN = "/v8/management/credential-logins"
-OLD_QUALITY = "/v8/management/plugins/model-quality"
-NEW_QUALITY = "/v0/management/plugins/model-quality"
+OLD_QUALITY = "/v8/management/plugins/credential-ops"
+NEW_QUALITY = "/v0/management/plugins/credential-ops"
 NEW_LOGIN = NEW_QUALITY + "/login"
 NEW_JOB_FIELDS = {"auto_commit", "enable_credential", "credential_enabled", "action", "security_status", "totp_reset", "devices_logged_out", "reauthorize", "logout_all_devices"}
 NEW_ACCOUNT_FIELDS = {"last_job_auto_commit", "last_job_credential_enabled", "security_pending", "last_job_action", "last_job_security_status", "last_job_totp_reset", "last_job_devices_logged_out"}
@@ -82,7 +82,7 @@ class Reader:
         self.allowed = {
             "/v8/management/plugins", "/v8/management/credentials",
             "/v8/management/credentials/quality-pauses", "/management.html",
-            "/v0/resource/plugins/model-quality/index.html",
+            "/v0/resource/plugins/credential-ops/index.html",
             OLD_LOGIN + "/capabilities", NEW_LOGIN + "/capabilities",
             *[self.login + suffix for suffix in ("/accounts", "/accounts/detail", "/accounts/settings", "/jobs", "/logs")],
             *[self.quality + suffix for suffix in ("/rules", "/actions", "/settings", "/runs")],
@@ -148,12 +148,12 @@ def physical_auths():
 
 def collect(reader, phase, report, expected_plugin=None, expected_runtime=None):
     plugins = reader.get("/v8/management/plugins").get("plugins", [])
-    matches = [p for p in plugins if p.get("id") == "model-quality"]
-    require(len(matches) == 1, "expected exactly one registered model-quality plugin")
+    matches = [p for p in plugins if p.get("id") == "credential-ops"]
+    require(len(matches) == 1, "expected exactly one registered credential-ops plugin")
     plugin = matches[0]
     version = plugin.get("metadata", {}).get("version")
     report["plugin"] = {"version": version, "registered": plugin.get("registered"), "effective_enabled": plugin.get("effective_enabled")}
-    require(plugin.get("registered") and plugin.get("effective_enabled"), "model-quality plugin is not active")
+    require(plugin.get("registered") and plugin.get("effective_enabled"), "credential-ops plugin is not active")
     require(version == (expected_plugin or ("0.12.0" if phase == "before" else "0.14.0")), "unexpected plugin version for this upgrade phase")
     binary = SITE / "bin/cli-proxy-api"
     report["host_binary_sha256"] = file_digest(binary)
@@ -242,7 +242,7 @@ def collect(reader, phase, report, expected_plugin=None, expected_runtime=None):
     require(isinstance(files, list), "unexpected official credential collection schema")
     report["host_credentials"] = {"count": len(files), "disabled_count": sum(bool(f.get("disabled")) or f.get("status") == "disabled" for f in files)}
     report["static_ui"] = {}
-    for path in ("/management.html", "/v0/resource/plugins/model-quality/index.html"):
+    for path in ("/management.html", "/v0/resource/plugins/credential-ops/index.html"):
         body = reader.get(path, want_json=False, authenticated=False)
         require(body, "static UI resource is empty")
         report["static_ui"][path] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}

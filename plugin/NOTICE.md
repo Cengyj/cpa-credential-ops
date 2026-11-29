@@ -12,7 +12,9 @@ The candy question ID is `logic-candy`, version `sub2api-ccf997c7-v1`. The froze
 
 No sub2api Vue components, Go implementation, artwork, or UI assets were copied. The bounded constraint questions, their implementations, and both pelican-on-bicycle prompts are independently written. Legacy question IDs retain their existing prompts and versions for saved rules and history.
 
-This plugin has no published GitHub repository. Its required metadata source field is explicitly local-workspace:CLIProxyAPI-Quality-Plugin; the delivered source and checksummed host baseline are authoritative for this build.
+Credential Ops is published at https://github.com/Cengyj/cpa-credential-ops.
+The plugin module is `github.com/Cengyj/cpa-credential-ops/plugin`; the delivered
+source and checksummed host baseline identify the inputs used for each build.
 
 
 ## CPA management UI component reference

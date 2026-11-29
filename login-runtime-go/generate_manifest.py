@@ -20,7 +20,7 @@ if __name__ == '__main__':
             raise RuntimeError('Missing frozen reference provenance')
     result = {
         'schema_version': 1,
-        'runtime_version': '2.2.1',
+        'runtime_version': '2.3.0',
         'engine': 'go_sobek_protocol',
         'reference_engine_manifest': 'UPSTREAM_SOURCE_MANIFEST.json',
         'protocol_reference_sha256': reference_hashes,

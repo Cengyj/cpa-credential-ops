@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
+	codex "github.com/Cengyj/cpa-credential-ops/plugin/login/oauth"
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
-	codex "github.com/cliproxyapi-plugins/model-quality/login/oauth"
 	"github.com/google/uuid"
 	bolt "go.etcd.io/bbolt"
 )

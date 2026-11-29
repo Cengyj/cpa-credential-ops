@@ -92,7 +92,7 @@ func TestTOTPValidationStartPayload(t *testing.T) {
 	for _, remember := range []bool{false, true} {
 		input := offlineStart().Credentials
 		input.TOTPSecret = "123456"
-		raw, err := Encode(map[string]any{"consumer_plugin": "model-quality", "method": "password_totp", "intent": "import", "credentials": input, "remember_credentials": remember})
+		raw, err := Encode(map[string]any{"consumer_plugin": "credential-ops", "method": "password_totp", "intent": "import", "credentials": input, "remember_credentials": remember})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	bolt "go.etcd.io/bbolt"
 )
@@ -182,7 +182,7 @@ func TestDetailReadsTerminalAndMissingWithoutAdmissionLock(t *testing.T) {
 	ownerValid.Store(true)
 	opts.Owner = func() (Owner, error) { return Owner{ID: "offline", Valid: ownerValid.Load}, nil }
 	s := offlineService(t, opts)
-	j, err := s.Start(StartRequest{ConsumerPlugin: "model-quality", Method: "browser", Intent: "import",
+	j, err := s.Start(StartRequest{ConsumerPlugin: "credential-ops", Method: "browser", Intent: "import",
 		Credentials: Credentials{Email: "transient-detail@example.test"}})
 	if err != nil || j.AuthorizationURL == "" {
 		t.Fatal("local browser fixture did not produce an authorization URL")

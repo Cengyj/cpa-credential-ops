@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sort"
 
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 )
 
 // Capture account metadata and visible history together, then release accountMu

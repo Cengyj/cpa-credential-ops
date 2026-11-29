@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/transport"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/transport"
 )
 
 // A script worker executes dynamic JavaScript, while the owning Go session

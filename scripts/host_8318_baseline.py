@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from release_support import require_plugin_identity
 
 
 BASELINE_PATH = Path(__file__).resolve().parents[1] / 'host-patches/current-8318-source-baseline.json'
@@ -27,6 +28,7 @@ def load_baseline(path=BASELINE_PATH):
 
 
 def verify_package(manifest, baseline):
+    require_plugin_identity(manifest)
     if not (manifest.get('embedded_login_runtime') is True and manifest.get('release_build') is True and
             manifest.get('arch') == 'amd64' and manifest.get('platform') == 'linux'):
         raise ValueError('expected the complete Linux amd64 package')

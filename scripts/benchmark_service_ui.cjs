@@ -9,7 +9,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'/Users/ceng/.cache/code
 const root=path.join(__dirname,'..');
 const before=path.resolve(process.env.BASELINE_UI||path.join(root,'artifacts/codex-route-policy-0.32.4/context-local-final/plugin/ui'));
 const out=path.resolve(process.env.UI_OUTPUT||path.join(root,'artifacts/optimization-2026-11-28/ui-benchmark.json'));
-const prefix='/v0/management/plugins/model-quality';
+const prefix='/v0/management/plugins/credential-ops';
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const median=items=>[...items].sort((a,b)=>a-b)[Math.floor(items.length/2)];
 async function main(){
@@ -29,7 +29,7 @@ async function main(){
         for(let sample=0;sample<5;sample++){
           const context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce'});
           try{
-            await context.addInitScript(({key,prefix})=>{if(window===window.top)localStorage.setItem('model-quality:management-key:'+prefix,key);},{key:info.management_key,prefix});
+            await context.addInitScript(({key,prefix})=>{if(window===window.top)localStorage.setItem('credential-ops:management-key:'+prefix,key);},{key:info.management_key,prefix});
             const reads=[],writes=[],errors=[];
             await context.route('**/*',async route=>{
               const req=route.request(),u=new URL(req.url());assert.equal(u.origin,origin);

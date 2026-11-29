@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cengyj/cpa-credential-ops/plugin/taskquery"
 	"github.com/MoeForge/moego/json"
-	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	bolt "go.etcd.io/bbolt"
 )
 

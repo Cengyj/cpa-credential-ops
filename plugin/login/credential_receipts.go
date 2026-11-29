@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	auth "github.com/cliproxyapi-plugins/model-quality/login/account"
+	auth "github.com/Cengyj/cpa-credential-ops/plugin/login/account"
 )
 
 const previousBindingPrefix = "previous/"

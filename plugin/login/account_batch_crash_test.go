@@ -96,7 +96,7 @@ func TestBatchReceiptAtCapacityAfterConfirmedSDKWrite(t *testing.T) {
 }
 
 func TestBatchProcessKilledAfterFakeSDKWrite(t *testing.T) {
-	const childState = "MODEL_QUALITY_TEST_ISOLATED_BATCH_PROCESS"
+	const childState = "CREDENTIAL_OPS_TEST_ISOLATED_BATCH_PROCESS"
 	const key = "killed-after-remote-save"
 	payload := map[string]any{"source": conversionBatchFixture(t), "indexes": []int{0}}
 	if root := os.Getenv(childState); root != "" {

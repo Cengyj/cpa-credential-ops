@@ -1,76 +1,54 @@
-# 官方 CPA 单插件安装说明
+# Credential Ops 安装
 
-当前版本：插件 **0.15.0**、UI **9.2.0**、内嵌 Go＋Sobek **2.1.0**。安装目标是具备原生插件功能的官方 CPA；已验证基线为本地 CPA **8.0.67** 原始源码。无需修改宿主源码或替换 CPA 程序。
+当前命名从 **0.35.0 / UI 15.0.0** 起生效。完整包包含 Go/Sobek 2.3.0 登录引擎，只需安装一个原生库。
 
-## 安装文件
+## 平台与安装包
 
-macOS Apple Silicon 使用：
+- 系统：Linux amd64（x86_64），glibc 2.34 或更高。
+- 包名：`credential-ops_0.35.0_linux_amd64.zip`。
+- 校验：同一发行版本的 `checksums.txt`。
+- ZIP 根目录：唯一动态库 `credential-ops.so`。
+- GitHub 自动构建验证宿主：未修改的官方 CPA 8.0.76。
 
-- `artifacts/official-plugin/model-quality.dylib`
-- `artifacts/official-plugin/model-quality-v0.15.0-darwin-arm64.zip`
+GitHub Actions 的下载是外层 artifact ZIP，需先解压一次，取得上述插件安装 ZIP。不要将外层 artifact 当作插件包提交给 CPA。
 
-ZIP 根目录只有一个动态库。Go 登录引擎及许可材料已嵌入库中，不需要复制独立 helper。校验安装文件：
+## 插件商店
 
-```sh
-cd artifacts/official-plugin
-shasum -a 256 -c SHA256SUMS
-```
+启用 CPA 插件系统，将 `https://raw.githubusercontent.com/Cengyj/cpa-credential-ops/main/registry.json` 添加到第三方插件源并保存。刷新商店，选择 **Credential Ops** 安装，按提示重启。官方安装器会使用 `plugins/<系统>/<架构>/credential-ops-v<版本>.so` 形式的版本化库名；它解析出的 ID 仍为 `credential-ops`。
 
-此 dylib 仅用于 macOS arm64。Linux/其他支持的架构需在目标机器用匹配的 Go 与 C 工具链构建并验证，不能直接重命名使用。构建范围和流程见 [打包说明](PLUGIN_BUNDLE_CN.md)。
+## 手动安装
 
-## 安装到已有官方 CPA
-
-1. 在 CPA 配置中查看现有 `plugins.dir`。若尚未启用原生插件，按下面示例合并插件配置，保留其他 CPA 配置。
-2. 停止 CPA，把动态库复制到该插件目录，文件名保持 `model-quality.dylib`（Linux 为 `model-quality.so`）。已有同名库时先备份。
-3. 配置独立、可写的绝对 `data_dir`，然后启动 CPA。
-4. 在官方插件管理页面检查 `model-quality` 已加载、已启用。打开插件页面或同源 `/v0/resource/plugins/model-quality/index.html`，输入 CPA 管理密钥连接。
-5. “OpenAI 登录”中导入账号，按需配置代理，从账号行点击 2FA 登录。成功后自动导入/更新并启用 CPA 凭证，账号行展示结果；无需再打开任务页确认。
-
-配置示例中的路径需替换为实际路径，**只合并 `plugins` 配置**：
+1. 下载同一版本的插件 ZIP 和 `checksums.txt`。
+2. 解压 ZIP，再运行 `sha256sum -c checksums.txt`。校验文件同时包含 ZIP 和库，二者必须均通过。
+3. 停止 CPA，备份现有配置、插件和完整私有数据目录。
+4. 把 `credential-ops.so` 放入 CPA 的 `plugins.dir`，合并下列配置；路径替换为部署环境的绝对路径。
+5. 启动 CPA，确认插件 ID `credential-ops` 已注册、已启用，显示 **Credential Ops 0.35.0**。
 
 ```yaml
 plugins:
   enabled: true
   dir: /absolute/path/to/cpa/plugins
   configs:
-    model-quality:
+    credential-ops:
       enabled: true
-      data_dir: /absolute/path/to/cpa/model-quality-data
+      data_dir: /absolute/path/to/cpa/credential-ops-data
       scheduling_enabled: false
 ```
 
-插件会在首次加载时创建自己的数据目录并释放内嵌引擎，无需设置登录运行时路径。账号数据目录权限要求 `0700`、数据库 `0600`。相对 `data_dir` 按 CPA 工作目录解析，推荐绝对路径，避免启动方式变化后看不到原数据。
+浏览器入口为 `/v0/resource/plugins/credential-ops/index.html`。也可从 CPA 侧栏打开插件，点击「未连接」输入管理密钥。管理业务入口为 `/v0/management/plugins/credential-ops/`，必须通过 CPA 鉴权。
 
-也可以通过官方插件商店安装同一 ZIP，但需要该商店源有此插件条目和对应平台的下载地址。本项目尚未发布到公共商店；不能把本地验证源当作可用公共源。本轮离线验证通过本地假商店实际执行了官方安装 API。直接复制动态库不依赖商店发布。
+新安装默认使用 `credential-ops-data`。建议始终指定绝对 `data_dir`；目录需可写，私有目录/数据库分别使用 `0700` / `0600` 权限。
 
-账号行“更多”中的“重置 2FA”和“退出所有设备”需主动确认；可选完成后重新授权并启用 CPA。升级本身不执行这些操作，详见 [账号安全](OPENAI_ACCOUNT_SECURITY_CN.md)。
+## 旧 ID 首次切换
 
-## 使用范围
+从 `model-quality` 到 `credential-ops` 是一次新 ID 切换，不是原 ID 的自动升级。旧路径、配置键、浏览器存储和环境变量没有兼容别名。先停服备份，将旧库移到所有扫描目录之外，再配置新 ID，避免同时加载两份。
 
-- 保留手动模型测试、账号管理、Go＋Sobek 2FA、代理和定时巡检。
-- 质量功能仅观察；自动暂停、独立质量暂停和释放由服务端明确拒绝。
-- 自动巡检默认关闭。自动重登只在明确认证错误且许可齐备时启动，成功后自动保存并启用；人工禁用、冷却和登录中的策略变化仍会阻止后台修复。
-- 凭证更新使用官方回调，保存前复查、保存后核对文件和运行时记录。官方没有原子 CAS；登录期间请避免在其他管理页面同时修改同一凭证。`commit_unknown` / `saved_not_adopted` 需先核对实际 CPA 状态，不应直接重复提交。
-- 只验证 standalone、本地文件型 Codex 凭证。不宣称支持 Home 或远端数据库/Git/对象存储。
-- 停止模型测试可取消后续工作和已取得的流；官方接口不能保证首包前或非流式上游请求立即终止。
+需要保留原业务数据时，管理员应显式指定已核验的完整数据目录或执行受控整体迁移；不能只搬账号库、丢掉命令回执或暂停归属。改名不授权清空历史暂停、重放未决写入或执行真实账号动作。新页面需要重新输入管理密钥。[切换边界](NAMING_CN.md)
 
-接口和持久化详情见 [官方单插件方案](OFFICIAL_PLUGIN_CN.md) 与 [持久化说明](PERSISTENCE_CN.md)。
+## 排查未注册
 
-## 升级、卸载与历史实例
+`model-quality` 或 `credential-ops` 下显示「未注册」意味着未正常完成插件注册，不能仅凭名称判断原因。查看 CPA 插件详情和 `plugin.register failed` / 动态库加载日志，核对系统架构、glibc、文件可读性、配置键、库是否重复及数据目录权限。不要通过删除数据库解决加载失败。
 
-升级前停止 CPA，备份配置、整个插件数据目录和 CPA 凭证目录，然后替换动态库，保留原 `data_dir`。仅换动态库不会删除账号和设置。登录中的内存候选不能跨重启继续使用，升级前应先处理活动任务。
+## 源码验证
 
-卸载时先停止/禁用插件；只移除动态库不会删除账号库、测试记录或 CPA 凭证。关闭浏览器不等于关闭插件服务，已开启的巡检会随 CPA 继续运行。
-
-本机 8317 已在用户明确批准后完成一次性备份、绑定转换和官方宿主切换，详见 [升级记录](LOCAL_OFFICIAL_UPGRADE_CN.md)。旧账号库原先属于宿主，新库属于插件；安装包本身不自动迁移其他旧实例，不能仅替换动态库就认为旧绑定兼容。已有质量暂停必须先在原补丁宿主中按归属处理，不能删除旧库或换官方宿主来解除；插件看到历史暂停记录时继续保留并阻止相关操作。旧安装流程见 [历史说明](INSTALL_PATCHED_HOST_HISTORY_CN.md)。
-
-## 从源码构建与验证
-
-```sh
-./scripts/build.sh
-./scripts/verify.sh
-```
-
-默认构建入口是 `scripts/build_official_plugin.py`，SDK 只引用 `workspaces/CLIProxyAPI-official/`。构建逐文件校验原官方基线，拒绝修改或额外文件。`verify.sh` 分别测试插件和原生登录引擎，并启动独立官方 CPA 进行离线安装与生命周期验证，不操作 8317。
-
-上述默认路径保留用于原官方 8.0.76 基线。2026-11-28 的 8318 本地目标已切换为 `8.1.4-codex-83995b36b030` fork；本轮使用 `prepare_official_context.py --host-source … --host-baseline host-patches/current-8318-source-baseline.json` 核对源文件，再运行完整 `plugin-artifacts` / `linux/amd64` 目标。当前实例、构建与停机冷备步骤见[本轮实施记录](OPTIMIZATION_2026_11_28_CN.md)。不要将旧官方基线的构建包直接当作当前实例已验证的包。
+推送 `main` 自动构建完整 Linux amd64 插件；构建执行 Go/前端测试、官方安装器离线验证和隔离宿主加载/重启。所有验证使用假凭证与假上游，不修改正式 CPA 源码。[构建详情](GITHUB_BUILD_CN.md)

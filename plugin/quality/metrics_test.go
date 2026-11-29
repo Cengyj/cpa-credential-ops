@@ -29,7 +29,7 @@ func TestCoverageKeepsExactTotalsForLargeFrozenPlans(t *testing.T) {
 	unlocated.Mul(unlocated, big.NewInt(2))
 	denominator, _ := planned.Float64()
 	for _, view := range []string{"", "summary"} {
-		req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/metrics", Query: url.Values{"view": {view}}}
+		req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/metrics", Query: url.Values{"view": {view}}}
 		response := en.Handle(t.Context(), req)
 		var data map[string]any
 		if response.StatusCode != http.StatusOK || decode(response.Body, &data) != nil {
@@ -108,7 +108,7 @@ func TestOverviewMetricsUseTheSameRetainedEvidenceAsFullMetrics(t *testing.T) {
 	}
 	en.runs["manual"] = &Run{Source: "manual_test", Config: Frozen{RunConfig: RunConfig{Models: []string{"a"}, Samples: 2}}, Samples: []Sample{{QualityVerdict: "unknown", AnswerMatch: "correct"}}}
 	en.dropped.Store(6)
-	req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/metrics"}
+	req := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/metrics"}
 	full := en.Handle(context.Background(), req)
 	req.Query = url.Values{"view": {"summary"}}
 	short := en.Handle(context.Background(), req)
@@ -164,7 +164,7 @@ func TestMetricsSaturateReportedUsageAndKeepNegativeUsageUnknown(t *testing.T) {
 		}
 	}
 	for _, view := range []string{"", "summary"} {
-		request := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/metrics", Query: url.Values{"view": {view}}}
+		request := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/credential-ops/metrics", Query: url.Values{"view": {view}}}
 		reply := en.Handle(t.Context(), request)
 		var got struct {
 			KnownTokens    int64                       `json:"known_tokens"`

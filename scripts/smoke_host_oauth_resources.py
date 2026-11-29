@@ -20,7 +20,7 @@ from smoke_credential_policy import CURL, HOST, PREFIX, docker
 from verify_host_oauth_qa import checked_library, write_json
 
 
-RESOURCES = '/v0/resource/plugins/model-quality/'
+RESOURCES = '/v0/resource/plugins/credential-ops/'
 
 
 def asset_hashes(sources):
@@ -56,7 +56,7 @@ def await_registration(get, version):
             status, raw, _ = get('/v8/management/plugins', auth=True)
             entries = json.loads(raw)['plugins'] if status == 200 else []
             for entry in entries:
-                if entry['id'] == 'model-quality' and entry['registered'] and entry['effective_enabled']:
+                if entry['id'] == 'credential-ops' and entry['registered'] and entry['effective_enabled']:
                     assert entry['metadata']['version'] == version
                     return
         except (ValueError, subprocess.CalledProcessError):
@@ -133,7 +133,7 @@ def isolated_native_host(root, library, *, host=HOST, platform=None):
 
     for directory in ('plugins', 'auths', 'data'):
         (root / directory).mkdir(exist_ok=True)
-    (root / 'plugins/model-quality.so').write_bytes(library)
+    (root / 'plugins/credential-ops.so').write_bytes(library)
     config = {
         'config-version': 8,
         'server': {'host': '127.0.0.1', 'port': 18379, 'discovery': {'enabled': False},
@@ -141,7 +141,7 @@ def isolated_native_host(root, library, *, host=HOST, platform=None):
         'management': {'secret-key': key, 'disable-control-panel': True, 'disable-auto-update-panel': True},
         'oauth': {'auth-dir': '/probe/auths'},
         'plugins': {'enabled': True, 'dir': '/probe/plugins', 'configs': {
-            'model-quality': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
+            'credential-ops': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
     }
     write_json(root / 'config.yaml', config)
     platform_args = ['--platform', platform] if platform else []

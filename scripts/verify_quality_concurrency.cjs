@@ -40,7 +40,7 @@ async function main() {
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         assert.equal(url.origin, origin);
-        const api = url.pathname.slice('/v0/management/plugins/model-quality'.length);
+        const api = url.pathname.slice('/v0/management/plugins/credential-ops'.length);
         if (api === '/rules' && request.method() === 'GET') {
           control.ruleReads++;
           if (control.failRules) return route.fulfill({ status: 503, json: { error: 'Synthetic list failure' } });

@@ -5,7 +5,7 @@ import (
 	json "github.com/MoeForge/moego/json"
 	"testing"
 
-	"github.com/cli-proxy-api/model-quality-login-runtime/internal/jshost"
+	"github.com/Cengyj/cpa-credential-ops/login-runtime-go/internal/jshost"
 )
 
 func TestRuntimeFailureLocationValidationAndCompatibility(t *testing.T) {

@@ -7,7 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 
 const root = path.resolve(__dirname, '..');
-const apiPrefix = '/v0/management/plugins/model-quality';
+const apiPrefix = '/v0/management/plugins/credential-ops';
 const loginPrefix = `${apiPrefix}/login`;
 const managementKey = 'offline-key';
 const controlKey = 'offline-control';
@@ -172,7 +172,7 @@ function seedQuality() {
     rule('fixture-rule-retained', '[离线演示] 历史暂停归属待核对', { auth_id: 'fixture-quality-legacy', enabled: false, status: 'unsupported', action: 'pause_credential', action_id: 'fixture-action-retained', action_revision: 1, action_rule_revision: 1, blocked_auth_id: 'fixture-quality-legacy' }),
   ];
   // Official hosts can retain historical ownership without claiming pause/release authority.
-  qualityActions = [{ status: 'retained_unverified', auth_id: 'fixture-quality-legacy', owner_plugin: 'model-quality',
+  qualityActions = [{ status: 'retained_unverified', auth_id: 'fixture-quality-legacy', owner_plugin: 'credential-ops',
     rule_id: 'fixture-rule-retained', rule_revision: 1, action_id: 'fixture-action-retained', action_revision: 1,
     evidence_run_id: '', identity_version: 'synthetic-fixture-quality-legacy', created_at: '2026-10-30T08:10:00Z',
     reason: '[离线演示] 历史暂停归属已保留但未经当前宿主验证。官方接口不支持质量暂停或解除；本记录不证明当前凭证已被暂停。' }];
@@ -231,13 +231,13 @@ function qualityMetrics() {
 function hostNavigationPreview() {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>CLI Proxy API Management Center</title>
 <style>body{margin:0;display:grid;grid-template-columns:125px minmax(0,1fr);height:100dvh;font:14px system-ui}nav{padding:12px}nav a{display:block;margin-bottom:8px}iframe{display:block;width:100%;height:100%;border:0}</style></head>
-<body><nav aria-label="CPA 导航"><a href="#/auth-files">认证文件</a><a href="#/plugin-pages/model-quality/0">Credential Ops</a></nav><main id="fixture-host-view"></main>
+<body><nav aria-label="CPA 导航"><a href="#/auth-files">认证文件</a><a href="#/plugin-pages/credential-ops/0">Credential Ops</a></nav><main id="fixture-host-view"></main>
 <script>
 const container = document.getElementById('fixture-host-view');
 function renderRoute() {
   if (location.hash === '#/auth-files') { container.textContent = '认证文件'; return; }
   const frame = document.createElement('iframe');
-  frame.id = 'fixture-plugin'; frame.title = 'Credential Ops'; frame.src = '/v0/resource/plugins/model-quality/index.html';
+  frame.id = 'fixture-plugin'; frame.title = 'Credential Ops'; frame.src = '/v0/resource/plugins/credential-ops/index.html';
   container.replaceChildren(frame);
 }
 addEventListener('hashchange', renderRoute); renderRoute();
@@ -247,10 +247,10 @@ addEventListener('hashchange', renderRoute); renderRoute();
 function embeddedPreview(url) {
   const theme = ['light', 'white', 'dark'].includes(url.searchParams.get('theme')) ? url.searchParams.get('theme') : 'light';
   const page = ['manual', 'operations', 'login'].includes(url.searchParams.get('page')) ? url.searchParams.get('page') : 'login';
-  const demo = url.searchParams.get('demo') === '1' ? `<script>localStorage.setItem('model-quality:management-key:${apiPrefix}','${managementKey}')</script>` : '';
+  const demo = url.searchParams.get('demo') === '1' ? `<script>localStorage.setItem('credential-ops:management-key:${apiPrefix}','${managementKey}')</script>` : '';
   return `<!doctype html><html lang="zh-CN"${theme === 'light' ? '' : ` data-theme="${theme}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CLI Proxy API Management Center</title>${demo}
 <style>html{--bg:#f2f0ea;--fg:#34352f;--line:#d4d2ca;color-scheme:light}html[data-theme=white]{--bg:#fff;--fg:#252625;--line:#ddd}html[data-theme=dark]{--bg:#232420;--fg:#eeeee7;--line:#484940;color-scheme:dark}*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg);color:var(--fg);font:13px system-ui}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}header strong{margin-right:auto}label{display:flex;gap:6px;align-items:center}select{min-height:32px;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--fg)}iframe{width:100%;height:100%;border:0;min-height:0}small{opacity:.75}</style></head>
-<body><header><strong>CPA 插件离线预览</strong><small>合成数据 · 演示密钥 offline-key</small><label>主题<select id="fixture-theme">${['light', 'white', 'dark'].map(value => `<option value="${value}"${value === theme ? ' selected' : ''}>${{ light: '浅色', white: '纯白', dark: '深色' }[value]}</option>`).join('')}</select></label><label>工作区<select id="fixture-page">${['login', 'manual', 'operations'].map(value => `<option value="${value}"${value === page ? ' selected' : ''}>${{ login: '账号管理', manual: '智商测试', operations: '质量观察' }[value]}</option>`).join('')}</select></label></header><iframe id="fixture-plugin" title="Model Quality 离线插件" src="/v0/resource/plugins/model-quality/index.html#${page}"></iframe>
+<body><header><strong>CPA 插件离线预览</strong><small>合成数据 · 演示密钥 offline-key</small><label>主题<select id="fixture-theme">${['light', 'white', 'dark'].map(value => `<option value="${value}"${value === theme ? ' selected' : ''}>${{ light: '浅色', white: '纯白', dark: '深色' }[value]}</option>`).join('')}</select></label><label>工作区<select id="fixture-page">${['login', 'manual', 'operations'].map(value => `<option value="${value}"${value === page ? ' selected' : ''}>${{ login: '账号管理', manual: '智商测试', operations: '质量观察' }[value]}</option>`).join('')}</select></label></header><iframe id="fixture-plugin" title="Credential Ops 离线插件" src="/v0/resource/plugins/credential-ops/index.html#${page}"></iframe>
 <script>const theme=document.getElementById('fixture-theme');const workspace=document.getElementById('fixture-page');theme.addEventListener('change',()=>{if(theme.value==='light')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',theme.value);const url=new URL(location.href);url.searchParams.set('theme',theme.value);history.replaceState(null,'',url)});workspace.addEventListener('change',()=>{document.getElementById('fixture-plugin').contentWindow.location.hash=workspace.value;const url=new URL(location.href);url.searchParams.set('page',workspace.value);history.replaceState(null,'',url)});</script></body></html>`;
 }
 
@@ -328,7 +328,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'" });
         return res.end(url.pathname === '/management.html' ? hostNavigationPreview() : embeddedPreview(url));
       }
-      const name = url.pathname === '/' ? 'index.html' : url.pathname.startsWith('/v0/resource/plugins/model-quality/') ? url.pathname.slice('/v0/resource/plugins/model-quality/'.length) : url.pathname.slice(1);
+      const name = url.pathname === '/' ? 'index.html' : url.pathname.startsWith('/v0/resource/plugins/credential-ops/') ? url.pathname.slice('/v0/resource/plugins/credential-ops/'.length) : url.pathname.slice(1);
       if (req.method !== 'GET' || !staticFiles.has(name)) return send(res, { error: 'not_found' }, 404);
       res.writeHead(200, { 'Content-Type': name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "connect-src 'self'; object-src 'none'; base-uri 'self'" });
       return res.end(fs.readFileSync(path.join(root, 'plugin/ui', name)));
