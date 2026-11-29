@@ -416,6 +416,28 @@ async function main() {
     await click('#ops-history-clear');await click('#action-confirm');await text('#ops-record-count','共 0 条');
     await el('#action-dialog').waitFor({state:'hidden'});assert(await el('#ops-history-clear').isDisabled());
     assert.equal(writes.filter(w=>w.p==='/rules/run-history').length,1);
+    // The CPA iframe fills the host viewport; the footer must remain reachable as a maximized window resizes.
+    await page.goto(origin + '/management.html#/plugin-pages/credential-ops/0');
+    const frame = page.frameLocator('#fixture-plugin');
+    await frame.locator('body.connected').waitFor();
+    await frame.locator('[data-page=operations]').click();
+    await frame.locator('#rule-new:enabled').click();
+    await frame.locator('#rule-name').fill('内嵌窗口规则');
+    const footer = frame.locator('#rule-form .rule-actions');
+    for (const [width, height] of [[2560,1318], [1920,1190], [1366,768], [1920,1200]]) {
+      await page.setViewportSize({width, height});
+      for (const name of ['取消', '保存规则']) {
+        const control = footer.getByRole('button', {name, exact:true});
+        const rect = await control.boundingBox();
+        assert(rect && rect.y >= 0 && rect.y + rect.height <= height, `${name} clipped in ${width}×${height}: ${JSON.stringify(rect)}`);
+        assert(await control.evaluate(node => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }));
+        assert(await page.evaluate(r => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id === 'fixture-plugin', rect));
+      }
+    }
+    const submit = await footer.getByRole('button', {name:'保存规则'}).boundingBox();
+    await page.mouse.click(submit.x + submit.width / 2, submit.y + submit.height / 2);
+    await frame.locator('#rule-dialog').waitFor({state:'hidden'});
+    assert.equal(writes.at(-1).b.name, '内嵌窗口规则');
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
     fs.writeFileSync(path.join(out,'quality-workspace.json'),JSON.stringify({ui_version,checks:workspaceChecks,sticky_table_header:true,fixed_pagination:true,all_rules_selection:true,real_writes:0},null,2)+'\n');
     fs.writeFileSync(path.join(out,'quality-scope.json'),JSON.stringify({ui_version,widths,reference_defaults:true,persistent_shortcuts:true,multi_model:true,empty_directory:true,legacy_round_trip:true,keyboard_scope:true,limit_validation:true,uncertain_no_retry:true,paged_batch:true,no_global_write:true,single_server_cron:true,explicit_conversion:true,zoned_list:true,rule_efforts:efforts,per_account_result_limit:true,effort_keyboard_and_roundtrip:true,requested_effort_in_history:true,intersection_estimate_at_execution:true,no_editor_estimate:true,exact_cron_label:true,layout_checks:layouts,lazy_question_reference:true,continuous_sheet:true,modal:true,rule_filter:true,server_history_filter:true,all_history_pagination:true,read_error_preserves_rows:true,escape_discard_focus:true,single_timer:true,inline_validation:true,layouts:layouts.length,fixture_writes:writes.length,real_writes:0},null,2)+'\n');

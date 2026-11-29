@@ -2,7 +2,7 @@
 
 Credential Ops 是官方 CLIProxyAPI 的独立原生插件，通过公开 SDK 提供账号登录、凭证管理、智商测试与定时质量运维。[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) · [English](README.md) · [版本下载](https://github.com/Cengyj/cpa-credential-ops/releases)
 
-当前源码：**插件 0.35.0 / UI 15.0.0 / Go＋Sobek 2.3.0**。
+当前源码：**插件 0.35.0 / UI 15.2.0 / Go＋Sobek 2.3.0**。
 
 ## 统一命名
 

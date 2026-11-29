@@ -28,7 +28,6 @@ import {
   ruleModelShortcuts,
   splitRuleModels,
   safePreview,
-  previewSource,
   isPartialAnswer,
   targetID,
   providerTargetName,
@@ -411,9 +410,13 @@ function renderConnection() {
   const retryLabel = backend?.code === 'connection_invalidation_save_failed' ? '下次保存失效标记' : '后台下次核验时间';
   const retry = Number.isFinite(retryAt) ? `${retryLabel} ${new Date(retryAt).toLocaleTimeString('zh-CN', { hour12: false })}。` : '';
   $('connection-status').textContent = [browser, backend && label + source + diagnostic + '。', retry, pageAccess?.readError, statusError].filter(Boolean).join(' ');
+  const resuming = document.body.hasAttribute('data-resuming');
+  const checkingKey = !state.connected && !!pageAccess?.reading;
+  $('login-connect').textContent = checkingKey && !resuming ? '连接中' : '未连接';
+  $('connection-open').setAttribute('aria-busy', String(resuming || checkingKey));
   const verifiedStatus = !pageAccess?.readError && !backendWritePending && backend?.state === 'ready' ? '已连接' : label;
   $('connection-state').textContent = state.connected ? verifiedStatus : '未连接';
-  $('connection-state').parentElement.dataset.backend = pageAccess?.readError ? 'stale' : backend?.state || '';
+  $('connection-top').dataset.backend = backendWritePending ? 'checking' : pageAccess?.readError ? 'stale' : backend?.state || '';
   $('disconnect').hidden = !pageAccess;
   $('connection-submit').textContent = state.connected ? (backend?.configured ? '更新后台密钥' : '保存后台连接') : '连接';
   $('connection-clear').hidden = !state.connected || !backend || (backend.state === 'unconfigured' && !backend.can_migrate);
@@ -530,6 +533,7 @@ async function readConnection(access) {
       }
     }
   })();
+  if (!state.connected) renderConnection();
   return access.reading;
 }
 
@@ -544,6 +548,7 @@ function connectManagement(key, { restoring = false } = {}) {
   statusNextRead = 0;
   statusError = '';
   document.body.toggleAttribute('data-resuming', restoring);
+  if (restoring) renderConnection();
   return restoring ? admitWorkspace(pageAccess) : readConnection(pageAccess);
 }
 
@@ -3319,6 +3324,11 @@ async function dispatchClick(event) {
     return;
   }
   const retainedSample = index => sourceRun.samples[Number(index) - (sourceRun.pruned_samples || 0)];
+  if (button.hasAttribute('data-replay-sample') || button.id === 'preview-replay') {
+    const frame = button.id === 'preview-replay' ? $('safe-preview') : button.closest('.sample').querySelector('[data-inline-preview]');
+    if (frame?.srcdoc) frame.srcdoc = frame.srcdoc;
+    return;
+  }
   if (button.dataset.copySample != null) {
     await navigator.clipboard.writeText(retainedSample(button.dataset.copySample).output);
     localFeedback(button, '已复制原文');
@@ -3342,7 +3352,12 @@ async function dispatchClick(event) {
     context.hidden = !reading && !partial;
     context.textContent = [...(reading ? [ordinal, sample.model || sample.request_model] : []), partial ? '当前为已接收的部分内容，作品可能不完整。' : ''].filter(Boolean).join(' · ');
     if (preview) {
-      const documentHTML = safePreview(previewSource(sample.output || '')?.source || sample.output || '');
+      const features = {};
+      const documentHTML = safePreview(sample.output || '', features);
+      $('preview-replay').hidden = !features.animated;
+      $('preview-note').textContent = features.hasScript
+        ? '作品含 JavaScript。预览可播放 CSS 和 SVG 动画，依赖脚本的部分请查看原文。'
+        : '作品在隔离窗口中显示，可滚动查看。';
       dialog.showModal();
       $('safe-preview').srcdoc = documentHTML;
     } else {

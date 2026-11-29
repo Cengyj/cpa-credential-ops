@@ -59,7 +59,10 @@ async function run() {
     const hidden=id=>get(id).waitFor({state:'hidden'});
     await page.goto(origin+'/management.html#/auth-files');
     await page.evaluate(([p,k])=>localStorage.setItem('credential-ops:management-key:'+p,k),[prefix,info.management_key]);
-    await page.goto(origin+'/#login'); await click('account-import-empty');
+    await page.goto(origin+'/#login');
+    await get('account-empty').waitFor();
+    assert.doesNotMatch(await get('account-empty').innerText(), /导入|邮箱----密码/);
+    await click('account-import-open');
     assert(await get('account-import-submit').isDisabled());
     await click('account-import-close'); await hidden('account-import-dialog');
     await click('account-import-open');

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>鹈鹕骑自行车 · 离线合成样例</title>
+<style>
+  * { box-sizing: border-box }
+  body { display: grid; align-content: center; min-height: 100vh; margin: 0; background: #f1f6ee; color: #435951; font: 12px/1.4 system-ui, sans-serif }
+  figure { width: min(100%, 900px); margin: 0 auto }
+  svg { display: block; width: 100%; height: auto }
+  figcaption { padding: 8px 12px; text-align: right }
+  .spokes, .crank { animation: spin 1.6s linear infinite; transform-origin: 0 0 }
+  .spokes { animation-duration: 2s }
+  .cloud { animation: breeze 7s ease-in-out infinite alternate }
+  .rider { animation: bob .8s ease-in-out infinite }
+  .scarf { animation: flutter .8s ease-in-out infinite alternate; transform-origin: 295px 146px }
+  .road { animation: ride 1s linear infinite }
+  .leg { stroke: #eda54c; stroke-width: 8; fill: none; stroke-linecap: round; stroke-linejoin: round }
+  .rear-leg { stroke: #b27042; animation: rear-step 1.6s linear infinite }
+  .front-leg { animation: front-step 1.6s linear infinite }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes breeze { to { transform: translateX(-12px) } }
+  @keyframes bob { 50% { transform: translateY(-3px) } }
+  @keyframes flutter { to { transform: rotate(5deg) } }
+  @keyframes ride { to { stroke-dashoffset: 34 } }
+  @keyframes front-step {
+    0%, 100% { d: path("M302 201 Q302 228 317 242 L353 275 l11 -2") }
+    25% { d: path("M302 201 Q299 234 301 251 L328 300 l11 -2") }
+    50% { d: path("M302 201 Q290 230 283 245 L303 275 l11 -2") }
+    75% { d: path("M302 201 Q296 224 307 226 L328 250 l11 -2") }
+  }
+  @keyframes rear-step {
+    0%, 100% { d: path("M295 202 Q287 230 279 245 L303 275 l-10 -2") }
+    25% { d: path("M295 202 Q293 226 304 225 L328 250 l-10 -2") }
+    50% { d: path("M295 202 Q298 230 315 242 L353 275 l-10 -2") }
+    75% { d: path("M295 202 Q293 233 297 252 L328 300 l-10 -2") }
+  }
+  @media (prefers-reduced-motion: reduce) { .spokes, .crank, .leg, .cloud, .rider, .scarf, .road { animation: none } }
+</style>
+</head>
+<body>
+<figure>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="art-title art-description">
+  <title id="art-title">海边骑车的白鹈鹕</title>
+  <desc id="art-description">一只系着红围巾的白鹈鹕向右骑行，双脚轮流踩踏，两只车轮持续滚动。远处是海面和灯塔。</desc>
+  <defs>
+    <g id="wheel-spokes" fill="none" stroke="#879e99" stroke-width="1.7">
+      <path d="M0-43V43 M-43 0H43 M-30-30L30 30 M-30 30L30-30 M-16-40L16 40 M-40-16L40 16 M-40 16L40-16 M-16 40L16-40"/>
+      <path d="M9-46a47 47 0 0 1 12 4" stroke="#e89245" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="640" height="360" fill="#dbebdf"/>
+  <circle cx="489" cy="82" r="43" fill="#f8c885"/>
+  <g class="cloud" fill="#f6f7e8">
+    <path d="M44 79q5-12 21-10 6-19 28-16 14 1 18 15 15-1 22 11Z M516 115q4-10 18-8 7-17 24-14 11 2 16 13 12-1 18 9Z"/>
+  </g>
+  <g fill="none" stroke="#77938a" stroke-width="2" stroke-linecap="round">
+    <path d="M112 114q5-4 10 2 5-6 11-5 M145 96q4-2 7 2 3-5 8-4"/>
+  </g>
+  <path d="M0 192q59-27 107-16 44 10 99-1 62-16 147 1 78 18 157-3 62-18 130-6v56H0Z" fill="#b0cbbb"/>
+  <path d="M0 205q72-13 155-1 96 13 193-2 117-22 207-6 42 8 85 1v69H0Z" fill="#8fbab0"/>
+  <g stroke="#deece0" stroke-width="2" stroke-linecap="round" fill="none">
+    <path d="M0 225h71m13 0h22m67 5h89m229-17h61m7 0h15m-466 25h50m358-6h98"/>
+  </g>
+  <path d="M529 198q17-9 32-21 31 9 79-18v42Z" fill="#739785"/>
+  <g stroke="#597c6e" stroke-width="1.7" stroke-linejoin="round">
+    <path d="m562 182 3-44h8l4 44Z" fill="#fcf3d8"/>
+    <path d="m564 154 9-3 1 9-11 4Z" fill="#c97956" stroke="none"/>
+    <path d="M564 139v-7h10v7Zm-2-8 7-6 7 6Z" fill="#6c8d80"/>
+  </g>
+  <path d="M0 265q68-23 137 0 54 17 125 5 60-12 134-5 122 15 244-7v46H0Z" fill="#a8bc85"/>
+  <path d="M0 279q95-11 174 6 74 13 176 0 143-16 290-6v81H0Z" fill="#e0c79e"/>
+  <path d="M0 300q157-6 278 0 135 4 362-3v63H0Z" fill="#eedbb7"/>
+  <path class="road" d="M-42 333h724" stroke="#b49773" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="10 24" fill="none"/>
+  <ellipse cx="335" cy="326" rx="150" ry="7" fill="#a98f70" opacity=".34"/>
+  <g transform="translate(227 276)">
+    <circle r="48" fill="none" stroke="#294445" stroke-width="8"/>
+    <circle r="43.5" fill="none" stroke="#fcf0cb" stroke-width="2"/>
+    <g class="spokes"><use href="#wheel-spokes"/></g><circle r="5" fill="#294445"/>
+  </g>
+  <g transform="translate(430 276)">
+    <circle r="48" fill="none" stroke="#294445" stroke-width="8"/>
+    <circle r="43.5" fill="none" stroke="#fcf0cb" stroke-width="2"/>
+    <g class="spokes"><use href="#wheel-spokes"/></g><circle r="5" fill="#294445"/>
+  </g>
+  <path class="leg rear-leg" d="M295 202 Q287 230 279 245 L303 275 l-10 -2"/>
+  <g stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path d="M227 276 278 212 328 275 227 276m51-64 122 3-72 60m72-60 30 61" stroke="#36766b" stroke-width="8"/>
+    <path d="m280 214 116 3m-161 53 42-52" stroke="#9ac2a2" stroke-width="2"/>
+    <path d="m400 215-7-28 16-8h16m-147 33-7-16" stroke="#334d46" stroke-width="5"/>
+    <path d="M258 196q8-5 18-2l11 1m128-16h12" stroke="#8e6147" stroke-width="8"/>
+    <path d="m227 271 99-11c22 0 21 28-1 29l-98-8q-9-5 0-10Z" stroke="#59675c" stroke-width="2.5"/>
+  </g>
+  <g class="rider">
+    <path d="m223 167-34-16q13 20 47 34l11-14Z" fill="#728e82" stroke="#536d63" stroke-width="2"/>
+    <path d="M215 160q14-23 44-20 31-1 51 17 8-9 8-32-2-26 14-46 13-16 32-10 20 7 20 21 0 18-22 30-10 9-9 31 5 42-27 55-33 16-66-2-28-15-45-44Z" fill="#fff6dc" stroke="#526e63" stroke-width="2.6" stroke-linejoin="round"/>
+    <path d="M211 158q36-15 71 10 21 15 35 16-16 14-47 5-29-9-59-31Z" fill="#aabeb0" stroke="#728d80" stroke-width="1.6"/>
+    <path d="M222 158q24 0 47 12m-28-8q19 6 35 16m-24-6 22 10" fill="none" stroke="#e4e8d3" stroke-width="2" stroke-linecap="round"/>
+    <path class="scarf" d="m326 142-28 4-24-7-13 4 14 4-6 10 26-3 32-8Z" fill="#b9513c"/>
+    <path d="m320 136 35 3-1 9-35-4Z" fill="#c76445" stroke="#934e39" stroke-width="1.6"/>
+    <path d="M331 84q4-15 21-15m-8-1 4-8m2 9 9-9" fill="none" stroke="#7b9081" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M363 99q23 3 47 10l71 13q-8 6-19 7-27 11-63 10-22-1-33-15-7-10-3-25Z" fill="#ec9763" stroke="#9a6650" stroke-width="2"/>
+    <path d="M367 96q21 3 46 10l70 14q5 1 2 5l-5 6-1-7q-75-6-113-16Z" fill="#f3c36b" stroke="#9a7650" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M372 110q20 10 56 14m-43-11q18 6 37 8" fill="none" stroke="#f9c381" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="357" cy="91" r="5.5" fill="#ecb66d"/><circle cx="358" cy="91" r="3.1" fill="#213b39"/><circle cx="359" cy="90" r="1" fill="white"/>
+    <path d="M313 159q21 10 41 17t45 1q8-3 15 0-8 9-23 11-22 3-54-6" fill="#e4e6ce" stroke="#82978a" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+  <path class="leg front-leg" d="M302 201 Q302 228 317 242 L353 275 l11 -2"/>
+  <g transform="translate(328 275)">
+    <circle r="12" fill="#e8d6ab" stroke="#485d54" stroke-width="3"/>
+    <g class="crank"><path d="M-25 0h50" fill="none" stroke="#52645a" stroke-width="4" stroke-linecap="round"/><circle cx="25" r="3.6" fill="#3d514a"/><circle cx="-25" r="3.6" fill="#3d514a"/></g>
+    <circle r="4" fill="#698775"/>
+  </g>
+</svg>
+<figcaption>离线合成样例 · 没有执行真实模型请求</figcaption>
+</figure>
+</body>
+</html>

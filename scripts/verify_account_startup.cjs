@@ -47,11 +47,12 @@ async function checkWaiting(view, restoring = false) {
   assert(await view.locator('#account-import-open').isDisabled());
   if (restoring) {
     assert(await view.getByRole('button', { name: /^(管理连接|已连接)$/ }).isVisible());
-    assert(await view.locator('#account-import-empty').isHidden(), 'The empty directory invitation needs a confirmed empty account list');
+    assert(await view.locator('#account-empty').isHidden(), 'Restoring access waits for the account directory before showing its empty state');
   } else {
     await checkGuestHeader(view);
-    assert(await view.locator('#account-empty').isVisible());
-    assert(await view.locator('#account-import-empty').isDisabled());
+    const empty = view.locator('#account-empty');
+    assert(await empty.isVisible());
+    assert(await empty.locator('a[href="#manual"]').isVisible(), 'The guest guide can open manual testing');
   }
   assert.doesNotMatch(await view.locator('#login-view-accounts').innerText(), /0\s*个账号|全部状态\s*·\s*0/);
   assert.equal(await view.locator('[data-account-row]').count(), 0);
@@ -537,7 +538,9 @@ async function main() {
       await checkWaiting(view, true);
       await emptyAccountLayout(view, '管理连接');
       release();
-      await view.locator('#account-import-empty:enabled').waitFor();
+      await view.locator('#login-workbench[data-accounts-loaded] #account-empty').waitFor();
+      assert(await view.locator('#account-empty a[href="#manual"]').isVisible());
+      assert(await view.locator('#account-import-open').isEnabled());
       assert.equal(await view.locator('#account-status-filter option:checked').textContent(), '全部状态 · 0');
       assert.equal(reads.filter(path => path === '/login/accounts').length, 1);
       assert.equal(reads.filter(path => path === '/settings').length, 0);
@@ -546,6 +549,51 @@ async function main() {
       reducedMotion: 'no-preference',
       responses: { '/login/accounts': { items: [] }, '/login/jobs': { items: [] } },
     });
+
+    for (const embedded of [false, true]) {
+      await scenario(`connection header stays in place in ${embedded ? 'CPA iframe' : 'standalone page'}`, async (page, hold) => {
+        await page.goto(embedded ? origin + hostPage : origin);
+        const view = embedded ? page.frameLocator('#fixture-plugin') : page;
+        const pill = view.locator('.header-actions .connection-button:visible');
+        async function positions(label) {
+          assert.equal(await pill.innerText(), label);
+          const boxes = [];
+          for (const width of [390, 768, 1280]) {
+            await page.setViewportSize({ width, height: 800 });
+            boxes.push(await pill.evaluate(button => {
+              const rect = button.getBoundingClientRect();
+              const dot = button.querySelector('.connection-dot').getBoundingClientRect();
+              const text = [...button.children].find(node => !node.classList.contains('connection-dot') && node.getClientRects().length);
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              const label = range.getBoundingClientRect();
+              if (label.left < rect.left || label.right > rect.right || label.top < rect.top || label.bottom > rect.bottom) {
+                throw Error('The full status must fit in the connection button');
+              }
+              return [rect.x, rect.y, rect.width, rect.height, dot.x, dot.y];
+            }));
+          }
+          return boxes;
+        }
+        const guest = await positions('未连接');
+        const release = hold('/connection');
+        try {
+          await pill.click();
+          await view.locator('#management-key').fill(key);
+          await view.locator('#connection-submit').click();
+          await view.locator('#connection-open[aria-busy=true]').waitFor();
+          assert.deepEqual(await positions('连接中'), guest);
+        } finally { release(); }
+        await view.getByRole('button', { name: '已连接', exact: true }).waitFor();
+        assert.deepEqual(await positions('已连接'), guest);
+        await pill.click();
+        await view.locator('#connection-state').filter({ hasText: '后台管理授权需要更新' }).waitFor();
+        assert.deepEqual(await positions('后台管理授权需要更新'), guest);
+      }, { failures: { 'GET /connection': [
+        { json: { state: 'ready', revision: 1, configured: true } },
+        { json: { state: 'invalid', revision: 1, configured: true } },
+      ] } });
+    }
 
     for (const expired of [false, true]) {
       await scenario(expired ? 'expired key and manual reconnect' : 'first visit and manual connect', async (page, hold, reads, writes) => {
@@ -707,7 +755,7 @@ async function main() {
       assert.equal(reads.filter(path => path === '/settings').length, 0);
       assert.equal(await page.evaluate(name => localStorage.getItem(name), storedKey), key);
       await frame.locator('#account-list-summary').filter({ hasText: '账号列表读取失败' }).waitFor();
-      assert(await frame.locator('#account-import-empty').isHidden(), 'A failed list read cannot confirm there are no accounts');
+      assert(await frame.locator('#account-empty').isHidden(), 'A failed list read cannot confirm there are no accounts');
       await frame.locator('#refresh').click();
       await frame.locator(accountRow).waitFor();
       return { primaryError: 503, settingsFallbackReads: 0, manualRefreshRecoveredAccounts: true };

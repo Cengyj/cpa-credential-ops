@@ -13,6 +13,23 @@ const sourceHashes = async () => Object.fromEntries(await Promise.all(require('.
 const partialHTML = '<!doctype html><html><body><svg viewBox="0 0 240 160"><circle cx="120" cy="80" r="50" fill="#22604a"/></svg><!--' + 'Synthetic partial HTML. '.repeat(90);
 const completeHTML = partialHTML + '--></body></html>';
 const svgAnswer = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160"><rect id="svg-only-art" x="30" y="20" width="180" height="120" fill="#22604a"/></svg>';
+const pedalFragment = [
+  '```html',
+  '<main id="pedal-art">',
+  '<style>@keyframes pedal-stroke{from{transform:translateX(0)}to{transform:translateX(40px)}}',
+  '#pedal{animation:pedal-stroke 2s linear infinite}</style>',
+  '<svg viewBox="0 0 120 80" xmlns="http://www.w3.org/2000/svg">',
+  '<rect id="pedal" x="20" y="30" width="24" height="6" fill="teal"/></svg>',
+  '</main>',
+  '```',
+].join('\n');
+const wheelSVG = `<svg viewBox="0 0 120 80" xmlns="http://www.w3.org/2000/svg">
+<path id="ground" d="M8 70L112 70" stroke="teal"/>
+<g id="wheel" fill="none" stroke="teal"><circle cx="60" cy="40" r="24"/>
+<path d="M60 40L84 40" stroke-width="4"/></g>
+<animateTransform href="#wheel" attributeName="transform" type="rotate"
+  from="0 60 40" to="360 60 40" dur="2s" repeatCount="indefinite"/>
+</svg>`;
 const wideHTML = `<!doctype html><html><head><style>
 html,body{margin:0;height:100%;overflow:hidden}body{font-family:system-ui}
 .artwork-grid{position:relative;display:grid;grid-template-columns:1000px 1200px;width:2200px;min-height:2600px;background:linear-gradient(#e2f3eb,#a1cfc0)}
@@ -35,6 +52,65 @@ async function frameFor(locator) {
   await locator.evaluate(node => { if (!node.getAttribute('srcdoc')) throw new Error('Preview was not hydrated'); });
   const frame = await (await locator.elementHandle()).contentFrame();
   assert(frame); await frame.locator('body').waitFor(); return frame;
+}
+async function checkPedalMotion(frame) {
+  await frame.locator('#pedal').waitFor();
+  assert.equal(await frame.locator('#pedal-art').count(), 1, 'Keep the HTML enclosing the animated SVG');
+  const positions = await frame.locator('#pedal').evaluate(pedal => {
+    const animation = pedal.getAnimations()[0];
+    if (!animation) throw new Error('The pedal lost its CSS animation');
+    const x = () => new DOMMatrixReadOnly(getComputedStyle(pedal).transform).e;
+    animation.pause();
+    animation.currentTime = 0;
+    const start = x();
+    animation.currentTime = 1000;
+    const halfway = x();
+    animation.play();
+    return [start, halfway];
+  });
+  assert(Math.abs(positions[0]) < 1 && Math.abs(positions[1] - 20) < 1, `CSS pedal positions: ${positions}`);
+  return positions;
+}
+async function checkWheelMotion(frame) {
+  const wheel = frame.locator('#wheel');
+  await wheel.waitFor();
+  assert.equal(await frame.locator('animateTransform').getAttribute('href'), '#wheel');
+  const { angles, groundAngle } = await wheel.evaluate(node => {
+    const svg = node.ownerSVGElement;
+    const angle = shape => {
+      const matrix = shape.getCTM();
+      return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+    };
+    svg.pauseAnimations();
+    svg.setCurrentTime(0);
+    const start = angle(node);
+    svg.setCurrentTime(.5);
+    const quarter = angle(node);
+    const groundAngle = angle(svg.querySelector('#ground'));
+    svg.setCurrentTime(0);
+    svg.unpauseAnimations();
+    return { angles: [start, quarter], groundAngle };
+  });
+  assert(Math.abs(angles[0]) < 1 && Math.abs(angles[1] - 90) < 1, `SMIL wheel angles: ${angles}`);
+  assert(Math.abs(groundAngle) < 1, 'The wheel turn must not rotate its SVG viewport');
+  return angles;
+}
+async function checkWheelPlayback(frame) {
+  const samples = [];
+  const wheel = frame.locator('#wheel');
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const state = await wheel.evaluate(node => {
+      const matrix = node.getCTM(), svg = node.ownerSVGElement;
+      return { angle: Math.atan2(matrix.b, matrix.a) * 180 / Math.PI, time: svg.getCurrentTime(), paused: svg.animationsPaused() };
+    });
+    if (!state.paused && state.time < 5) {
+      samples.push(state);
+      if (samples.length > 1 && Math.abs(samples[0].angle - state.angle) > 8) return samples;
+    }
+    // Opaque sandboxed frames do not run page-owned timer or rAF callbacks.
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail('Expected the replayed wheel to advance on its own: ' + JSON.stringify(samples));
 }
 const geometry = frame => frame.evaluate(() => {
   const node = document.scrollingElement;
@@ -145,6 +221,11 @@ async function main() {
     results.push({ id: 'refresh-and-poll-retain-document-scroll-and-source' });
     publish([sample(svgAnswer)]); await refresh(); frame = await frameFor(inline(0)); await frame.locator('#svg-only-art').waitFor();
     assert.equal(await frame.evaluate(() => window.__fixtureDocumentMarker), undefined); assert.equal(await frame.locator('.artwork-grid').count(), 0); assert.equal(await card(0).locator('.answer-text').textContent(), svgAnswer);
+    assert.equal(await card(0).locator('[data-replay-sample]').isVisible(), false);
+    await card(0).locator('[data-preview-sample]').click();
+    await page.locator('#preview-dialog[open]').waitFor();
+    assert.equal(await page.locator('#preview-replay').isVisible(), false, 'Static drawings have no replay action');
+    await page.locator('[data-close=preview-dialog]').click();
     const fenced = '```html\n' + completeHTML + '\n```'; publish([sample(fenced)]); await refresh(); frame = await frameFor(inline(0)); await frame.locator('svg circle').waitFor(); assert.equal(await card(0).locator('.answer-text').textContent(), fenced);
 
     const cases = [
@@ -188,6 +269,61 @@ async function main() {
     assert.equal(await card(0).locator('.answer-text').textContent(), completeHTML); assert.equal(await card(1).locator('.answer-text').textContent(), 'Plain second sample');
     assert.equal(posts.length, 1); results.push({ id: 'page-reload-restores-history-without-new-model-request' });
 
+    publish([sample(pedalFragment), sample(wheelSVG, { index: 1 }), sample(svgAnswer, { index: 2 })]);
+    await refresh();
+    const pedalFrame = await frameFor(inline(0)), wheelPreview = await frameFor(inline(1));
+    const pedalPositions = await checkPedalMotion(pedalFrame);
+    const wheelAngles = await checkWheelMotion(wheelPreview);
+    const replayPedal = card(0).locator('[data-replay-sample="0"]');
+    const replayWheel = card(1).locator('[data-replay-sample="1"]');
+    assert(await replayPedal.isVisible() && await replayWheel.isVisible(), 'Both declarative artworks can be replayed');
+    assert.equal(await card(2).locator('[data-replay-sample]').isVisible(), false);
+    await wheelPreview.locator('svg').evaluate(svg => { svg.pauseAnimations(); svg.setCurrentTime(60); });
+    await pedalFrame.locator('#pedal').evaluate(node => {
+      const animation = node.getAnimations()[0];
+      animation.pause();
+      animation.currentTime = 60000;
+    });
+    await replayPedal.click();
+    const replayedPedal = await frameFor(inline(0));
+    await replayedPedal.waitForFunction(() => {
+      const animation = document.querySelector('#pedal')?.getAnimations()[0];
+      return animation?.playState === 'running' && animation.currentTime < 5000;
+    });
+    assert.equal(await wheelPreview.locator('svg').evaluate(svg => svg.animationsPaused() && svg.getCurrentTime()), 60,
+      'Replaying the first sample must preserve the second sample’s playback position');
+    await replayWheel.click();
+    await inline(1).scrollIntoViewIfNeeded();
+    const replayedWheel = await frameFor(inline(1));
+    const inlinePlayback = await checkWheelPlayback(replayedWheel);
+    await card(0).locator('[data-source-sample] > summary').click();
+    assert.equal(await card(0).locator('.answer-text').innerText(), pedalFragment);
+    await card(0).locator('[data-copy-sample]').click();
+    assert.equal(await page.evaluate(() => window.__fixtureClipboard), pedalFragment);
+
+    await replayedWheel.locator('svg').evaluate(svg => { svg.pauseAnimations(); svg.setCurrentTime(40); });
+    await card(1).locator('[data-preview-sample]').click();
+    const modalWheel = await frameFor(page.locator('#safe-preview'));
+    await checkWheelMotion(modalWheel);
+    await modalWheel.locator('svg').evaluate(svg => { svg.pauseAnimations(); svg.setCurrentTime(60); });
+    await page.locator('#preview-replay').click();
+    const replayedModal = await frameFor(page.locator('#safe-preview'));
+    const enlargedPlayback = await checkWheelPlayback(replayedModal);
+    assert.equal(await replayedModal.locator('#pedal').count(), 0);
+    await page.locator('[data-close=preview-dialog]').click();
+    assert.equal(await replayedWheel.locator('svg').evaluate(svg => svg.animationsPaused() && svg.getCurrentTime()), 40,
+      'Replaying the enlarged view must preserve playback in its card');
+    await showHistory();
+    await page.locator(`[data-run="${historical.id}"]`).click();
+    await (await frameFor(inline(0))).locator('#other-history-art').waitFor();
+    await showHistory();
+    await page.locator(`[data-run="${originalID}"]`).click();
+    await checkPedalMotion(await frameFor(inline(0)));
+    await checkWheelMotion(await frameFor(inline(1)));
+    assert.equal(await card(1).locator('.answer-text').textContent(), wheelSVG);
+    assert.equal(posts.length, 1, 'Navigation and replay must use the saved answers');
+    results.push({ id: 'css-and-smil-motion-replay-and-history', pedalPositions, wheelAngles, inlinePlayback, enlargedPlayback });
+
     run.config.samples = 1; publish([sample(wideHTML)]); await refresh(); await page.setViewportSize({ width: 390, height: 844 }); frame = await frameFor(inline(0));
     const mobileScroll = await wheelToEnd(page, inline(0), frame); assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)); await capture('inline-mobile-bottom-right');
     await card(0).locator('[data-preview-sample]').click(); await page.locator('#preview-dialog[open]').waitFor(); enlarged = await frameFor(page.locator('#safe-preview'));
@@ -219,7 +355,7 @@ async function main() {
     assert.equal(await card(0).locator('[data-inline-preview]').count(), 0); assert.match(await card(0).innerText(), /1 MiB|预览.*上限/); assert.equal(await card(0).locator('.answer-text').textContent(), oversized); results.push({ id: 'oversized-preview-falls-back-with-exact-source' });
     assert.equal(posts.length, 1); assert.deepEqual(errors, []); assert.deepEqual(await sourceHashes(), initialSourceHashes, 'UI assets changed during verification');
     if (out) await fs.writeFile(path.join(out, 'manual-html.json'), JSON.stringify({ sourceHashes: initialSourceHashes, request: posts[0], results, detailReads, modelCalls: 0, credentialWrites: 0 }, null, 2) + '\n');
-    console.log('Manual inline HTML/SVG, real wheel scrolling, mobile/modal, source, retention, partial states and network isolation passed.');
+    console.log('Manual HTML/SVG motion and replay, scrolling, modal, history, original answers, partial states and network isolation passed.');
   } finally { await browser?.close(); fixture.kill(); await exit; }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

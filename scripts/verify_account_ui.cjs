@@ -185,11 +185,11 @@ const server = http.createServer(async (req,res) => {
   await page.keyboard.press('Escape');await page.locator('#account-import-dialog').waitFor({state:'hidden'});
   assert.equal(await page.locator('#account-import-text').inputValue(),'');
   assert.equal(await page.locator('#account-import-open').evaluate(n=>document.activeElement===n),true);
-  await page.locator('#account-import-empty').click();
+  await page.locator('#account-import-open').click();
   await page.locator('#account-import-text').fill('discard@example.test----discard-password----JBSWY3DPEHPK3PXP');
   await page.locator('#account-import-cancel').click();
   assert.equal(await page.locator('#account-import-text').inputValue(),'');
-  assert.equal(await page.locator('#account-import-empty').evaluate(n=>document.activeElement===n),true);
+  assert.equal(await page.locator('#account-import-open').evaluate(n=>document.activeElement===n),true);
   await page.locator('#account-import-open').click();
   // Chrome may move focus to browser chrome (reported as body), but never to the inert page.
   for(let i=0;i<7;i++) { await page.keyboard.press('Tab');assert(await page.locator('#account-import-dialog').evaluate(n=>n.contains(document.activeElement)||document.activeElement===document.body),'Native modal excludes background controls from forward focus'); }
@@ -825,7 +825,7 @@ const server = http.createServer(async (req,res) => {
       await capture(`accounts-${theme}-${viewport.width}`);
       await assertViewportAction('#account-import-open');await page.locator('#account-list .account-row:first-child [data-account-action=start]').scrollIntoViewIfNeeded();await assertViewportAction('#account-list .account-row:first-child [data-account-action=start]');
       accounts.splice(0,accounts.length);await refresh();await page.locator('#account-empty').waitFor();
-      await capture(`empty-${theme}-${viewport.width}`);await assertViewportAction('#account-import-empty');
+      await capture(`empty-${theme}-${viewport.width}`);await assertViewportAction('#account-empty a[href="#manual"]');
     }
   }
   accounts.splice(0,accounts.length,...denseAccounts);await refresh();await page.locator('#theme-toggle').selectOption('light');

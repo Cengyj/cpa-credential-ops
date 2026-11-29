@@ -14,11 +14,13 @@
 <header class="app-header">
   <div class="page-heading"><h1 id="page-crumb">账号管理</h1><p id="page-description"><!--{{block "account-description" .}}-->管理 OpenAI 账号、授权与登录状态。<!--{{end}}--></p></div>
   <div class="header-actions">
-    <div class="data-freshness">
-      <span id="data-state" class="stale">管理接口未连接</span>
-      <button class="text-button small" id="refresh" aria-label="刷新数据" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 8a6.3 6.3 0 1 0 .1 4M16 3v5h-5"/></svg><span>刷新</span></button>
+    <div class="header-tools">
+      <div class="data-freshness">
+        <span id="data-state" class="stale">管理接口未连接</span>
+        <button class="text-button small" id="refresh" aria-label="刷新数据" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 8a6.3 6.3 0 1 0 .1 4M16 3v5h-5"/></svg><span>刷新</span></button>
+      </div>
+      <select id="theme-toggle" aria-label="界面主题"><option value="light">浅色</option><option value="white">纯白</option><option value="dark">暗色</option></select>
     </div>
-    <select id="theme-toggle" aria-label="界面主题"><option value="light">浅色</option><option value="white">纯白</option><option value="dark">暗色</option></select>
     <button id="connection-open" class="connection-button" title="输入管理密钥" aria-haspopup="dialog" aria-controls="connection-dialog">
       <span class="connection-dot" aria-hidden="true"></span><span id="login-connect">未连接</span><span class="connection-pending-label">管理连接</span>
     </button>
@@ -337,7 +339,17 @@
             <div id="account-command-note" class="field-note" role="status" hidden></div>
             <p id="account-list-summary" class="field-note" role="status" hidden></p>
             <div id="account-table-wrap" class="table-scroll account-table-wrap hidden"><table class="account-table" aria-label="OpenAI 账号"><thead><tr><th scope="col">账号</th><th scope="col">CPA 状态</th><th scope="col">最近操作</th><th scope="col" class="account-actions-heading">操作</th></tr></thead><tbody id="account-list"></tbody></table></div>
-            <div id="account-empty" class="account-empty"><div class="account-empty-symbol" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="7" y="10" width="34" height="28" rx="4"/><circle cx="18" cy="21" r="4"/><path d="M11 32c1-6 13-6 14 0M29 19h7M29 25h7M29 31h4"/></svg></div><div><h3>尚未添加登录账号</h3><p>这里保存需要登录或重新授权的账号资料。CPA 已有凭证和供应商可直接用于模型测试。</p><a class="button-link primary" href="#manual">测试 CPA 现有凭证</a><div class="account-format"><span>每行一个账号</span><code>邮箱----密码----2FA</code></div><button id="account-import-empty" type="button" class="subtle" disabled>开始导入</button><p class="field-note">仅在需要账号登录管理时导入；导入只保存资料，不会自动登录。</p></div></div>
+            <section id="account-empty" class="account-empty-guide" aria-labelledby="account-empty-title">
+              <div class="account-directory-art" aria-hidden="true">
+                <div class="account-illustration-card">
+                  <svg class="login-control-icon" viewBox="0 0 24 24"><circle cx="12" cy="9" r="3.5"/><path d="M5.5 19a6.5 6.5 0 0 1 13 0"/></svg>
+                  <i></i><i></i><i></i>
+                </div>
+              </div>
+              <h3 id="account-empty-title"><span class="account-guest-copy">连接 CPA，查看登录账号</span><span class="account-loaded-copy">尚未添加登录账号</span></h3>
+              <p>CPA 已有凭证和供应商可直接用于模型测试。</p>
+              <a class="button-link primary" href="#manual">测试 CPA 现有凭证<svg class="login-control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5"/></svg></a>
+            </section>
             <div id="account-no-results" class="account-empty account-no-results" hidden><div><h3>没有匹配的账号</h3><p>试试其他邮箱或备注，或清除当前筛选。</p><button id="account-clear-filter" type="button" class="subtle">清除筛选</button></div></div>
             <div class="account-pagination" hidden><div class="account-page-summary"><span id="account-page-label" class="field-note"></span><span id="account-filter-count" class="field-note"></span></div><div class="button-row"><button id="account-page-prev" type="button" class="text-button small" disabled>上一页</button><button id="account-page-next" type="button" class="text-button small" disabled>下一页</button></div></div>
           </div>
@@ -627,9 +639,9 @@
 <dialog aria-labelledby="preview-title" id="preview-dialog" class="preview-dialog">
       <div class="dialog-heading">
         <div><h2 id="preview-title">隔离预览</h2><p class="answer-dialog-context" id="preview-context" hidden></p></div>
-        <button class="icon-button" data-close="preview-dialog" aria-label="关闭">关闭</button>
+        <div class="button-row"><button id="preview-replay" type="button" class="text-button small" hidden>重播动画</button><button class="icon-button" data-close="preview-dialog" aria-label="关闭">关闭</button></div>
       </div>
-      <p>脚本禁用、外部网络阻止、表单与弹窗禁用。CSS / SVG 动画仍可展示。</p>
+      <p id="preview-note">作品在隔离窗口中显示，可滚动查看。</p>
       <iframe
         id="safe-preview"
         tabindex="0"
@@ -638,5 +650,5 @@
         referrerpolicy="no-referrer"
       ></iframe>
     </dialog>
-<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.0.0"}</script>
+<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.0"}</script>
 </body></html>

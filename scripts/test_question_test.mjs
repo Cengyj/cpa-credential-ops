@@ -201,6 +201,24 @@ for (const value of [standaloneSVG, '```svg\n' + standaloneSVG + '\n```', '<?xml
   assert.deepEqual(previewSource(value), { kind: 'svg', source: standaloneSVG });
 }
 assert.deepEqual(previewSource('<style>circle{fill:red}</style>' + standaloneSVG), { kind: 'html', source: '<style>circle{fill:red}</style>' + standaloneSVG });
+const svgWithStyles = standaloneSVG + '\n<style>@keyframes pulse{to{opacity:.5}}</style>\n<style>circle{animation:pulse 1s infinite alternate}</style>';
+assert.deepEqual(previewSource(svgWithStyles + '\nEnd of answer.'), { kind: 'html', source: svgWithStyles });
+const scene = [
+  '<figure class="scene">',
+  '<style>@keyframes turn{to{transform:rotate(1turn)}} .scene #wheel{animation:turn 2s linear infinite}</style>',
+  '<svg viewBox="0 0 10 10"><circle id="wheel" r="3"/></svg>',
+  '<figcaption>One complete turn</figcaption>',
+  '</figure>',
+].join('\n');
+for (const output of [scene, '~~~html\n' + scene + '\n~~~', 'Scene follows.\n' + scene + '\nEnd of answer.']) {
+  assert.deepEqual(previewSource(output), { kind: 'html', source: scene }, 'Keep the HTML wrapper, CSS and caption');
+}
+const styledFragment = '<style>.panel { color: teal }</style>\n<main class="panel">\n' + standaloneSVG + '\n</main>';
+assert.deepEqual(previewSource(styledFragment), { kind: 'html', source: styledFragment });
+const closedFragment = '<section><header>Clock</header><p>Round one</p></section>';
+assert.deepEqual(previewSource(closedFragment), { kind: 'html', source: closedFragment });
+const cssScene = '<style>@keyframes swing{to{transform:rotate(10deg)}} .sail{animation:swing 2s infinite}</style>\n<div class="sail">Boat</div>';
+assert.deepEqual(previewSource('Scene follows.\n' + cssScene + '\nEnd of answer.'), { kind: 'html', source: cssScene });
 assert.equal(previewSource('```html\n' + visualOutput)?.source, visualOutput, 'A truncated fenced HTML answer remains identifiable');
 const completedMarkup = renderRunEvidence(completedVisual).samplesHTML;
 assert.match(completedMarkup, /<iframe[^>]*data-inline-preview="0"[^>]*data-part="preview"[^>]*sandbox=""[^>]*referrerpolicy="no-referrer"/);
@@ -214,6 +232,14 @@ const tooLargeMarkup = renderRunEvidence({ ...completedVisual, samples: [{ ...co
 assert.doesNotMatch(tooLargeMarkup, /data-inline-preview|data-preview-sample/);
 assert.match(tooLargeMarkup, /1 MiB/);
 assert(tooLargeMarkup.includes('&lt;html&gt;&lt;body&gt;' + 'x'.repeat(previewLimit)));
+const contentBytes = previewLimit - '<div></div>'.length;
+const fullPreview = '<div>' + '鹈'.repeat(Math.floor(contentBytes / 3)) + 'x'.repeat(contentBytes % 3) + '</div>';
+assert.equal(Buffer.byteLength(fullPreview), previewLimit);
+for (const [output, allowed] of [[fullPreview, true], [fullPreview.replace('</div>', 'x</div>'), false]]) {
+  const card = renderRunEvidence({ ...completedVisual, samples: [{ ...completedVisual.samples[0], output }] }).samplesHTML;
+  assert.equal(card.includes('data-inline-preview'), allowed);
+  assert.equal(card.includes('data-preview-sample'), allowed);
+}
 const mixedMarkup = renderRunEvidence({ ...completedVisual, config: { ...completedVisual.config, samples: 3 }, samples: [
   completedVisual.samples[0], { ...completedVisual.samples[0], index: 1, output: 'Plain second sample' },
   { ...completedVisual.samples[0], index: 2, output: standaloneSVG, execution_status: 'incomplete' },

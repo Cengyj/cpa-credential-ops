@@ -8,6 +8,12 @@
 
 2026-11-21 通过 `git ls-remote` 确认远端 HEAD 为 [`ee260eb01c83d30bfe1e95dc62b2fb4f23e1c4af`](https://github.com/ranxi2001/sub2api/commit/ee260eb01c83d30bfe1e95dc62b2fb4f23e1c4af)，只读取该提交的相关源码。下文原版行为和新增展示研究按本次核对结果更新；插件 UI 4.6.0 的旧对照单独保留为历史快照。本次没有运行参考项目的浏览器或真实账号测试。
 
+## 2026-11-29 鹈鹕动画预览
+
+本轮核对上游 `production` 提交 `87fffb49`。固定题要求用 SVG 表现骑行动作；即时卡片从回答原文提取 HTML 或 SVG，在 iframe 中展示，并保留原文。历史详情可放大查看。每份作品的动态效果来自该份模型回答。[固定题面](https://github.com/ranxi2001/sub2api/blob/87fffb49cc765d6422b153f4de51f113a5147252/frontend/src/utils/intelligenceTest.ts#L8-L11) · [回答卡片](https://github.com/ranxi2001/sub2api/blob/87fffb49cc765d6422b153f4de51f113a5147252/frontend/src/components/admin/account/IQTestModal.vue#L245-L269) · [HTML 提取](https://github.com/ranxi2001/sub2api/blob/87fffb49cc765d6422b153f4de51f113a5147252/frontend/src/utils/pelicanHtml.ts#L23-L44)
+
+Credential Ops 的第 2 版鹈鹕题明确要求通过 CSS 关键帧或 SVG 声明式动画表现车轮和踏板。UI 15.2.0 的回答卡片与放大窗口保留场景外层样式、同一 SVG 内可验证的动画目标和运动路径。「重播动画」从头播放当前作品，重新查看历史也使用原回答。静态回答照原样展示。含 JavaScript 的作品会显示脚本限制说明，管理员仍可查看或复制完整原文。
+
 ## 原版界面和执行方式
 
 | 设置 | 实际行为 |

@@ -6,7 +6,7 @@ Credential Ops is a native plugin for the official CLIProxyAPI server. It provid
 
 ## Current version and naming
 
-Plugin **0.35.0**, UI **15.0.0**, embedded Go/Sobek login runtime **2.3.0**. The display name is **Credential Ops** and the native plugin ID is **credential-ops**. Library names, configuration, management/resource paths, browser storage, and package names use this identity. Go modules use the actual repository path.
+Current source uses plugin **0.35.0**, UI **15.2.0**, embedded Go/Sobek login runtime **2.3.0**. The display name is **Credential Ops** and the native plugin ID is **credential-ops**. Library names, configuration, management/resource paths, browser storage, and package names use this identity. Go modules use the actual repository path.
 
 Release packages target **Linux amd64 (x86_64), glibc 2.34+**. The full package includes the account manager and embedded login runtime. GitHub builds test against unchanged official CPA **8.0.76** source. The separately recorded local CPA 8.1.4 fork is a different acceptance baseline.
 

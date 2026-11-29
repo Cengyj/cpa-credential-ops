@@ -1,4 +1,4 @@
-import { escapeHTML, previewLimit, previewSource } from './markup.js';
+import { escapeHTML, exceedsPreviewLimit, previewSource } from './markup.js';
 export { escapeHTML, previewLimit, previewSource, safePreview } from './markup.js';
 export const items = (data) => (Array.isArray(data) ? data : data?.items || []);
 export const targetID = (target) => target.auth_id || target.id;
@@ -782,8 +782,8 @@ function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple,
   const output = sample.output || '';
   const preview = previewSource(output);
   const isHTML = !!preview;
-  const inlinePreview = reading && isHTML && completedSample(sample) && output.length <= previewLimit;
-  const previewTooLarge = isHTML && output.length > previewLimit;
+  const previewTooLarge = isHTML && exceedsPreviewLimit(output);
+  const inlinePreview = reading && isHTML && completedSample(sample) && !previewTooLarge;
   const partial = !!output.trim() && isPartialAnswer(sample);
   const isCode = isHTML || /^\s*(?:```|~~~|\/\/|#!|(?:const|let|var|function|import|class|def|package)\s|<\?xml)/m.test(output);
   const short = (reading || qualityDetail) && !isCode && output.length <= 24 && !!output.trim() &&
@@ -798,6 +798,7 @@ function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple,
   const statusHTML = qualityDetail ? qualitySampleStatus(sample) : simple ? readingStatus(sample) : `<div class="sample-statuses">${sampleStates(sample)}</div>`;
   const actions = control ? '' : `<div class="sample-actions" data-part="actions">
     ${!inlinePreview && (output.length > 1500 || output.split("\n").length > 12) ? `<button class="text-button" data-expand-sample="${recordIndex}" data-partial-output="${partial}" aria-expanded="false">${partial ? '展开已接收内容' : '展开完整回答'}</button>` : ''}
+    ${inlinePreview ? `<button type="button" class="text-button" data-replay-sample="${recordIndex}" data-part="replay" hidden>重播动画</button>` : ''}
     <button class="text-button" data-copy-sample="${recordIndex}" ${!output ? 'disabled' : ''}>复制原文</button>
     ${isHTML && !previewTooLarge ? `<button class="text-button" data-preview-sample="${recordIndex}">${inlinePreview ? partial ? '放大部分作品' : '放大作品' : partial ? '预览部分 HTML / SVG' : '预览 HTML / SVG'}</button>` : ''}
     <button class="text-button" data-evidence-sample="${recordIndex}">${simple ? '执行详情' : '条件详情'}</button>
@@ -820,7 +821,7 @@ function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple,
   const sampleNumber = reading || number === null ? '' : `<span class="sample-number" aria-hidden="true">${String(number).padStart(2, '0')}</span>`;
   const answer = `<pre class="answer-text ${isCode ? 'answer-code' : 'answer-prose'}${(reading || qualityDetail) && !output ? ' answer-empty' : ''}${qualityDetail && short ? ' quality-short-answer' : ''}" data-part="output" tabindex="0" aria-label="${escapeHTML([model, label, annotation].filter(Boolean).join(' '))}${reading ? '' : ' 回答'}">${escapeHTML(output || (pending ? pendingText : missingText))}</pre>`;
   const artwork = inlinePreview ? `<iframe class="answer-preview" data-inline-preview="${recordIndex}" data-part="preview" title="${escapeHTML(`${model} ${label} · ${partial ? '部分作品' : '作品'}预览，可滚动查看`)}" sandbox="" referrerpolicy="no-referrer" tabindex="0"></iframe>
-    <details class="answer-source" data-source-sample="${recordIndex}" data-part="source"><summary>查看原文</summary>${answer}</details>` : answer;
+    <details class="answer-source" data-source-sample="${recordIndex}" data-part="source"><summary>查看原文</summary>${answer}</details><p class="field-note" data-part="script-note" hidden>作品含 JavaScript。预览可播放 CSS 和 SVG 动画，依赖脚本的部分请查看原文。</p>` : answer;
   const previewNote = previewTooLarge ? '<p class="field-note" data-part="preview-note">作品超过 1 MiB 预览上限，可查看或复制原文。</p>' : '';
   const referenceHTML = showReference ? `<dl class="answer-reference" data-part="reference"><dt>标准答案</dt><dd>${escapeHTML(question.answer)}</dd></dl>` : '';
   const usage = formatSampleUsage(sample);

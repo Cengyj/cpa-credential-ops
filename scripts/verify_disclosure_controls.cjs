@@ -103,7 +103,7 @@ async function main() {
     }
     await page.goto(origin); await el('#login-connect').click();
     await el('#management-key').fill(info.management_key); await el('#connection-form button[type="submit"]').click();
-    await shown('#account-import-empty:enabled');
+    await shown('#login-workbench[data-accounts-loaded] #account-empty');
     await click('#account-empty a[href="#manual"]','空账号页测试已有 CPA 凭证','进入智商测试工作区',async () => {
       await shown('#page-manual'); assert.equal(new URL(page.url()).hash, '#manual'); return { workspace: 'manual' };
     });

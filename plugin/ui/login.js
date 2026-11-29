@@ -777,7 +777,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-search').disabled = $('account-status-filter').disabled = unavailable || !state.accountsLoaded;
     $('account-convert-open').disabled = accountBusy() || !state.capabilities?.credential_conversion;
     const busy = accountBusy();
-    for (const id of ['account-inspect', 'account-import-open', 'account-import-empty', 'account-settings-save', 'account-default-proxy', 'account-inspection-enabled', 'account-auto-enabled', 'account-interval', 'account-editor-save', 'account-login-start']) $(id).disabled = busy;
+    for (const id of ['account-inspect', 'account-import-open', 'account-settings-save', 'account-default-proxy', 'account-inspection-enabled', 'account-auto-enabled', 'account-interval', 'account-editor-save', 'account-login-start']) $(id).disabled = busy;
     $('account-upload-plans').disabled = busy;
     const settingsBusy = !state.open || !connected() || navigator.onLine === false || !state.accountSettings || state.readErrors.has('巡检设置') || state.busy.has('account');
     for (const id of ['account-default-proxy', 'account-inspection-enabled', 'account-auto-enabled', 'account-interval', 'account-upload-plans']) $(id).disabled = settingsBusy;
@@ -2046,7 +2046,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       if (current(epoch) && state.accountEditing?.id === id) $('account-copy-feedback').textContent = '已复制邮箱、密码与 2FA，请妥善保管。';
     } catch { if (current(epoch) && state.accountEditing?.id === id) $('account-copy-feedback').textContent = '无法访问剪贴板，请手动复制。'; }
   });
-  for (const id of ['account-import-open', 'account-import-empty']) $(id).addEventListener('click', showAccountImport);
+  $('account-import-open').addEventListener('click', showAccountImport);
   for (const id of ['account-import-close', 'account-import-cancel']) $(id).addEventListener('click', () => {
     if (!state.busy.has('account')) closeAccountImport(true);
   });
