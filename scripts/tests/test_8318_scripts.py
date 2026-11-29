@@ -351,6 +351,34 @@ class DeploymentTests(HostFixture, unittest.TestCase):
         self.loaded.assert_not_called()
         self.assertFalse(self.output.exists())
 
+    def test_old_versioned_library_in_native_scan_directory_blocks_update(self):
+        previous = self.data / 'plugins/linux/amd64/model-quality-v0.34.8.so'
+        previous.parent.mkdir(parents=True)
+        previous.write_bytes(b'previous platform plugin')
+        with self.assertRaisesRegex(ValueError, 'separate verified migration'):
+            self.run_update()
+        self.assertEqual(previous.read_bytes(), b'previous platform plugin')
+        self.assertEqual(self.plugin.read_bytes(), b'old plugin')
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.calls))
+        self.snapshot.assert_not_called()
+        self.loaded.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_symlinked_platform_directory_blocks_update_before_stop(self):
+        outside = self.directory / 'outside-platform'
+        outside.mkdir()
+        previous = outside / 'model-quality-v0.34.8.so'
+        previous.write_bytes(b'untouched outside plugin')
+        (self.data / 'plugins/linux').mkdir()
+        (self.data / 'plugins/linux/amd64').symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'symbolic link'):
+            self.run_update()
+        self.assertEqual(previous.read_bytes(), b'untouched outside plugin')
+        self.assertEqual(self.plugin.read_bytes(), b'old plugin')
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.calls))
+        self.snapshot.assert_not_called()
+        self.assertFalse(self.output.exists())
+
     def test_old_private_directory_is_preserved_and_never_merged(self):
         previous = self.data / 'plugin-data/model-quality'
         previous.mkdir()

@@ -2,11 +2,11 @@
   "schema_version": 2,
   "plugins": [
     {
-      "id": "model-quality",
+      "id": "credential-ops",
       "name": "Credential Ops",
-      "description": "Account management with embedded Go/Sobek 2FA login, model evaluation, and scheduled credential checks for CPA 8.0.76 on Linux amd64 (glibc 2.34+).",
+      "description": "Account management, model evaluation, and scheduled credential operations with embedded Go/Sobek 2.3.0 for official CPA. Linux amd64, glibc 2.34+.",
       "author": "Cengyj",
-      "version": "0.29.37",
+      "version": "0.35.0",
       "repository": "https://github.com/Cengyj/cpa-credential-ops",
       "install": {
         "type": "direct",
@@ -14,9 +14,9 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/Cengyj/cpa-credential-ops/releases/download/v0.29.37/model-quality-v0.29.37-linux-amd64.zip",
-            "sha256": "245d0f1322e7780a50049cbcea7185e817da0cd918f0278e668461b27e2cb59c",
-            "size": 13852430
+            "url": "https://github.com/Cengyj/cpa-credential-ops/releases/download/v0.35.0/credential-ops_0.35.0_linux_amd64.zip",
+            "sha256": "03d661b4c2f8b20b17f4b4a08cb993980fc739a0927b637970773e9e6959aa5f",
+            "size": 14481835
           }
         ]
       }

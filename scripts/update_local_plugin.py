@@ -274,7 +274,7 @@ def update(package, output):
     if backup_parent.is_symlink() or backup_parent.stat().st_mode & 0o077:
         raise ValueError('backup directory is not private')
     old_library = RUNTIME / 'plugins/credential-ops.so'
-    require_existing_plugin_identity(old_library, RUNTIME / 'plugin-data/credential-ops')
+    require_existing_plugin_identity(old_library, RUNTIME / 'plugin-data/credential-ops', manifest['platform'], manifest['arch'])
     output.parent.mkdir(parents=True, exist_ok=True)
     # Compilation happens before stopping CPA. Temporary private DB copies are
     # removed on success and failure, and never enter the source workspace.
@@ -296,7 +296,7 @@ def update(package, output):
                 raise ValueError('CPA did not stop')
             if verify_configuration(inspector) != configuration:
                 raise ValueError('configured storage changed before the stopped-instance backup')
-            require_existing_plugin_identity(old_library, RUNTIME / 'plugin-data/credential-ops')
+            require_existing_plugin_identity(old_library, RUNTIME / 'plugin-data/credential-ops', manifest['platform'], manifest['arch'])
             before = {}
             for name in ('config', 'auths', 'plugin-data', 'plugins'):
                 before[name] = inventory(RUNTIME / name)

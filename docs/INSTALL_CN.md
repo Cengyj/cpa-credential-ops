@@ -16,13 +16,16 @@ GitHub Actions 的下载是外层 artifact ZIP，需先解压一次，取得上�
 
 启用 CPA 插件系统，将 `https://raw.githubusercontent.com/Cengyj/cpa-credential-ops/main/registry.json` 添加到第三方插件源并保存。刷新商店，选择 **Credential Ops** 安装，按提示重启。官方安装器会使用 `plugins/<系统>/<架构>/credential-ops-v<版本>.so` 形式的版本化库名；它解析出的 ID 仍为 `credential-ops`。
 
+已有商店安装应优先通过商店更新，由 CPA 同时维护版本化库和选定版本。需要手动升级时，先用已鉴权的 `GET /v8/management/plugins` 查看返回的 `plugins_dir`，以及 `id` 为 `credential-ops` 的条目的 `path` 和 `metadata.version`，定位当前库；首次切换旧 ID 时也查看 `model-quality` 条目。CPA 会扫描插件根目录和 `<系统>/<架构>` 子目录，并优先选择版本化库。仅在根目录覆盖 `credential-ops.so`，可能仍会加载平台子目录中的旧版本。
+
 ## 手动安装
 
 1. 下载同一版本的插件 ZIP 和 `checksums.txt`。
 2. 解压 ZIP，再运行 `sha256sum -c checksums.txt`。校验文件同时包含 ZIP 和库，二者必须均通过。
-3. 停止 CPA，备份现有配置、插件和完整私有数据目录。
-4. 把 `credential-ops.so` 放入 CPA 的 `plugins.dir`，合并下列配置；路径替换为部署环境的绝对路径。
-5. 启动 CPA，确认插件 ID `credential-ops` 已注册、已启用，显示 **Credential Ops 0.35.0**。
+3. 根据上面的官方列表定位当前库，然后停止 CPA，备份现有配置、插件和完整私有数据目录。
+4. 手动升级时，把同一插件 ID 的旧库移出所有插件扫描目录，包括根目录的未版本化库和平台子目录里的 `credential-ops-v<旧版本>.so`；首次切换还须移出旧 ID 的库。保留这些备份，不删除业务数据。
+5. 把 ZIP 中的 `credential-ops.so` 放入 CPA 的 `plugins.dir`，使当前平台只留下这一份新库，并合并下列配置。使用此未版本化库时，移除 `plugins.configs.credential-ops.store.version` 和 `store.release-tag` 中原来的版本固定值；把固定值改成 `0.35.0` 仍不能匹配未版本化文件名。若需要固定版本，则将新库命名为 `credential-ops-v0.35.0.so`，只保留这一份，并设置 `store.version: "0.35.0"`、清理不一致的 `store.release-tag`。
+6. 启动 CPA，再用已鉴权的 `GET /v8/management/plugins` 确认新 `path`、`metadata.version` 为 `0.35.0`，且 `registered` 和 `effective_enabled` 均为 `true`。下列示例使用未版本化库，路径替换为部署环境的绝对路径。
 
 ```yaml
 plugins:

@@ -15,10 +15,30 @@ def require_plugin_identity(manifest):
         raise ValueError('build manifest must identify the credential-ops plugin')
 
 
-def require_existing_plugin_identity(library, data_directory):
+def require_existing_plugin_identity(library, data_directory, platform, arch):
     # A library replacement cannot safely transfer plugin identity or private state.
+    if platform not in {'linux', 'darwin', 'windows'} or arch not in {'amd64', 'arm64'}:
+        raise ValueError('plugin scan platform could not be verified')
+    root = library.parent
+    platform_directory = root / platform
+    native_directory = platform_directory / arch
+    for directory in (root, platform_directory, native_directory):
+        if directory.is_symlink():
+            raise ValueError('plugin scan directory contains a symbolic link; plugin identity could not be verified')
+    previous_library = False
+    # Match CPA candidateDirs: the target platform directory and the root fallback.
+    for directory in (native_directory, root):
+        try:
+            for entry in directory.iterdir():
+                if entry.is_symlink():
+                    raise ValueError('plugin scan directory contains a symbolic link; plugin identity could not be verified')
+                previous_library = previous_library or entry.name.startswith('model-quality')
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise ValueError('plugin scan directory could not be read; plugin identity could not be verified') from None
     previous_data = data_directory.parent / 'model-quality'
-    if any(library.parent.glob('model-quality*')) or previous_data.exists() or previous_data.is_symlink():
+    if previous_library or previous_data.exists() or previous_data.is_symlink():
         raise ValueError('plugin renaming requires a separate verified migration; existing data was not changed')
     if (library.name not in {'credential-ops.so', 'credential-ops.dylib', 'credential-ops.dll'} or
             library.is_symlink() or not library.is_file() or data_directory.name != 'credential-ops' or

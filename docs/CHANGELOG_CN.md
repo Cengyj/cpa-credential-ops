@@ -1,6 +1,8 @@
 # 版本变更
 
-## 未发布
+## 0.35.0 / UI 15.0.0 / Runtime 2.3.0
+
+2026-11-29 已发布[完整 Linux amd64 标准安装包](https://github.com/Cengyj/cpa-credential-ops/releases/tag/v0.35.0)，商店 ID 为 `credential-ops`。源码提交 `d274d1d` 的[GitHub 编译、官方安装器及加载/重启验证](https://github.com/Cengyj/cpa-credential-ops/actions/runs/46248210317)全部通过。
 
 - 插件 0.35.0 / UI 15.0.0 / Runtime 2.3.0 将产品、原生插件 ID、库文件、配置、API、浏览器存储、环境变量及 Go module 统一为 Credential Ops / credential-ops；使用 CPA 标准 ZIP 名和 checksums.txt。没有旧 ID 别名或自动数据迁移，历史暂停归属与未知写入回执保留。新增官方安装器离线验证。[命名与切换](NAMING_CN.md)
 

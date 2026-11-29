@@ -314,6 +314,39 @@ class LocalUpdateTests(unittest.TestCase):
         self.assertFalse(any(command[0] in ('stop', 'start') for command in self.commands))
         self.assertFalse(self.report.exists())
 
+    def test_prior_versioned_library_in_platform_directory_blocks_update(self):
+        previous = self.runtime / 'plugins/linux/arm64/model-quality-v0.34.8.so'
+        previous.parent.mkdir(parents=True)
+        previous.write_bytes(b'previous platform plugin')
+        with self.assertRaisesRegex(ValueError, 'separate verified migration'):
+            self.invoke()
+        self.assertEqual(previous.read_bytes(), b'previous platform plugin')
+        self.assertEqual(self.old_library.read_bytes(), b'previous-library')
+        self.assertEqual(update.digest(self.store.read_bytes()), self.original_db)
+        self.assertFalse(any(command[0] in ('stop', 'start') for command in self.commands))
+        self.assertFalse(self.report.exists())
+
+    def test_symlinked_scan_directory_cannot_hide_previous_plugin(self):
+        for linked_part in ('linux', 'linux/arm64'):
+            with self.subTest(directory=linked_part):
+                outside = self.directory / ('outside-' + linked_part.replace('/', '-'))
+                target = outside / ('arm64' if linked_part == 'linux' else '')
+                target.mkdir(parents=True)
+                previous = target / 'model-quality-v0.34.8.so'
+                previous.write_bytes(b'untouched outside plugin')
+                link = self.runtime / 'plugins' / linked_part
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(outside, target_is_directory=True)
+                try:
+                    with self.assertRaisesRegex(ValueError, 'symbolic link'):
+                        self.invoke()
+                    self.assertEqual(previous.read_bytes(), b'untouched outside plugin')
+                    self.assertEqual(self.old_library.read_bytes(), b'previous-library')
+                    self.assertFalse(any(command[0] in ('stop', 'start') for command in self.commands))
+                    self.assertFalse(self.report.exists())
+                finally:
+                    link.unlink()
+
     def test_prior_private_directory_is_rejected_without_merging_it(self):
         previous = self.runtime / 'plugin-data/model-quality'
         previous.mkdir()

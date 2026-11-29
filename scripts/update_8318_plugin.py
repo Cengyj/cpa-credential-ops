@@ -208,7 +208,7 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
            current, image_id, inspectors, inspector_evidence):
     global previous_plugin_sha256, private_paths
     preflight, comparison = inspectors['background'], inspectors['upgrade_store']
-    require_existing_plugin_identity(plugin, data / 'plugin-data/credential-ops')
+    require_existing_plugin_identity(plugin, data / 'plugin-data/credential-ops', manifest['platform'], manifest['arch'])
     require(json.loads(tool(str(preflight), '--verify-8318-config', str(data/'config.yaml')))['verified'], 'configured paths changed')
     require(not output.exists(), 'deployment report already exists')
     container=current['Id']
@@ -237,7 +237,7 @@ def deploy(package, output, allow_scheduled_maintenance, baseline, manifest,
     report={}
     try:
         tool('docker','stop','--time','12',container)
-        require_existing_plugin_identity(plugin, data / 'plugin-data/credential-ops')
+        require_existing_plugin_identity(plugin, data / 'plugin-data/credential-ops', manifest['platform'], manifest['arch'])
         snapshots={entry:files(data/entry) for entry in private_paths}
         for entry in private_paths:
             src,dst=data/entry,backup/entry

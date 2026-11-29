@@ -6,7 +6,7 @@
 
 宿主源码固定为官方 `v8.0.76` 对应提交 `7df56074b252384d878ec4fca840552c6fb5236e`。2026-11-28 已核实，该提交归档中的 2,413 个记录文件与 `host-patches/official-8.0.76-baseline.json` 的 SHA256 全部一致；归档额外文件不进入构建上下文。`scripts/fetch_official_source.py` 只写入全部通过校验的源码，已有副本若不同则拒绝覆盖，保留原基线。
 
-随后在禁止外网的临时官方 CPA 容器内核对插件注册、管理鉴权、十份静态资源、内嵌登录引擎、合成凭证转换以及重启。临时测试完成后删除容器，不使用现有 CPA、账号或凭证。
+随后在禁止外网的临时官方 CPA 容器内核对插件注册、管理鉴权、全部静态资源、内嵌登录引擎、合成凭证转换以及重启。临时测试完成后删除容器，不使用现有 CPA、账号或凭证。
 
 成功后的 Actions artifact 名称为 `credential-ops-linux-amd64-<commit>`，保留 30 天。解压 artifact 后可取得 `credential-ops_<version>_linux_amd64.zip`、`checksums.txt`、`build-manifest.json`、源码上下文清单及生命周期验证记录。`checksums.txt` 同时列出 ZIP 及其中的 `credential-ops.so`，校验全部条目前先解压安装 ZIP。
 
