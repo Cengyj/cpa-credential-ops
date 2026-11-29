@@ -295,7 +295,16 @@ func (s *Service) transitionLocked(j *session, status, phase, code string) error
 	return s.persistLocked(j)
 }
 func (s *Service) viewLocked(j *session) Job {
-	v := jobPresentation(j.record)
+	v := s.jobDisplayLocked(j)
+	s.completeJobEmail(&v, j.record.AdoptedPrincipal, j.expected.Principal)
+	if v.Status == "waiting_browser" && j.owner.Valid != nil && j.owner.Valid() {
+		v.AuthorizationURL = j.url
+	}
+	return v
+}
+
+func (s *Service) jobDisplayLocked(j *session) Job {
+	v := s.journal.jobPresentation(j.record)
 	v.Email = j.displayEmail
 	if v.Email == "" {
 		v.Email = j.credentials.Email
@@ -304,10 +313,6 @@ func (s *Service) viewLocked(j *session) Job {
 		if p, err := auth.LoginPrincipalFromAuth(j.candidate); err == nil {
 			v.Email = p.Email
 		}
-	}
-	s.completeJobEmail(&v, j.record.AdoptedPrincipal, j.expected.Principal)
-	if v.Status == "waiting_browser" && j.owner.Valid != nil && j.owner.Valid() {
-		v.AuthorizationURL = j.url
 	}
 	return v
 }
@@ -327,9 +332,7 @@ func (s *Service) liveDetailLocked(id string) (Job, error) {
 	return s.viewLocked(j), nil
 }
 func (s *Service) Jobs() []Job {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	items, _, _ := s.jobsPageLocked("", 200)
+	items, _, _ := s.JobsPage("", 200)
 	return items
 }
 
@@ -338,6 +341,34 @@ func (s *Service) JobsPage(accountID string, limit int) ([]Job, bool, error) {
 	if limit < 1 || limit > 200 || len(accountID) > 512 {
 		return nil, false, errors.New("invalid_request")
 	}
+	s.mu.Lock()
+	if s.closed || s.fault {
+		s.mu.Unlock()
+		return nil, false, errors.New("storage_unavailable")
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	defer s.wg.Done()
+	targets := make(map[string]struct{})
+	rows, more, err := s.jobPageSnapshot(accountID, limit, func(id, principal string) string {
+		targets[id] = struct{}{}
+		return ""
+	})
+	if err != nil || len(targets) == 0 {
+		return rows, more, err
+	}
+	// Query outside both admission locks. Re-read the page after the callback
+	// so a concurrent deletion, cancellation or changed principal wins.
+	bindings := s.opts.Manager.DisplayBindings(targets)
+	return s.jobPageSnapshot(accountID, limit, func(id, principal string) string {
+		if b, ok := bindings[id]; ok && b.Err == nil && b.Principal.Key() == principal {
+			return b.Principal.Email
+		}
+		return ""
+	})
+}
+
+func (s *Service) jobPageSnapshot(accountID string, limit int, boundEmail func(id, principal string) string) ([]Job, bool, error) {
 	if accountID != "" {
 		s.accountMu.Lock()
 		defer s.accountMu.Unlock()
@@ -350,10 +381,6 @@ func (s *Service) JobsPage(accountID string, limit int) ([]Job, bool, error) {
 	if s.closed || s.fault {
 		return nil, false, errors.New("storage_unavailable")
 	}
-	return s.jobsPageLocked(accountID, limit)
-}
-
-func (s *Service) jobsPageLocked(accountID string, limit int) ([]Job, bool, error) {
 	matched := make([]*session, 0, len(s.jobs))
 	for _, j := range s.jobs {
 		if !j.record.HistoryDeleted && (accountID == "" || j.record.View.AccountID == accountID) {
@@ -371,12 +398,29 @@ func (s *Service) jobsPageLocked(accountID string, limit int) ([]Job, bool, erro
 		matched = matched[:limit]
 	}
 	out := make([]Job, 0, len(matched))
+	accountEmails := make(map[string]string)
 	for _, j := range matched {
 		if s.jobs[j.record.View.ID] != j || !publicJobDiagnostics(j.record.View) {
 			return nil, false, errors.New("storage_unavailable")
 		}
-		v := s.viewLocked(j)
-		v.AuthorizationURL = ""
+		v := s.jobDisplayLocked(j)
+		if v.Email == "" && v.AccountID != "" {
+			email, seen := accountEmails[v.AccountID]
+			if !seen {
+				email = s.storedAccountEmail(v.AccountID)
+				accountEmails[v.AccountID] = email
+			}
+			v.Email = email
+		}
+		if v.Email == "" && v.TargetAuthID != "" {
+			principal := j.record.AdoptedPrincipal
+			if principal == "" {
+				principal = j.expected.Principal
+			}
+			if principal != "" {
+				v.Email = boundEmail(v.TargetAuthID, principal)
+			}
+		}
 		out = append(out, v)
 	}
 	return out, more, nil
@@ -695,22 +739,29 @@ func (s *Service) saveAccountAuthorization(j *session) error {
 	}
 	return nil
 }
-func (s *Service) checkAutomaticExecution(j *session) error {
+
+// Use the same CPA observation for repair evidence, the frozen binding and its plans.
+func (s *Service) checkAutomaticExecution(j *session) ([]string, error) {
 	if j.autoGuard != nil {
 		if err := j.autoGuard(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if j.record.View.Automatic {
-		// Queue admission may precede a pause, cooldown, or replacement grant.
-		// Recheck frozen evidence before submitting credentials or an OAuth code.
-		health, err := s.opts.Manager.LoginHealth(j.expected.AuthID)
-		if err != nil || !health.AutoEligible || health.Fingerprint != j.record.AccountEvidence ||
-			health.IdentityVersion != j.expected.IdentityVersion || health.Principal != j.expected.Principal {
-			return errors.New("policy_changed")
+	if !j.record.View.Automatic {
+		return nil, nil
+	}
+	// Queue admission may precede a pause, cooldown, or replacement grant.
+	health, err := s.opts.Manager.LoginHealth(j.expected.AuthID)
+	if err != nil || !health.AutoEligible || health.Fingerprint != j.record.AccountEvidence || health.LoginSnapshot != j.expected {
+		return nil, errors.New("policy_changed")
+	}
+	// Consent can change while the SDK is reading the credential.
+	if j.autoGuard != nil {
+		if err := j.autoGuard(); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return health.Plans, nil
 }
 func (s *Service) run(j *session) {
 	defer s.wg.Done()
@@ -725,7 +776,7 @@ func (s *Service) run(j *session) {
 		s.finishError(j, j.ctx.Err())
 		return
 	}
-	if err := s.checkAutomaticExecution(j); err != nil {
+	if _, err := s.checkAutomaticExecution(j); err != nil {
 		s.finishError(j, err)
 		return
 	}
@@ -914,7 +965,7 @@ func (s *Service) Callback(id, callback string) (Job, error) {
 			s.finishError(j, err)
 			return
 		}
-		if err := s.checkAutomaticExecution(j); err != nil {
+		if _, err := s.checkAutomaticExecution(j); err != nil {
 			s.finishError(j, err)
 			return
 		}
@@ -1095,6 +1146,9 @@ func (s *Service) beginCommitLocked(j *session) error {
 	if err != nil {
 		return err
 	}
+	if err := s.checkPrincipalWriteLocked(j, principal); err != nil {
+		return err
+	}
 	nextSequence := j.record.AccountSequence
 	for _, other := range s.jobs {
 		if other != j && j.record.View.AccountID != "" && other.record.View.AccountID == j.record.View.AccountID && !terminal(other.record.View.Status) && other.record.View.Status != "awaiting_commit" {
@@ -1135,6 +1189,7 @@ func (s *Service) beginCommitLocked(j *session) error {
 	}
 	// A manual upload after a later failed login is the newest account action.
 	j.record.AccountSequence = nextSequence
+	j.record.CommitPrincipal = principal.Key()
 	if err := s.transitionLocked(j, "committing", "saving", ""); err != nil {
 		return err
 	}
@@ -1154,9 +1209,6 @@ func (s *Service) beginCommitLocked(j *session) error {
 			if !owner.Valid() {
 				return errors.New("plugin_unavailable")
 			}
-			if err := s.checkUploadPlans(candidate, expected, knownPlans); err != nil {
-				return err
-			}
 			if replacing {
 				_, err := s.opts.Manager.LoginSnapshot(previous.AuthID)
 				if err == nil {
@@ -1166,19 +1218,29 @@ func (s *Service) beginCommitLocked(j *session) error {
 					return err
 				}
 			}
-			return s.checkAutomaticExecution(j)
+			boundPlans, err := s.checkAutomaticExecution(j)
+			if err != nil {
+				return err
+			}
+			if j.record.View.Automatic {
+				return s.checkObservedUploadPlans(candidate, knownPlans, boundPlans)
+			}
+			return s.checkUploadPlans(candidate, expected, knownPlans)
 		}
 		prepared := make(map[string]string)
 		result, err := s.opts.Manager.CommitLoginCandidate(commitCtx, auth.LoginCommitRequest{CommitID: id, Candidate: candidate, Expected: expected, EnableCredential: enableCredential, Guard: guard, Prepare: func(ctx context.Context, authID, identity string) error {
 			if replacing {
 				previousID := previousBindingPrefix + id
-				prepared[previous.AuthID] = previousID
 				if err := owner.Prepare(ctx, previous.AuthID, previous.IdentityVersion, previousID); err != nil {
 					return err
 				}
+				prepared[previous.AuthID] = previousID
+			}
+			if err := owner.Prepare(ctx, authID, identity, id); err != nil {
+				return err
 			}
 			prepared[authID] = id
-			return owner.Prepare(ctx, authID, identity, id)
+			return nil
 		}})
 		for authID, preparationID := range prepared {
 			if finishErr := s.finishCredentialWrite(authID, preparationID, result); finishErr != nil && err == nil {

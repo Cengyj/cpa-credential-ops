@@ -81,7 +81,7 @@ func (j *journal) detail(id string) (storedJob, error) {
 	return record, err
 }
 
-func jobPresentation(record storedJob) Job {
+func (j *journal) jobPresentation(record storedJob) Job {
 	v := record.View
 	v.Email, v.AuthorizationURL = "", ""
 	if v.Status == "failed" && v.ErrorCode == "runtime_failed" && v.RuntimeCode == "service_error" && v.HTTPStatus == 0 {
@@ -89,6 +89,16 @@ func jobPresentation(record storedJob) Job {
 	}
 	v.PlanType, _ = auth.ParsePlan(v.PlanType)
 	v.CanDelete = canDeleteJob(record)
+	if v.CanDelete && v.AccountID != "" && v.Status == "committed" {
+		err := j.db.View(func(tx *bolt.Tx) error {
+			pending, err := accountBindingPending(tx, v)
+			v.CanDelete = !pending
+			return err
+		})
+		if err != nil {
+			v.CanDelete = false
+		}
+	}
 	return v
 }
 
@@ -100,8 +110,11 @@ func (s *Service) completeJobEmail(v *Job, principal, expected string) {
 		if principal == "" {
 			principal = expected
 		}
+		if principal == "" {
+			return
+		}
 		if a, ok := s.opts.Manager.GetByID(v.TargetAuthID); ok {
-			if p, err := auth.LoginPrincipalFromAuth(a); err == nil && principal != "" && p.Key() == principal {
+			if p, err := auth.LoginPrincipalFromAuth(a); err == nil && p.Key() == principal {
 				v.Email = p.Email
 			}
 		}
@@ -137,7 +150,7 @@ func (s *Service) Detail(id string) (Job, error) {
 	if !terminal(record.View.Status) {
 		return s.readLiveDetail(id)
 	}
-	v := jobPresentation(record)
+	v := s.journal.jobPresentation(record)
 	v.Email = identity.email
 	if v.Email != "" || v.AccountID == "" && v.TargetAuthID == "" {
 		return v, nil

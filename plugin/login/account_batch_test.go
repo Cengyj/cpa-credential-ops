@@ -15,6 +15,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/cliproxyapi-plugins/model-quality/login/account"
 	"github.com/cliproxyapi-plugins/model-quality/login/conversion"
+	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -29,6 +30,61 @@ func batchRequest(t *testing.T, s *Service, ctx context.Context, path, key strin
 
 func lookupBatch(s *Service, key string) pluginapi.ManagementResponse {
 	return s.Handle(context.Background(), pluginapi.ManagementRequest{Method: http.MethodGet, Path: RoutePrefix + "/batches", Query: url.Values{"id": {key}}})
+}
+
+func TestTerminalBatchRetentionPreservesOnlyReplayBarrier(t *testing.T) {
+	opts := offlineOptions(t)
+	host := newFakeHost()
+	opts.Call = host.call
+	s := offlineService(t, opts)
+	const key = "conversion-retention"
+	body := map[string]any{"source": conversionFixture(t), "indexes": []int{0}}
+	if r := batchRequest(t, s, context.Background(), "/conversion/upload", key, body); r.StatusCode != 202 {
+		t.Fatal(r.StatusCode)
+	}
+	v := waitBatch(t, s, key, "completed")
+	if len(v.Items) != 1 || v.Items[0].Status != "uploaded" || v.UpdatedAt == nil {
+		t.Fatal("expected one confirmed upload")
+	}
+	expires := v.UpdatedAt.Add(terminalRetention)
+	if _, err := s.journal.prune(expires.Add(-time.Nanosecond)); err != nil {
+		t.Fatal(err)
+	}
+	if r := lookupBatch(s, key); r.StatusCode != 200 {
+		t.Fatal("dropped recent result")
+	}
+	if _, err := s.journal.prune(expires); err != nil {
+		t.Fatal(err)
+	}
+	id := s.journal.fingerprint(key)
+	check := func() {
+		t.Helper()
+		if r := lookupBatch(s, key); r.StatusCode != 410 {
+			t.Fatalf("expired batch still returned %d, want 410", r.StatusCode)
+		}
+		if r := batchRequest(t, s, context.Background(), "/conversion/upload", key, body); r.StatusCode != 410 {
+			t.Fatal("replay accepted after expiration")
+		}
+		if r := batchRequest(t, s, context.Background(), "/accounts/inspect", key, map[string]string{}); r.StatusCode != 409 {
+			t.Fatal("consumed key accepted a different command")
+		}
+		if _, err := s.TaskProvider().Detail("account_batch:" + id); !errors.Is(err, taskquery.ErrNotFound) {
+			t.Fatal("orphaned batch projection")
+		}
+		receipt, err := s.journal.commandRecord(id)
+		if err != nil || receipt == nil || !receipt.Retired || receipt.Fingerprint == "" || len(receipt.Response) != 0 {
+			t.Fatal("retired command did not retain just its replay barrier")
+		}
+		if host.saves != 1 {
+			t.Fatal("credential saved again")
+		}
+	}
+	check()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = offlineService(t, opts)
+	check()
 }
 
 func TestAsyncConversionAdmissionSurvivesLostReply(t *testing.T) {
@@ -222,7 +278,7 @@ func TestBatchReceiptCrashWindowsAndLegacyRetention(t *testing.T) {
 	for i, key := range keys {
 		v := batchReceipt{Kind: "conversion", Status: "running", Total: 1}
 		if i < 2 {
-			v.Intent = &conversionOutcome{Index: 0, Filename: name}
+			v.Intent = &batchOutcome{Index: 0, Filename: name}
 			v.CommitID = commitID
 		}
 		if err := s.journal.acceptAccountBatch(s.journal.fingerprint(key), fingerprint, v); err != nil {
@@ -316,7 +372,7 @@ func TestInspectionSDKReadDoesNotHoldAccountLockOrOverwriteNewRevision(t *testin
 	}
 	unblock()
 	v := waitBatch(t, s, key, "failed")
-	if v.Code != "conflict" {
+	if v.Code != "conflict" || v.Completed != 1 || len(v.Items) != 1 || v.Items[0].Status != "failed" || v.Items[0].Code != "conflict" {
 		t.Fatal("failed to reject stale inspection evidence")
 	}
 	s.accountMu.Lock()
@@ -335,6 +391,88 @@ func TestInspectionSDKReadDoesNotHoldAccountLockOrOverwriteNewRevision(t *testin
 	s.accountMu.Unlock()
 	if current.HealthStatus != "missing" || current.LastCheckedAt == "" {
 		t.Fatalf("fresh inspection not saved: %s", current.HealthStatus)
+	}
+}
+
+func TestInspectionBatchRecordsReadFailuresSeparatelyFromObservations(t *testing.T) {
+	opts := offlineOptions(t)
+	host := newFakeHost()
+	var unavailable atomic.Bool
+	opts.Call = func(method string, in, out any) error {
+		if unavailable.Load() && method == "host.auth.list" {
+			return errors.New("synthetic SDK unavailable")
+		}
+		return host.call(method, in, out)
+	}
+	s := offlineService(t, opts)
+	rows, err := s.ImportAccounts([]Credentials{
+		{Email: "bound@example.invalid", Password: "synthetic", TOTPSecret: "JBSWY3DPEHPK3PXP"},
+		{Email: "unbound@example.invalid", Password: "synthetic", TOTPSecret: "JBSWY3DPEHPK3PXP"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.accountMu.Lock()
+	a := s.accounts[rows[0].ID]
+	a.View.AuthID = "synthetic-binding.json"
+	err = s.saveAccountLocked(a)
+	s.accountMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable.Store(true)
+	const key = "inspection-partial-sdk-outage"
+	accepted, err := s.admitAccountBatch("/accounts/inspect", key, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-accepted.done
+	check := func() {
+		t.Helper()
+		view, err := s.lookupAccountBatch(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := "account_batch:" + s.journal.fingerprint(key)
+		row, err := s.TaskProvider().Detail(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Status != "failed" || view.Code != "cpa_credential_unavailable" || view.Completed != 2 ||
+			row.Progress.Succeeded != 1 || row.Progress.Failed != 1 || row.Progress.Unknown != 0 || !row.NeedsAttention || row.OutcomeUnknown {
+			t.Fatalf("receipt status=%s code=%s completed=%d; task succeeded=%d failed=%d unknown=%d attention=%t",
+				view.Status, view.Code, view.Completed, row.Progress.Succeeded, row.Progress.Failed, row.Progress.Unknown, row.NeedsAttention)
+		}
+		page, err := s.TaskProvider().DetailPage(ref, 0, 30)
+		if err != nil || page.ResultPage == nil || page.ResultPage.Total != 2 || len(page.ResultPage.Items) != 2 {
+			t.Fatalf("missing per-account inspection outcomes: %v", err)
+		}
+		counts := map[string]int{}
+		for _, item := range page.ResultPage.Items {
+			counts[item.Status+"/"+item.Code]++
+		}
+		if counts["succeeded/"] != 1 || counts["failed/cpa_credential_unavailable"] != 1 {
+			t.Fatalf("inspection outcome counts: %v", counts)
+		}
+	}
+	check()
+	s.accountMu.Lock()
+	health := s.accounts[rows[0].ID].View
+	s.accountMu.Unlock()
+	if health.HealthStatus != "unknown" || health.HealthReason != "cpa_credential_unavailable" {
+		t.Fatalf("account health after the read failure: %s %s", health.HealthStatus, health.HealthReason)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = offlineService(t, opts)
+	check()
+}
+
+func TestLegacyInspectionCompletionDoesNotInventSuccessfulObservations(t *testing.T) {
+	row := batchTask("old-inspection", batchReceipt{Kind: "inspection", Status: "completed", Completed: 2, Total: 2}, time.Time{})
+	if row.Progress.Completed != 2 || row.Progress.Succeeded != 0 || row.Progress.Unknown != 2 || row.OutcomeUnknown {
+		t.Fatalf("old inspection progress: completed=%d succeeded=%d unknown=%d external-outcome-unknown=%t", row.Progress.Completed, row.Progress.Succeeded, row.Progress.Unknown, row.OutcomeUnknown)
 	}
 }
 

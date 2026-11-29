@@ -58,6 +58,11 @@ func prepareRuleDeletionStore(tx *bolt.Tx) error {
 	return meta.Put([]byte(ruleDeletionBucketsKey), []byte("1"))
 }
 
+func completedRuleDeletion(cmd *ruleCommandRecord) bool {
+	return cmd != nil && cmd.Kind == "delete" && cmd.State == "completed" && cmd.RuleID == "" &&
+		cmd.AliasOf == "" && cmd.Deletion != nil && cmd.Deletion.Stage == "completed"
+}
+
 func (en *Engine) ruleRevokedLocked(id string) bool {
 	return id != "" && en.ruleRevocations[fingerprint(id)]
 }
@@ -111,7 +116,25 @@ func (en *Engine) acceptRuleDelete(ctx context.Context, key, id string, revision
 	}
 	r := en.rules[id]
 	if r == nil {
-		return nil, fmt.Errorf("not_found: 此规则已不存在，请刷新规则列表。")
+		// A second window may arrive after cleanup. Match the original ID
+		// and revision to a durable terminal command, never the rule name.
+		originalKey := en.completedDeleteKeys[hash]
+		if !en.ruleRevokedLocked(id) || originalKey == "" {
+			return nil, fmt.Errorf("not_found: 此规则已不存在，请刷新规则列表。")
+		}
+		original, err := en.findRuleCommand(originalKey, hash)
+		if err != nil || !completedRuleDeletion(original) {
+			return nil, fmt.Errorf("unavailable: completed deletion receipt cannot be verified")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		receipt := consumedRuleCommand(*original)
+		receipt.Key = key
+		if err := en.store.Write(func(tx *bolt.Tx) error { return putRuleCommand(tx, &receipt) }); err != nil {
+			return nil, err
+		}
+		return &receipt.ruleCommandReceipt, nil
 	}
 	if ruleDeleting(r) {
 		original, err := en.findRuleCommand(r.DeletionCommandID, "")
@@ -284,7 +307,7 @@ func (en *Engine) advanceRuleDeletionLocked(id string) error {
 		cmd.State, cmd.Deletion = "running", &progress
 		return en.store.Write(func(tx *bolt.Tx) error { return putRuleCommand(tx, cmd) })
 	}
-	return en.cleanupRuleLocked(id)
+	return en.cleanupRuleLocked(id, cmd)
 }
 
 func consumedRuleCommand(r ruleCommandRecord) ruleCommandRecord {
@@ -303,6 +326,11 @@ func (en *Engine) detachRuleDisposition(d *CredentialDisposition, id string, dro
 		return d
 	}
 	next := cloneValue(d)
+	// Older answer-only records infer ownership from RuleID. Once deletion
+	// leaves no answer owner, that surviving origin must never gain recovery.
+	if owner := answerOwner(d); owner == "" || owner == id {
+		next.NoAnswerOwner = true
+	}
 	if next.AnswerOwnerRuleID == id {
 		next.AnswerOwnerRuleID = ""
 	}
@@ -333,7 +361,7 @@ func (en *Engine) detachRuleDisposition(d *CredentialDisposition, id string, dro
 	return next
 }
 
-func (en *Engine) cleanupRuleLocked(id string) error {
+func (en *Engine) cleanupRuleLocked(id string, command *ruleCommandRecord) error {
 	drop := make(map[string]bool)
 	batches := make(map[string]bool)
 	if r := en.rules[id]; r != nil && r.LastScopeBatch != "" {
@@ -453,6 +481,12 @@ func (en *Engine) cleanupRuleLocked(id string) error {
 		en.ruleRevocations = make(map[string]bool)
 	}
 	en.ruleRevocations[fingerprint(id)] = true
+	if command != nil {
+		if en.completedDeleteKeys == nil {
+			en.completedDeleteKeys = make(map[string]string)
+		}
+		en.completedDeleteKeys[command.RequestHash] = command.Key
+	}
 	delete(en.rules, id)
 	delete(en.scheduleRetry, id)
 	delete(en.finishedRules, id)
@@ -519,6 +553,7 @@ func consumeRuleCommands(tx *bolt.Tx, id string) error {
 // intents remain independent records and protect their historical rules.
 func (en *Engine) migrateRuleDeletion() error {
 	en.ruleRevocations = make(map[string]bool)
+	en.completedDeleteKeys = make(map[string]string)
 	protected, orphaned := make(map[string]bool), make(map[string]bool)
 	deletedEvidence := make(map[string]bool)
 	previouslyMigrated := false
@@ -581,6 +616,9 @@ func (en *Engine) migrateRuleDeletion() error {
 				}
 				if cmd.Key != string(key) {
 					return fmt.Errorf("incomplete quality store: invalid command identity")
+				}
+				if completedRuleDeletion(&cmd) {
+					en.completedDeleteKeys[cmd.RequestHash] = cmd.Key
 				}
 				if cmd.AliasOf != "" {
 					var primary ruleCommandRecord
@@ -666,7 +704,7 @@ func (en *Engine) migrateRuleDeletion() error {
 	}
 	for id := range orphaned {
 		if !protected[id] {
-			if err := en.cleanupRuleLocked(id); err != nil {
+			if err := en.cleanupRuleLocked(id, nil); err != nil {
 				return err
 			}
 		}

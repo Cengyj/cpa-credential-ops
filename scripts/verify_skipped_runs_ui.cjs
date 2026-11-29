@@ -40,8 +40,8 @@ async function main() {
     const legacy = (id, change) => ({ ...base, id, status: 'skipped', config: legacyConfig, skip_detail: { ...catalog, run_id: id }, ...change });
     const oldCases = [
       { row: legacy('old-queue-full', { block_reason: 'queue_full' }), state: '未执行', explanation: '队列容量不足，本轮未入队。' },
-      { row: legacy('old-budget', { block_reason: 'budget_exhausted' }), state: '未执行', explanation: '当时的调用预算不足，记录未区分具体上限。' },
-      { row: legacy('token-budget', { block_reason: 'token_budget_exhausted' }), state: '未执行', explanation: '当日 token 预算不足，未发起这次模型调用。' },
+      { row: legacy('old-budget', { block_reason: 'budget_exhausted' }), state: '未执行', explanation: '历史任务的调用预算不足，原记录未区分次数或 token 限额。' },
+      { row: legacy('token-budget', { block_reason: 'token_budget_exhausted' }), state: '未执行', explanation: '历史任务受当日 token 额度限制，这次模型调用未发出。' },
       { row: legacy('old-cancelled', { status: 'cancelled', cancel_requested: true, error: 'context canceled' }), state: '已取消', explanation: '测试已取消' },
       { row: legacy('old-action', { action_status: 'credential_suspended', credential_action: 'disable_credential' }), state: '已检测', explanation: catalog.reason },
     ];
@@ -72,7 +72,8 @@ async function main() {
           const row = rows.find(row => row.id === u.searchParams.get('id'));
           if (row) {
             reads.push(row.id);
-            return route.fulfill({ json: row.id === 'catalog' && pending ? { ...row, status: 'running', action_status: 'disable_pending' } : row });
+            return route.fulfill({ json: row.id === 'catalog' && pending ? { ...row,
+              status: pending === 'disable_pending' ? 'running' : 'completed', action_status: pending } : row });
           }
         }
         return route.continue();
@@ -82,7 +83,7 @@ async function main() {
       writes.push(req.postDataJSON());
       if (writes.at(-1).id === 'single-runtime') return route.fulfill({ json: { run_id: 'read-failure', count: 1, skipped: 0 } });
       const id = writes.at(-1).id;
-      if (id === catalog.auth_id) return route.fulfill({json:{count:0,skipped:0,reason:'对象已按错误规则暂停，退出运维检测。'}});
+      if (id === catalog.auth_id) return route.fulfill({json:{count:0,skipped:0,reason:'对象已按错误策略停用，退出运维检测。'}});
       if (id === 'manual-disabled' || id === 'retained') return route.fulfill({json:{count:0,skipped:1,skip_details:[{auth_id:id,
         code:id === 'retained' ? 'quality_paused' : 'manual_disabled',reason:id === 'retained' ? '历史质量暂停仍然生效。' : '指定对象已被人工停用。'}]}});
       assert.equal(writes.at(-1).id, 'rule');
@@ -108,8 +109,8 @@ async function main() {
       if (state !== 'attention') {
         assert.equal(await action.count(), 0, 'Confirmed handling reconciles from current CPA state without an acknowledgement step');
         assert.match(await record.innerText(), state === 'disabled'
-          ? /已按错误规则停用，退出答题和恢复复检.*正常状态读取会自动结束旧关联/
-          : /已移除凭证.*不会自动重建凭证/);
+          ? /已按错误规则停用，仍停用期间退出答题和恢复复检.*在 CPA 手动启用后，后台会核对当前状态；仍启用的规则按当前范围参加后续巡检/
+          : /已记录 CPA 删除.*不会自动重建凭证/);
       }
     }
     await page.click('#ops-all-rules');
@@ -143,10 +144,13 @@ async function main() {
       await page.keyboard.press('Escape'); assert(await link.evaluate(n => n === document.activeElement));
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    pending = true; await page.click('#operations-history [data-run=catalog]');
-    await content.getByText('正在暂停凭证').waitFor(); assert(await el('#quality-detail-cancel').isVisible());
+    pending = 'policy_check_pending'; await page.click('#operations-history [data-run=catalog]');
+    await content.getByText('正在核对处置条件', { exact:true }).waitFor();
+    assert(await el('#quality-detail-cancel').isHidden());
+    pending = 'disable_pending';
+    await content.getByText('正在由 CPA 停用凭证').waitFor(); assert(await el('#quality-detail-cancel').isVisible());
     assert.equal(await content.locator('.sample').count(), 0); pending = false;
-    await content.getByText('已暂停凭证', { exact: true }).waitFor(); await page.keyboard.press('Escape');
+    await content.getByText('CPA 已停用凭证', { exact: true }).waitFor(); await page.keyboard.press('Escape');
     await page.click('#ops-batch-clear'); await el('#operations-history [data-run=http]').click();
     await content.getByText('上游已确认指定模型不支持', { exact: true }).first().waitFor();
     assert.equal(await content.locator('.sample').count(), 1); const actual = await download(); assert.equal(actual.samples[0].upstream_condition, 'model_unsupported');
@@ -155,14 +159,14 @@ async function main() {
     await content.getByText('目录或凭证资格未能再次确认，未执行处置').waitFor();
     await content.getByText('已检测', { exact: true }).waitFor();
     assert.equal((await download()).status, 'skipped');
-    assert.doesNotMatch(await content.innerText(), /400\/404|已暂停凭证|处置结果待核对/); assert.equal(await content.locator('.sample').count(), 0);
+    assert.doesNotMatch(await content.innerText(), /400\/404|CPA 已停用凭证|处置结果待核对/); assert.equal(await content.locator('.sample').count(), 0);
     await shot('catalog-recheck'); await page.keyboard.press('Escape');
     for (const row of rows.slice(4, 6)) {
       await page.click('#operations-history [data-run="' + row.id + '"]');
       await content.locator('.quality-detail-facts').getByText('当前凭证状态检查', { exact: true }).waitFor();
       await content.locator('.quality-detail-byline').getByText('当前凭证状态检查', { exact: true }).waitFor();
       await content.getByText(row.preflight_detail.reason, { exact: true }).waitFor();
-      assert.doesNotMatch(await content.innerText(), /模型不支持|400\/404|已暂停凭证|跳过原因/);
+      assert.doesNotMatch(await content.innerText(), /模型不支持|400\/404|CPA 已停用凭证|跳过原因/);
       assert.equal(await content.locator('.sample').count(), 0);
       const doc = await download(); assert.equal(doc.status, row.status); assert.deepEqual(doc.preflight_detail, row.preflight_detail);
       await page.keyboard.press('Escape');
@@ -176,12 +180,12 @@ async function main() {
       for (const surface of [list, facts]) {
         assert(surface.includes(state), row.id + ' state: ' + surface);
         assert(surface.includes(surface === list && state === '已检测' ? '未请求上游' : explanation), row.id + ' reason: ' + surface);
-        if (state !== '已检测') assert.doesNotMatch(surface, /已检测|CPA 目录未注册所选模型|已暂停凭证/);
+        if (state !== '已检测') assert.doesNotMatch(surface, /已检测|CPA 目录未注册所选模型|CPA 已停用凭证/);
       }
       assert.equal(await content.locator('.sample').count(), 0);
       assert.deepEqual(await download(), row); await page.keyboard.press('Escape');
     }
-    for (const [id, message] of [['manual-disabled', '人工停用'], ['retained', '质量暂停'], [catalog.auth_id, '按错误规则暂停']]) {
+    for (const [id, message] of [['manual-disabled', '人工停用'], ['retained', '质量暂停'], [catalog.auth_id, '按错误策略停用']]) {
       await page.click('[data-rule-run="' + id + '"]');
       await el('#ops-dispatch-receipt').filter({ hasText: message }).waitFor();
     }

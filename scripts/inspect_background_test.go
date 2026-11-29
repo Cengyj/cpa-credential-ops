@@ -103,6 +103,21 @@ func TestBackgroundPendingCommandPreventsMaintenanceWindow(t *testing.T) {
 	}
 }
 
+func TestBackgroundWaitsForPostExecutionPolicyDecision(t *testing.T) {
+	accounts := backgroundFixture(t, true, nil)
+	for _, action := range []string{"policy_check_pending", "disable_pending", "restore_pending", "delete_pending", "observe_only"} {
+		t.Run(action, func(t *testing.T) {
+			quality := backgroundFixture(t, false, func(tx *bolt.Tx) error {
+				return tx.Bucket([]byte("runs")).Put([]byte("run"), []byte(`{"status":"completed","action_status":"`+action+`"}`))
+			})
+			report, err := inspect(quality, accounts)
+			if err != nil || report.Quiet != (action == "observe_only") || report.Quiet != (report.Quality.ActiveRuns == 0) {
+				t.Fatal(report, err)
+			}
+		})
+	}
+}
+
 func TestBackgroundReportsEarliestAuthorizedTimer(t *testing.T) {
 	quality := backgroundFixture(t, false, func(tx *bolt.Tx) error {
 		meta := tx.Bucket([]byte("meta"))

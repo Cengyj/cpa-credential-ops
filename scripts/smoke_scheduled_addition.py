@@ -80,9 +80,9 @@ def verify_scheduled_addition(prefix, request, restart, root, initial, credentia
     plan['provider_keys'] = {'Bearer ' + provider_key: provider_name}
     plan['accounts'][provider_name] = ['4'] * 4
     (root / 'round.json').write_text(json.dumps(plan))
-    request('/v8/management/config/api-keys/openai-compatibility', [{
+    request('/v8/management/config/api-keys/codex', [{
         'name': provider_name, 'base-url': 'http://127.0.0.1:18887/v1',
-        'models': [{'name': wire_model, 'alias': model}], 'keys': [{'api-key': provider_key}],
+        'models': [{'name': wire_model, 'alias': model, 'thinking': {'levels': ['high']}}], 'keys': [{'api-key': provider_key}],
     }], 'PUT')
     wait_until(next_due + 145, lambda: len(recorded_calls()) >= 5, 'Authenticated next tick did not reach both OAuth and new provider route')
     assert {(c['account'], c['model'], c['outcome']) for c in recorded_calls()[3:]} == {

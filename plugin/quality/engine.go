@@ -11,9 +11,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 type Engine struct {
+	completedDeleteKeys   map[string]string
 	ruleRevocations       map[string]bool
 	deletionWorkerRunning bool
 	scanCancels           map[string]context.CancelFunc
@@ -97,8 +100,57 @@ func New(c Config, h Host) (*Engine, error) {
 	go en.watchFinishedRounds()
 	return en, nil
 }
+
+const interruptedBeforeDispatchMessage = "进程停止时任务仍在排队，未派发模型调用。"
+
+func interruptRun(r *Run, now time.Time) {
+	// Workers persist "running" before dispatch. Only queued records prove no call began.
+	r.InterruptedBeforeDispatch = r.Status == "queued"
+	if r.InterruptedBeforeDispatch {
+		r.Error = interruptedBeforeDispatchMessage
+	} else {
+		r.Error = "process stopped; upstream calls are never replayed automatically"
+	}
+	r.Status, r.CompletedAt = "interrupted", &now
+}
+
 func (en *Engine) load() error {
 	en.loadedAt = en.now()
+	if e := en.store.each("rules", func(key, raw []byte) error {
+		var r Rule
+		if e := json.Unmarshal(raw, &r); e != nil {
+			return e
+		}
+		if r.ID == "" || r.ID != string(key) {
+			return fmt.Errorf("incomplete quality store: invalid rule identity")
+		}
+		r.Status = ruleStatus(&r)
+		en.rules[r.ID] = &r
+		return nil
+	}); e != nil {
+		return e
+	}
+	var interrupted []*Run
+	if e := en.store.each("runs", func(key, raw []byte) error {
+		var r Run
+		if e := json.Unmarshal(raw, &r); e != nil {
+			return e
+		}
+		if r.ID == "" || r.ID != string(key) {
+			return fmt.Errorf("incomplete quality store: invalid run identity")
+		}
+		if r.Status == "queued" || r.Status == "running" {
+			interruptRun(&r, en.now())
+			interrupted = append(interrupted, &r)
+		} else if r.ActionStatus == policyCheckPending {
+			r.ActionStatus = policyCheckInterrupted
+			interrupted = append(interrupted, &r)
+		}
+		en.runs[r.ID] = &r
+		return nil
+	}); e != nil {
+		return e
+	}
 	if err := en.interruptRuleCommands(); err != nil {
 		return err
 	}
@@ -117,40 +169,11 @@ func (en *Engine) load() error {
 		return err
 	}
 	en.timers = timers
-	if e := en.store.All("rules", func(raw []byte) error {
-		var r Rule
-		if e := json.Unmarshal(raw, &r); e != nil {
-			return e
-		}
-		r.Status = ruleStatus(&r)
-		en.rules[r.ID] = &r
-		return nil
-	}); e != nil {
-		return e
-	}
 	if err := en.loadQualitySettings(); err != nil {
 		return err
 	}
 	if err := en.migrateRuleScopes(previousProviders); err != nil {
 		return err
-	}
-	var interrupted []*Run
-	if e := en.store.All("runs", func(raw []byte) error {
-		var r Run
-		if e := json.Unmarshal(raw, &r); e != nil {
-			return e
-		}
-		if r.Status == "queued" || r.Status == "running" {
-			r.Status = "interrupted"
-			now := en.now()
-			r.CompletedAt = &now
-			r.Error = "process stopped; upstream calls are never replayed automatically"
-			interrupted = append(interrupted, &r)
-		}
-		en.runs[r.ID] = &r
-		return nil
-	}); e != nil {
-		return e
 	}
 	for _, r := range interrupted {
 		if e := en.store.Put("runs", r.ID, r); e != nil {
@@ -163,6 +186,26 @@ func (en *Engine) load() error {
 	}
 	if err := en.migrateRuleDeletion(); err != nil {
 		return err
+	}
+	// Older stores may have cleared their runs while keeping the original
+	// dispatch links. Repair those receipts before serving task navigation.
+	visibleBatches := make(map[string]bool)
+	for _, run := range en.runs {
+		if !run.HistoryCleared && run.Config.ScopeBatchID != "" {
+			visibleBatches[run.Config.ScopeBatchID] = true
+		}
+	}
+	owners := map[string]string{}
+	if err := en.store.Write(func(tx *bolt.Tx) error {
+		return en.clearDispatchResultLinks(tx, nil, visibleBatches, owners)
+	}); err != nil {
+		return err
+	}
+	for id, r := range en.runs {
+		r.dispatchCommand = owners[r.Config.ScopeBatchID]
+		if r.dispatchCommand == "" {
+			r.dispatchCommand = owners[id]
+		}
 	}
 	if err := en.recoverDisabledSources(); err != nil {
 		return err
@@ -203,8 +246,7 @@ func (en *Engine) Close() error {
 	for id, r := range en.runs {
 		if r.Status == "queued" {
 			next := cloneRun(r)
-			next.Status = "interrupted"
-			next.CompletedAt = &now
+			interruptRun(next, now)
 			pending.runs[id] = next
 		}
 	}

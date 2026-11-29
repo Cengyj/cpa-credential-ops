@@ -3,6 +3,7 @@
 import json
 import ssl
 import sys
+import time
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
@@ -43,11 +44,17 @@ class Upstream(BaseHTTPRequestHandler):
         else:
             outcome = plan['outcomes'][len(lines)]
         with calls.open('a') as record:
-            entry = {'model': model, 'outcome': outcome, 'disabled': bool(credential.get('disabled'))}
+            entry = {'model': model, 'outcome': outcome, 'disabled': bool(credential.get('disabled')),
+                     'stream': payload.get('stream'), 'reasoning_effort': (payload.get('reasoning') or {}).get('effort') or payload.get('reasoning_effort')}
             if 'accounts' in plan:
                 entry['account'] = email
             record.write(json.dumps(entry) + '\n')
 
+        if plan.get('hold_sample') == len(lines) + 1:
+            (ROOT / 'sample-entered').touch()
+            deadline = time.monotonic() + 25
+            while (ROOT / 'hold-sample').exists() and time.monotonic() < deadline:
+                time.sleep(.025)
         if isinstance(outcome, dict):
             self.respond('application/json', json.dumps({'error': outcome['error']}).encode(),
                          outcome['status'], outcome.get('headers'))
@@ -140,11 +147,30 @@ class RecordingRelay(BaseHTTPRequestHandler):
         if access:
             with self.lock, (ROOT / 'target-reads.jsonl').open('a') as stream:
                 stream.write(json.dumps(access) + '\n')
+        gate = ROOT / 'hold-policy.json'
+        if self.command == 'GET' and route.path == '/v8/management/config/api-keys/codex' and gate.is_file():
+            target = json.loads(gate.read_text())
+            if (ROOT / 'calls.jsonl').is_file() and len((ROOT / 'calls.jsonl').read_text().splitlines()) >= target['calls']:
+                audit = HTTPConnection('127.0.0.1', 18379, timeout=5)
+                try:
+                    audit.request('GET', '/v0/management/plugins/model-quality/runs?rule_id=' + target['rule'],
+                                  headers={'Authorization': self.headers['Authorization']})
+                    rows = json.loads(audit.getresponse().read())['items']
+                finally:
+                    audit.close()
+                # The probe validates its snapshot too. Hold only the later
+                # policy read, after all model samples have durably finished.
+                if any(row.get('completed_at') for row in rows):
+                    (ROOT / 'policy-read-entered').touch()
+                    until = time.monotonic() + 25
+                    while gate.exists() and time.monotonic() < until:
+                        time.sleep(.025)
         conn = HTTPConnection('127.0.0.1', 18379, timeout=15)
         try:
-            conn.request(self.command, self.path, data, {
-                'Content-Type': 'application/json', 'Authorization': self.headers['Authorization'],
-            })
+            headers = {'Content-Type': 'application/json', 'Authorization': self.headers['Authorization']}
+            if self.headers.get('If-Match'):
+                headers['If-Match'] = self.headers['If-Match']
+            conn.request(self.command, self.path, data, headers)
             response = conn.getresponse()
             body = response.read()
         finally:
@@ -156,6 +182,8 @@ class RecordingRelay(BaseHTTPRequestHandler):
                      'disabled': change['disabled']}
         elif self.command == 'DELETE' and route.path == '/v8/management/credentials':
             write = {'method': 'DELETE', 'name': parse_qs(route.query).get('name', [None])[0]}
+        elif self.command == 'PUT' and route.path == '/v8/management/config/api-keys/codex':
+            write = {'method': 'PUT', 'conditional': bool(self.headers.get('If-Match'))}
         if write:
             write['cpa_status'] = response.status
             with self.lock, (ROOT / 'writes.jsonl').open('a') as stream:
@@ -168,7 +196,7 @@ class RecordingRelay(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_GET = do_POST = do_PATCH = do_DELETE = forward
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = forward
 
 
 if __name__ == '__main__':

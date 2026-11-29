@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cliproxyapi-plugins/model-quality/taskquery"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	bolt "go.etcd.io/bbolt"
 )
@@ -186,6 +187,80 @@ func TestManualDeletionOnlyRemovesMarkerAndExplicitClearPreservesRecovery(t *tes
 	en.executeTask(task)
 	if en.runs[task.id].ActionStatus != "credential_restored" {
 		t.Fatal(en.runs[task.id].ActionStatus)
+	}
+}
+
+func TestRoundEndRemovalExpiresEvidenceBeforeIdenticalFileReturns(t *testing.T) {
+	f := managementTestFixture(t)
+	en := f.engine
+	rule := f.rule(t, disableCredential, false, false)
+	original := f.entries["one"]
+	f.answers["a"] = "5"
+	rows, err := f.round(t, rule)
+	if err != nil || len(rows) != 1 || rows[0].ActionStatus != "credential_suspended" {
+		t.Fatal("fixture did not suspend the file", err)
+	}
+	beforeRemoval := rows[0]
+	delete(f.entries, "one")
+	if err := en.checkFinishedRounds(t.Context()); err != nil || en.managed["one"] != nil {
+		t.Fatal("round-end check did not remove the verified missing marker", err)
+	}
+	var stored Run
+	if err := en.store.Get("runs", beforeRemoval.ID, &stored); err != nil || !stored.HandlingEvidenceExpired || len(stored.Samples) != len(beforeRemoval.Samples) {
+		t.Error("round-end removal did not retain the history and expire its authority in storage", err)
+	}
+
+	f.entries["one"] = original
+	en.mu.Lock()
+	en.decideLocked(beforeRemoval)
+	en.mu.Unlock()
+	if len(f.patches) != 1 || f.entries["one"].Disabled || en.managed["one"] != nil {
+		t.Fatalf("old result changed the recreated file: status writes=%d disabled=%v", len(f.patches), f.entries["one"].Disabled)
+	}
+	if err := en.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(en.cfg, f.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	row, err := reopened.Run(beforeRemoval.ID)
+	if err != nil || !row.HandlingEvidenceExpired || row.ActionStatus != "credential_cycle_changed" || reopened.managed["one"] != nil || len(f.patches) != 1 {
+		t.Fatal("restart did not retain the expired result and removed marker", err)
+	}
+}
+
+func TestRoundEndRemovalRollsBackWithEvidenceWrite(t *testing.T) {
+	f := managementTestFixture(t)
+	en := f.engine
+	rule := f.rule(t, disableCredential, false, false)
+	f.answers["a"] = "5"
+	rows, err := f.round(t, rule)
+	if err != nil || len(rows) != 1 || rows[0].ActionStatus != "credential_suspended" {
+		t.Fatal("fixture did not suspend the file", err)
+	}
+	runID := rows[0].ID
+	marker := en.managed["one"]
+	// A nested bucket cannot be overwritten by an ordinary projection row.
+	if err := en.store.Write(func(tx *bolt.Tx) error {
+		index := tx.Bucket([]byte(taskquery.IndexBucket))
+		key := []byte("runs\x00" + runID)
+		if err := index.Delete(key); err != nil {
+			return err
+		}
+		_, err := index.CreateBucket(key)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delete(f.entries, "one")
+	if err := en.checkFinishedRounds(t.Context()); err == nil {
+		t.Fatal("round-end removal succeeded while its evidence could not be persisted")
+	}
+	var stored CredentialDisposition
+	if en.managed["one"] != marker || en.runs[runID].HandlingEvidenceExpired || en.store.Get("meta", dispositionPrefix+"one", &stored) != nil || stored.ActionID != marker.ActionID {
+		t.Fatal("failed evidence write removed the marker or published partial state")
 	}
 }
 

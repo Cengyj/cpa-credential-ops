@@ -424,8 +424,8 @@ async function test() {
     // The second call was never admitted. The first sample and the original reason survive both views.
     let verifiedBudgets = 0;
     for (const [error, message] of [
-      ['budget_exhausted', '当时的调用预算不足，记录未区分具体上限。'],
-      ['token_budget_exhausted', '当日 token 预算不足，未发起这次模型调用。'],
+      ['budget_exhausted', '历史任务的调用预算不足，原记录未区分次数或 token 限额。'],
+      ['token_budget_exhausted', '历史任务受当日 token 额度限制，这次模型调用未发出。'],
     ]) {
       run = { ...run, id: 'budget-' + ++verifiedBudgets, status: 'failed', error, config: { ...run.config, samples: 2 },
         samples: [{ model: run.config.models[0], index: 0, output: answers[0], execution_status: 'completed', quality_verdict: 'unknown', answer_match: 'correct' }] };

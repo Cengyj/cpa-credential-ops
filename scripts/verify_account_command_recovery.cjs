@@ -51,6 +51,10 @@ async function main() {
             if (status === 'missing') return route.fulfill({status:404,json:{code:'command_not_accepted'}});
             return route.fulfill({json:receipt(id)});
           }
+          if (request.method() === 'GET' && url.searchParams.get('id') === 'synthetic-job-only') {
+            if (url.pathname === prefix + '/login/detail') return route.fulfill({json:{...receipt(writes[0].id).job,email:'receipt@example.test'}});
+            if (url.pathname === prefix + '/login/logs') return route.fulfill({json:{job_id:'synthetic-job-only',revision:2,entries:[],retained_count:0}});
+          }
           if (request.method() === 'GET') return route.continue();
           assert.equal(request.method(),'POST'); assert.equal(url.pathname,prefix + '/login' + path);
           const id = request.headers()['idempotency-key'], body = request.postDataJSON();
@@ -80,6 +84,20 @@ async function main() {
         assert.equal(writes.length,1); assert(reads.includes(original)); assert.match(await note.innerText(),new RegExp(original));
         if (kind === 'reset_totp') assert.match(await note.innerText(),/新 2FA 已保存/);
         if (status === 'accepted') assert.match(await note.innerText(),/synthetic-job-only/);
+        if (name === 'first_login') {
+          await page.locator('#account-history-open').click();
+          await page.locator('#login-task-search').fill('different-record');
+          await page.locator('#login-task-filter').selectOption('issues');
+          await page.locator('#login-history-dialog').press('Escape');
+          const openJob = note.getByRole('button',{name:'查看任务 synthetic-job-only'});
+          await openJob.click();
+          await page.locator('.login-detail-identity').filter({hasText:'receipt@example.test'}).waitFor();
+          assert.equal(await page.locator('#login-task-search').inputValue(),'');
+          assert.equal(await page.locator('#login-task-filter').inputValue(),'all');
+          await page.locator('[data-login-job="synthetic-job-only"][aria-pressed=true]').waitFor();
+          await page.locator('#login-history-dialog').press('Escape');
+          assert(await openJob.evaluate(node=>node===document.activeElement));
+        }
         if (status === 'reconciliation_required' || status === 'expired') {
           const boundary = reads.length;
           await execute();

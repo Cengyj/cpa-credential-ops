@@ -2,7 +2,6 @@ package quality
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -309,27 +308,32 @@ func TestIntentReconciliationNeverReplaysReleasedAction(t *testing.T) {
 		t.Fatal("released intent replayed")
 	}
 }
-func TestDailyBudgetPersistsAndUsageUnknown(t *testing.T) {
+func TestDailyAccountingPersistsReservationsWithUnknownUsage(t *testing.T) {
 	en, _ := lifeFixture(t)
-	en.cfg.DailyTokens = 64
 	if _, e := en.reserve(64); e != nil {
 		t.Fatal(e)
 	}
 	if e := en.account(en.budget.Day, nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := en.reserve(64); e == nil {
-		t.Fatal("unknown usage released the reserved token budget")
+	if _, e := en.reserve(64); e != nil {
+		t.Fatal(e)
+	}
+	if e := en.account(en.budget.Day, &Usage{Total: -1}); e != nil {
+		t.Fatal(e)
 	}
 	var b Budget
 	if e := en.store.Get("meta", "budget", &b); e != nil {
 		t.Fatal(e)
 	}
-	if b.Calls != 1 || b.UnknownUsage != 1 || b.KnownTokens != 0 {
-		t.Fatal(fmt.Sprint(b))
+	if b.Calls != 2 || b.UnknownUsage != 2 || b.KnownTokens != 0 || b.ReservedTokens != 128 || b != en.budget {
+		t.Fatal("unknown usage lost a reservation or changed known totals", b)
 	}
 	en.now = func() time.Time { return time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC) }
 	if _, e := en.reserve(64); e != nil {
 		t.Fatal("UTC day did not advance", e)
+	}
+	if en.budget != (Budget{Day: "2026-11-14", Calls: 1, ReservedTokens: 64}) {
+		t.Fatal("new day carried over yesterday's reservations", en.budget)
 	}
 }

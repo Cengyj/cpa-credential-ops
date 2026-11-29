@@ -211,9 +211,9 @@ func (en *Engine) queryRules(query url.Values) map[string]any {
 	orphaned := make([]HandlingSummary, 0)
 	for _, d := range en.managed {
 		if i, ok := positions[d.RuleID]; ok && activeDisposition(d) {
-			views[i].Handling = append(views[i].Handling, handlingSummary(d))
+			views[i].Handling = append(views[i].Handling, en.handlingSummaryLocked(d))
 		} else if en.orphanedHandlingLocked(d) {
-			orphaned = append(orphaned, handlingSummary(d))
+			orphaned = append(orphaned, en.handlingSummaryLocked(d))
 		}
 	}
 	for _, v := range views {

@@ -41,7 +41,7 @@ func needsScopeSnapshot(rule *Rule, t Target) bool {
 }
 
 func recoveryMember(rule *Rule, t Target, d *CredentialDisposition) bool {
-	return disabledObject(t) && activeDisposition(d) && d.State == "disabled" && d.RuleID == rule.ID &&
+	return disabledObject(t) && activeDisposition(d) && d.State == "disabled" && answerOwner(d) == rule.ID &&
 		errorPolicyDisabled(d).Code == "" && rule.AutoRestore && rule.Action == disableCredential
 }
 

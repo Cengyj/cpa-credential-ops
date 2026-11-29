@@ -1016,6 +1016,13 @@ body:has(#rule-dialog[open]) { overflow: hidden; }
 .setting-timer .switch { width: fit-content; min-height: 30px; gap: 8px; font-weight: 600; cursor: pointer; }
 #rule-schedule-note, #rule-retention-note { margin-top: 3px; }
 .editor-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 14px 24px max(14px,env(safe-area-inset-bottom,0px)); border-top: 1px solid var(--border); background: var(--bg); }
+.editor-footer:has(#rule-policy-summary) { position: relative; }
+.rule-footer-status { min-width: 0; }
+#rule-policy-summary summary { color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; padding-block: 4px; }
+#rule-policy-summary summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#rule-policy-summary dl { position: absolute; inset-inline: 0; bottom: 100%; margin: 0; padding: 12px 20px; max-height: min(40dvh, 240px); overflow: auto; overscroll-behavior: contain; display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 6px 14px; border-block: 1px solid var(--border); background: var(--bg); box-shadow: 0 -4px 12px var(--shadow-color,rgba(0,0,0,.08)); font-size: 13px; line-height: 1.5; }
+#rule-policy-summary dt { color: var(--muted); }
+#rule-policy-summary dd { margin: 0; overflow-wrap: anywhere; }
 .editor-dirty { min-width: 0; color: var(--muted); font-size: 12px; }
 .editor-dirty[data-changed=true]::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; border-radius: 50%; vertical-align: 1px; background: var(--accent); }
 .rule-actions { display: flex; flex: none; gap: 6px; }
@@ -1082,9 +1089,10 @@ body:has(#rule-dialog[open]) { overflow: hidden; }
 @media (max-width: 600px) {
   #rule-dialog { width: calc(100% - 20px); max-height: calc(100dvh - 24px); }
   #rule-form { max-height: calc(100dvh - 26px); }
-  .host-themed #rule-dialog { margin-block: 76px 12px; max-height: calc(100dvh - 88px); }
-  .host-themed #rule-form { max-height: calc(100dvh - 90px); }
 }
+/* CPA floats its management controls over the top-right of the iframe. */
+.host-themed #rule-dialog { margin-block: max(80px,calc((100dvh - 900px) / 2)) 12px; max-height: calc(100dvh - 92px); }
+.host-themed #rule-form { max-height: calc(100dvh - 94px); }
 @media (forced-colors: active) { .effort-scale input:checked + span, .rule-shortcut[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px; } }
 .scope-banner, .release-consequence { padding: 12px 14px; margin-top: 12px; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 11px; line-height: 1.8; }
 .release-scope + .release-scope { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 20px; }

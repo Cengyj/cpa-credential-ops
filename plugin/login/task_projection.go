@@ -90,6 +90,8 @@ func jobTask(record storedJob) *taskquery.Summary {
 		switch {
 		case row.OutcomeUnknown:
 			row.Progress.Unknown = 1
+		case v.Status == "cancelled":
+			row.Progress.Cancelled = 1
 		case v.Status == "committed" || v.Status == "succeeded":
 			row.Progress.Succeeded = 1
 		default:
@@ -97,6 +99,13 @@ func jobTask(record storedJob) *taskquery.Summary {
 		}
 	}
 	return row
+}
+
+func batchTaskStatus(item batchOutcome) string {
+	if item.Status == "failed" && item.Code == "cancelled" {
+		return "cancelled"
+	}
+	return item.Status
 }
 
 func batchTask(id string, v batchReceipt, created time.Time) *taskquery.Summary {
@@ -111,24 +120,34 @@ func batchTask(id string, v batchReceipt, created time.Time) *taskquery.Summary 
 		row.Stage = "cancelling"
 	}
 	for _, item := range v.Items {
-		switch item.Status {
-		case "uploaded", "existing":
+		switch batchTaskStatus(item) {
+		case "uploaded", "existing", "succeeded":
 			row.Progress.Succeeded++
 		case "failed":
 			row.Progress.Failed++
+		case "cancelled":
+			row.Progress.Cancelled++
 		default:
 			row.Progress.Unknown++
 		}
 	}
 	if v.Kind == "inspection" {
-		row.Progress.Succeeded = v.Completed
+		// Older receipts recorded processed counts, including SDK read
+		// failures, without storing each observation's execution outcome.
+		row.Progress.Unknown += max(0, v.Completed-len(v.Items))
 		row.Object.Label = "批量巡检"
 	} else {
 		row.Object.Label = "转换上传"
+		row.OutcomeUnknown = v.Status == "reconciliation_required" || row.Progress.Unknown > 0
 	}
-	row.OutcomeUnknown = v.Status == "reconciliation_required" || row.Progress.Unknown > 0
 	row.NeedsAttention = row.OutcomeUnknown || v.Status == "failed" || v.Status == "interrupted" || row.Progress.Failed > 0
 	row.Summary = fmt.Sprintf("已处理 %d / %d 项，%d 项失败，%d 项待核对", v.Completed, v.Total, row.Progress.Failed, row.Progress.Unknown)
+	if row.Progress.Cancelled > 0 {
+		row.Summary += fmt.Sprintf("，%d 项已取消", row.Progress.Cancelled)
+	}
+	if v.Kind == "inspection" && v.Completed > len(v.Items) {
+		row.Summary = fmt.Sprintf("历史巡检已处理 %d / %d 项，%d 项未记录逐项结果", v.Completed, v.Total, v.Completed-len(v.Items))
+	}
 	return row
 }
 
@@ -187,39 +206,42 @@ func prepareTaskIndex(tx *bolt.Tx) error {
 }
 
 func (s *Service) TaskProvider() taskquery.Provider {
+	present := func(row taskquery.Summary) taskquery.Summary {
+		if row.Active && s.ctx.Err() != nil {
+			row.Active = false
+			row.Status = "awaiting_verification"
+			row.Stage = row.Status
+			row.OutcomeUnknown = true
+			row.NeedsAttention = true
+			row.Summary = "服务已停止；恢复后按原任务核对"
+		}
+		return row
+	}
 	read := func(emit func(taskquery.Summary) error) error {
 		return s.journal.db.View(func(tx *bolt.Tx) error {
 			return taskquery.ScanIndex(tx, func(row taskquery.Summary) error {
-				if s.ctx.Err() != nil && row.Active {
-					row.Active = false
-					row.Status = "awaiting_verification"
-					row.Stage = row.Status
-					row.OutcomeUnknown = true
-					row.NeedsAttention = true
-					row.Summary = "服务已停止；恢复后按原任务核对"
-				}
-				return emit(row)
+				return emit(present(row))
 			})
 		})
 	}
 	detail := func(ref string) (taskquery.Summary, error) {
-		if !strings.HasPrefix(ref, "account_job:") && !strings.HasPrefix(ref, "account_batch:") {
+		kind, id, _ := strings.Cut(ref, ":")
+		var bucket string
+		switch kind {
+		case "account_job":
+			bucket = "jobs"
+		case "account_batch":
+			bucket = batchBucket
+		default:
 			return taskquery.Summary{}, taskquery.ErrNotFound
 		}
-		var result taskquery.Summary
-		err := read(func(row taskquery.Summary) error {
-			if row.Ref == ref {
-				result = row
-			}
-			return nil
+		var row taskquery.Summary
+		err := s.journal.db.View(func(tx *bolt.Tx) error {
+			var err error
+			row, err = taskquery.ReadIndex(tx, bucket, id, ref)
+			return err
 		})
-		if err != nil {
-			return result, err
-		}
-		if result.Ref == "" {
-			return result, taskquery.ErrNotFound
-		}
-		return result, nil
+		return present(row), err
 	}
 	return taskquery.Provider{Name: "accounts", Scan: read, Detail: detail, DetailPage: func(ref string, offset, limit int) (taskquery.Summary, error) {
 		if strings.HasPrefix(ref, "account_batch:") {
@@ -229,8 +251,7 @@ func (s *Service) TaskProvider() taskquery.Provider {
 	}}
 }
 
-// Conversion receipts retain per-item outcomes, not the imported source or
-// credential body. Read their public allowlist only on a bounded detail page.
+// Emit the public subset of each batch outcome only on a bounded detail page.
 func (s *Service) taskBatchDetail(id string, offset, limit int) (taskquery.Summary, error) {
 	var row taskquery.Summary
 	err := s.journal.db.View(func(tx *bolt.Tx) error {
@@ -258,7 +279,7 @@ func (s *Service) taskBatchDetail(id string, offset, limit int) (taskquery.Summa
 		end := start + min(limit, len(v.Items)-start)
 		page := &taskquery.ResultPage{Items: []taskquery.Outcome{}, Offset: start, Limit: limit, Total: len(v.Items), HasMore: end < len(v.Items)}
 		for _, item := range v.Items[start:end] {
-			out := taskquery.Outcome{Index: item.Index, Status: item.Status, Enabled: item.Enabled}
+			out := taskquery.Outcome{Index: item.Index, Status: batchTaskStatus(item), Enabled: item.Enabled}
 			if item.Code != "" {
 				switch item.Code {
 				case "conversion_already_present", "conversion_previously_uploaded":

@@ -43,11 +43,23 @@ func (en *Engine) protectProviderRoundLocked(held map[providerEvidenceRound]bool
 	}
 }
 
+func (en *Engine) retainedPauseRulesLocked() map[string]bool {
+	rules := make(map[string]bool)
+	for _, d := range en.managed {
+		if retainedPauseDisposition(d) && d.RuleID != "" {
+			rules[d.RuleID] = true
+		}
+	}
+	return rules
+}
+
 func (en *Engine) ruleHistoryEvidenceLocked() (confirmed, unresolved map[string]bool) {
 	confirmed, unresolved = make(map[string]bool), make(map[string]bool)
 	for _, d := range en.managed {
 		var runs map[string]bool
 		switch {
+		case retainedPauseDisposition(d):
+			runs = unresolved
 		case errorPolicyDisabled(d).Code != "":
 			runs = confirmed
 		case activeDisposition(d) && d.State != "disabled" && d.State != "deleted":
@@ -62,8 +74,12 @@ func (en *Engine) ruleHistoryEvidenceLocked() (confirmed, unresolved map[string]
 		}
 	}
 	held := make(map[providerEvidenceRound]bool)
-	for _, r := range en.runs {
+	pauseOwners := en.retainedPauseRulesLocked()
+	for id, r := range en.runs {
 		en.protectProviderRoundLocked(held, r)
+		if pauseOwners[r.Config.RuleID] {
+			unresolved[id] = true
+		}
 	}
 	if len(held) != 0 {
 		for id, r := range en.runs {
@@ -79,7 +95,7 @@ func (en *Engine) ruleHistoryEvidenceLocked() (confirmed, unresolved map[string]
 // An outstanding write still needs its complete run and audit for reconciliation.
 func (en *Engine) handlingEvidenceLocked(run *Run) bool {
 	d := en.managed[run.Config.AuthID]
-	if (errorPolicyDisabled(d).Code != "" || activeDisposition(d) && d.State == "attention") &&
+	if (retainedPauseDisposition(d) || errorPolicyDisabled(d).Code != "" || activeDisposition(d) && d.State == "attention") &&
 		(d.RunID == run.ID || d.TriggerRunID == run.ID) {
 		return true
 	}
@@ -127,29 +143,7 @@ func (en *Engine) clearRuleHistory() (historyClearResult, error) {
 			}
 		}
 	}
-	updates := map[string]*Rule{}
-	for id, r := range en.rules {
-		clearBatch := r.LastScopeBatch != "" && !liveBatches[r.LastScopeBatch]
-		clearLinks := r.LastScopeDispatch != nil && slices.ContainsFunc(r.LastScopeDispatch.Details, func(d ScopeSkipDetail) bool { return cleared[d.RunID] })
-		if !cleared[r.LastRun] && !clearBatch && !clearLinks {
-			continue
-		}
-		n := cloneRule(r)
-		if cleared[r.LastRun] {
-			n.LastRun = ""
-		}
-		if clearBatch {
-			n.LastScopeBatch = ""
-		}
-		if clearLinks {
-			for i, detail := range n.LastScopeDispatch.Details {
-				if cleared[detail.RunID] {
-					n.LastScopeDispatch.Details[i].RunID = ""
-				}
-			}
-		}
-		updates[id] = n
-	}
+	updates := en.clearedRuleLinks(cleared, liveBatches)
 	if len(drop) == 0 && len(archive) == 0 && len(updates) == 0 {
 		return result, nil
 	}
@@ -164,7 +158,10 @@ func (en *Engine) clearRuleHistory() (historyClearResult, error) {
 				return err
 			}
 		}
-		return deleteRuleRecords(tx, drop, "", nil, nil)
+		if err := deleteRuleRecords(tx, drop, "", nil, nil); err != nil {
+			return err
+		}
+		return en.clearDispatchResultLinks(tx, cleared, liveBatches, nil)
 	})
 	if err != nil {
 		return historyClearResult{}, err
@@ -179,6 +176,148 @@ func (en *Engine) clearRuleHistory() (historyClearResult, error) {
 		*en.rules[id] = *r
 	}
 	return result, nil
+}
+
+func (en *Engine) clearedRuleLinks(cleared, liveBatches map[string]bool) map[string]*Rule {
+	updates := map[string]*Rule{}
+	for id, r := range en.rules {
+		clearBatch := r.LastScopeBatch != "" && !liveBatches[r.LastScopeBatch]
+		removed := func(d ScopeSkipDetail) bool { return cleared[d.RunID] }
+		summary := r.LastScopeDispatch
+		clearLinks := summary != nil && (slices.ContainsFunc(summary.Details, removed) || slices.ContainsFunc(summary.OutOfScopeDetails, removed))
+		if !cleared[r.LastRun] && !clearBatch && !clearLinks {
+			continue
+		}
+		n := cloneRule(r)
+		if cleared[r.LastRun] {
+			n.LastRun = ""
+		}
+		if clearBatch {
+			n.LastScopeBatch = ""
+		}
+		if clearLinks {
+			for _, details := range [][]ScopeSkipDetail{n.LastScopeDispatch.Details, n.LastScopeDispatch.OutOfScopeDetails} {
+				for i := range details {
+					if removed(details[i]) {
+						details[i].RunID = ""
+					}
+				}
+			}
+		}
+		updates[id] = n
+	}
+	return updates
+}
+
+// Clear only navigation into deleted or archived results. The original counts,
+// command hash and completion time still describe the accepted dispatch.
+func (en *Engine) clearDispatchResultLinks(tx *bolt.Tx, cleared, visibleBatches map[string]bool, owners map[string]string) error {
+	commands := tx.Bucket([]byte(ruleCommandsBucket))
+	if commands == nil {
+		return nil
+	}
+	var updates []*ruleCommandRecord
+	if err := commands.ForEach(func(_, raw []byte) error {
+		var cmd ruleCommandRecord
+		if err := json.Unmarshal(raw, &cmd); err != nil {
+			return err
+		}
+		if cmd.Kind != "run" || cmd.State != "completed" || cmd.Result == nil {
+			return nil
+		}
+		if en.trimDispatchLinks(&cmd, cleared, visibleBatches) {
+			updates = append(updates, &cmd)
+		}
+		if owners != nil {
+			if id := cmd.Result.RunID; id != "" {
+				owners[id] = cmd.Key
+			}
+			if id := cmd.Result.BatchID; id != "" {
+				owners[id] = cmd.Key
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, cmd := range updates {
+		if err := put(tx, ruleCommandsBucket, cmd.Key, cmd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (en *Engine) trimDispatchLinks(cmd *ruleCommandRecord, cleared, visibleBatches map[string]bool) bool {
+	res := cmd.Result
+	visible := func(id string) bool {
+		run := en.runs[id]
+		return run != nil && !run.HistoryCleared && !cleared[id]
+	}
+	changed := false
+	if res.RunID != "" && !visible(res.RunID) {
+		res.RunID, changed = "", true
+	}
+	if res.BatchID != "" && !visibleBatches[res.BatchID] {
+		res.BatchID, changed = "", true
+	}
+	for _, details := range [][]ScopeSkipDetail{res.SkipDetails, res.PreflightDetails, res.OutOfScopeDetails} {
+		for i := range details {
+			if id := details[i].RunID; id != "" && !visible(id) {
+				details[i].RunID, changed = "", true
+			}
+		}
+	}
+	if changed {
+		cmd.ResultsCleared = res.RunID == "" && res.BatchID == ""
+	}
+	return changed
+}
+
+// The run carries the key of the dispatch that admitted it. Retention only
+// looks up affected receipts, irrespective of the number of past commands.
+func (en *Engine) retireRunLinks(tx *bolt.Tx, ids []string) (map[string]*Rule, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	cleared, keys := make(map[string]bool, len(ids)), map[string]bool{}
+	for _, id := range ids {
+		cleared[id] = true
+		if r := en.runs[id]; r != nil && r.dispatchCommand != "" {
+			keys[r.dispatchCommand] = true
+		}
+	}
+	visibleBatches := map[string]bool{}
+	for id, r := range en.runs {
+		if !cleared[id] && !r.HistoryCleared && r.Config.ScopeBatchID != "" {
+			visibleBatches[r.Config.ScopeBatchID] = true
+		}
+	}
+	updates := en.clearedRuleLinks(cleared, visibleBatches)
+	for id, r := range updates {
+		if err := put(tx, "rules", id, r); err != nil {
+			return nil, err
+		}
+	}
+	for key := range keys {
+		var cmd ruleCommandRecord
+		commands := tx.Bucket([]byte(ruleCommandsBucket))
+		if commands == nil {
+			return nil, fmt.Errorf("incomplete quality store: missing dispatch receipts")
+		}
+		if err := json.Unmarshal(commands.Get([]byte(key)), &cmd); err != nil {
+			return nil, err
+		}
+		if cmd.Key != key || cmd.Kind != "run" || cmd.State != "completed" || cmd.Result == nil {
+			return nil, fmt.Errorf("incomplete quality store: invalid dispatch receipt")
+		}
+		if en.trimDispatchLinks(&cmd, cleared, visibleBatches) {
+			if err := put(tx, ruleCommandsBucket, key, &cmd); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return updates, nil
 }
 
 func deleteRuleRecords(tx *bolt.Tx, drop map[string]bool, deletedRule string, keepRuns, keepActions map[string]bool) error {
@@ -251,6 +390,7 @@ func (en *Engine) pruneResultCountsLocked(ruleID string, authIDs ...string) erro
 	type key struct{ rule, auth string }
 	groups := make(map[key][]*Run)
 	held := make(map[providerEvidenceRound]bool)
+	pauseOwners := en.retainedPauseRulesLocked()
 	wanted := make(map[string]bool, len(authIDs))
 	for _, id := range authIDs {
 		if id != "" {
@@ -263,7 +403,7 @@ func (en *Engine) pruneResultCountsLocked(ruleID string, authIDs ...string) erro
 			continue
 		}
 		rule := en.rules[r.Config.RuleID]
-		if rule == nil || rule.MaxResults < 1 || rule.ActionID != "" || rule.BlockedAuthID != "" {
+		if rule == nil || rule.MaxResults < 1 || pauseOwners[rule.ID] || rule.ActionID != "" || rule.BlockedAuthID != "" {
 			continue
 		}
 		k := key{r.Config.RuleID, r.Config.AuthID}
@@ -308,6 +448,7 @@ func (en *Engine) pruneResultCountsLocked(ruleID string, authIDs ...string) erro
 	if len(trims) == 0 && len(drops) == 0 {
 		return nil
 	}
+	var rules map[string]*Rule
 	if err := en.store.Write(func(tx *bolt.Tx) error {
 		for _, r := range trims {
 			if err := put(tx, "runs", r.ID, r); err != nil {
@@ -319,9 +460,14 @@ func (en *Engine) pruneResultCountsLocked(ruleID string, authIDs ...string) erro
 				return err
 			}
 		}
-		return nil
+		var err error
+		rules, err = en.retireRunLinks(tx, drops)
+		return err
 	}); err != nil {
 		return err
+	}
+	for id, r := range rules {
+		*en.rules[id] = *r
 	}
 	for _, r := range trims {
 		en.runs[r.ID] = r

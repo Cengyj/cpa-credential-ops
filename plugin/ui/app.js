@@ -15,9 +15,13 @@ import {
   reasonLabel,
   credentialActions,
   configuredUpstreamActions,
+  effectiveUpstreamActions,
+  canAcknowledgeHandling,
+  handlingScopeNote,
   handlesCredential,
   upstreamConditions,
   date,
+  ruleTime,
   escapeHTML,
   holdsPause,
   items,
@@ -278,7 +282,7 @@ function updateEditorDirty() {
 function protectEditor(action) {
   if (state.editor?.saving) { notice('正在保存当前编辑，请等待结果。'); return; }
   if (!editorDirty()) { action(); return; }
-  actionDialog({ title: '放弃未保存的更改？', description: '当前编辑尚未保存。放弃后将关闭这些更改，已保存的规则和预算不受影响。', confirm: '放弃更改', danger: true, submit: action });
+  actionDialog({ title: '放弃未保存的更改？', description: '放弃后将关闭编辑器并丢弃本次更改。', confirm: '放弃更改', danger: true, submit: action });
 }
 
 const uncertainRuleSaveMessage = '保存结果未确认，草稿已保留。正在按原请求标识读取受理回执。';
@@ -1202,18 +1206,23 @@ function renderTarget(selectModel = false) {
   renderAdmission();
 }
 
-const questionTextEncoder = new TextEncoder();
+const utf8Encoder = new TextEncoder();
+function utf8LimitError(text, limit) {
+  const excess = utf8Encoder.encode(text).length - limit;
+  return excess > 0 ? `至少删减 ${excess.toLocaleString('zh-CN')} 字节（UTF-8 上限 ${limit.toLocaleString('zh-CN')}）` : '';
+}
 function customQuestionTextError(field) {
   const standard = field.id === 'rule-review-standard';
   // Match Go's strings.TrimSpace emptiness check and count the original UTF-8 text.
   if (!standard && !/[^\p{White_Space}]/u.test(field.value)) return '请填写题目内容。';
-  const limit = standard ? 4096 : 16384;
-  const excess = questionTextEncoder.encode(field.value).length - limit;
-  return excess > 0 ? `至少删减 ${excess.toLocaleString('zh-CN')} 字节（UTF-8 上限 ${limit.toLocaleString('zh-CN')}）` : '';
+  return utf8LimitError(field.value, standard ? 4096 : 16384);
 }
 
 function updateQuestionTextValidity(field, custom) {
-  const message = custom ? customQuestionTextError(field) : '';
+  updateTextValidity(field, custom ? customQuestionTextError(field) : '');
+}
+
+function updateTextValidity(field, message) {
   field.setCustomValidity(message);
   const marked = field.hasAttribute('aria-invalid');
   if (message && (field.value || marked)) {
@@ -1732,7 +1741,7 @@ async function readQualityDetail(detail) {
 }
 
 function qualityDetailActive(run) {
-  return run && (active(run) || ['disable_pending', 'restore_pending', 'delete_pending'].includes(run.action_status));
+  return run && (active(run) || ['policy_check_pending', 'disable_pending', 'restore_pending', 'delete_pending'].includes(run.action_status));
 }
 
 detailDialog.addEventListener('close', () => {
@@ -1904,6 +1913,7 @@ function renderRuleContext() {
     dispatchOpen: panel.querySelector('details[data-skip-rule][open]')?.dataset.skipRule === rule.id,
     handlingOpen: panel.querySelector('details[data-rule-handling][open]')?.dataset.ruleHandling === rule.id,
     canAcknowledge: state.resourceStatus.rules === 'ready' && state.targetsFresh,
+    providerDirectoryVerified: state.providerDirectoryVerified,
   }) : '';
   if (html || panel.hasChildNodes()) patchView(panel, html);
   panel.hidden = !html;
@@ -1911,6 +1921,7 @@ function renderRuleContext() {
   const orphaned = state.connected ? renderOrphanedHandling(state.orphanedHandling, credentialName, {
     expanded: !!retained.querySelector('details[open]'),
     canAcknowledge: state.resourceStatus.rules === 'ready' && state.targetsFresh,
+    providerDirectoryVerified: state.providerDirectoryVerified,
     readError: state.resourceStatus.rules === 'error' ? '规则读取失败，保留上次待核对记录。请刷新重试。'
       : state.resourceStatus.targets === 'error' ? '凭证目录读取失败，请刷新后核对。' : '',
   }) : '';
@@ -1933,6 +1944,54 @@ function renderActivityState() {
   $('ops-record-count').textContent = state.resourceStatus.activity === 'ready' ? `共 ${state.activityTotal} 条` : '';
   $('ops-history-clear').disabled = !state.connected || state.resourceStatus.activity !== 'ready' || (!state.activityTotal && !state.scopeRule && !state.scopeBatch);
   if (state.resourceStatus.activity !== 'ready') $('ops-batch-prev').disabled = $('ops-batch-next').disabled = true;
+}
+
+function pendingHandling(rules, orphaned, binding) {
+  if (!binding.auth_id || !binding.action_id) return;
+  const rule = binding.rule_id && rules.find(item => item.id === binding.rule_id);
+  if (binding.rule_id && (!rule || ruleDeleting(rule))) return;
+  const records = (rule ? rule.handling : orphaned) || [];
+  const matches = records.filter(item => item.auth_id === binding.auth_id && item.action_id === binding.action_id);
+  if (matches.length === 1 && canAcknowledgeHandling(matches[0])) return matches[0];
+}
+
+async function confirmHandling(binding, original) {
+  const scope = feedbackScope(), dialog = actionRequest;
+  const current = () => dialog === actionRequest && scope === feedbackScope() && $('action-dialog').open;
+  // A peer can resolve an action or delete its rule while this confirmation is open.
+  const directory = await allPages('/rules', 'id', { fresh: true });
+  if (!current()) return;
+  const latest = pendingHandling(directory.items, directory.orphanedHandling, binding);
+  const displayed = pendingHandling(state.rules, state.orphanedHandling, binding);
+  if ([latest, displayed].some(record => !record || record.acknowledge_group_size !== original.acknowledge_group_size ||
+      record.can_acknowledge !== original.can_acknowledge)) {
+    await loadOperations();
+    if (current()) notice('原处置已变化，已停止此次核对。');
+    return;
+  }
+  if (!state.targetsFresh || !canAcknowledgeHandling(latest, state.providerDirectoryVerified)) {
+    throw Error('当前对象目录尚未核实，请刷新后再核对。');
+  }
+  let received = false, conflict = '';
+  try {
+    received = (await api('/rules/handling/acknowledge', 'POST', binding))?.ok === true;
+  } catch (error) {
+    if (isDiscarded(error)) throw error;
+    if (error.status >= 400 && error.status < 500 && !error.outcomeUnknown && error.status !== 408) {
+      if (![404,409,410].includes(error.status)) throw error;
+      conflict = error.message || '当前处置条件已变化。';
+    }
+  }
+  if (!current()) return;
+  let refreshed = true;
+  try { await loadOperations(); }
+  catch (error) { if (isDiscarded(error)) return; refreshed = false; }
+  if (!current()) return;
+  if (conflict) {
+    notice((refreshed ? '核对未执行。已重新读取最新状态。' : '核对未执行，最新处置状态读取失败。请刷新后重新核对。') + conflict, true);
+  } else {
+    notice((received ? '处置结果已核对。' : '核对回执未确认。') + (refreshed ? '' : '当前列表读取失败，请刷新。'), !received || !refreshed);
+  }
 }
 
 const historyDay = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -2017,7 +2076,7 @@ async function cleanupRequest(path, body) {
     if (path === '/rules/run-history' || path === '/runs/history') {
       const archive = path === '/rules/run-history';
       const archived = archive ? (result?.archived ?? 0) : 0;
-      const handling = archive ? (result?.kept_for_handling ?? 0) : 0;
+      const handling = result?.kept_for_handling ?? 0;
       if ([result?.deleted, result?.kept, archived, handling].every(count => Number.isSafeInteger(count) && count >= 0) &&
           Number.isSafeInteger(result.deleted + archived) && handling <= result.kept) receipt = result;
     } else if (result?.ok === true) receipt = result;
@@ -2119,7 +2178,11 @@ function confirmClearManualHistory() {
       if (!receipt || receipt.deleted) void loadOperations().catch(() => { /* Each resource reports its own read error. */ });
       if (state.page !== 'manual' || state.manualView !== 'history') return;
       let message = receipt ? `已删除 ${receipt.deleted} 条测试记录。` : '清空回执未确认，删除条数未知。';
-      if (receipt?.kept) message += `已保留 ${receipt.kept} 条进行中或处置所需的记录。`;
+      if (receipt?.kept_for_handling != null) {
+        const active = receipt.kept - receipt.kept_for_handling;
+        if (active) message += `还有 ${active} 条任务仍在进行。`;
+        if (receipt.kept_for_handling) message += `保留 ${receipt.kept_for_handling} 条处置所需的记录。`;
+      } else if (receipt?.kept) message += `已保留 ${receipt.kept} 条进行中或处置所需的记录。`;
       if (listed === false || !reconciled) message += '部分数据读取失败，请刷新核对。';
       focusAfterCleanup('manual-history');
       notice(message, !receipt || listed === false || !reconciled, 'history-read-note');
@@ -2571,12 +2634,13 @@ const keepingLegacySchedule = () => !$('rule-legacy-schedule').hidden && !checke
 
 // Validate before locking the form so the first invalid control can receive focus.
 function validateRuleForm(form) {
+  updateTextValidity($('rule-name'), utf8LimitError(value('rule-name'), 128));
   const messages = { 'rule-name': '请填写规则名称。', 'rule-target': '请选择要检测的对象。',
     'rule-samples': sampleCountError, 'rule-cron': '请填写五段 Cron 检测周期。',
     'rule-max-results': '保留检测结果数须为 1–200 的整数。' };
   for (const field of form.elements) {
     if (!field.willValidate || (field.validity.valid && (field.id !== 'rule-name' || field.value.trim()))) continue;
-    markFieldError(field.id, messages[field.id] || field.validationMessage);
+    markFieldError(field.id, field.validity.customError ? field.validationMessage : messages[field.id] || field.validationMessage);
     return false;
   }
   return true;
@@ -2591,7 +2655,9 @@ function updateRuleSchedule() {
   $('rule-schedule-note').textContent = rule && ruleHeld(rule) ? '凭证暂停归属未解除，检测已停止。'
     : rule && checked('rule-timer') && $('rule-timer').dataset.initial === 'true' && rule.timer_active !== true ? '保留定时设置，当前尚未运行；保存不会重新启动。'
     : checked('rule-timer') ? '保存后从下个周期开始，仅运行本条规则。'
-    : rule?.enabled === false ? '原规则已暂停，保存不会恢复检测。' : '关闭时仅手动执行。';
+    : rule?.enabled === false ? '规则已停止，保存后继续停止。' : '仅手动执行。';
+  const plan = legacy ? $('rule-original-plan').textContent : `${cron.value.trim() || 'Cron 待填写'}（服务端时区）`;
+  $('rule-effective-schedule').textContent = (checked('rule-timer') ? plan + '。' : '') + $('rule-schedule-note').textContent;
 }
 
 let previewRead;
@@ -2662,7 +2728,7 @@ function upstreamActions() {
 
 function updateRuleHandling() {
   const action = ruleHandling(), pause = action === 'disable_credential';
-  const errorActions = Object.values(upstreamActions());
+  const errors = upstreamActions(), errorActions = Object.values(errors);
   const managing = handlesCredential(action) || errorActions.some(handlesCredential);
   const supported = state.settings?.capabilities?.credential_management === true;
   for (const input of $('rule-form').querySelectorAll('[name="rule-action"]')) input.disabled = input.value !== 'observe_only' && !supported;
@@ -2680,14 +2746,35 @@ function updateRuleHandling() {
   if ($('rule-scope-single').checked && value('rule-target')) kinds = [selectedRuleGroup() ? 'provider' : ruleTargetType(selectedRuleTarget())];
   const subject = kinds.length === 2 ? '对应的 OAuth 凭证或 Codex 路由' : ({ provider: '该条 Codex 路由', oauth: '该 OAuth 凭证' })[kinds[0]] || '该对象';
   $('rule-handling-note').textContent = action === 'delete_credential' ? `整轮可判定且有明确答错时，从 CPA 删除${subject}。`
-    : pause ? `整轮可判定且有明确答错时，暂停${subject}的业务调用。` : '答错时仅记录检测结果。';
+    : pause ? `整轮可判定且有明确答错时，在 CPA 停用${subject}。` : '答错时仅记录检测结果。';
   let note = '上游错误独立于答错处理，无标准答案的题型也可使用受支持的探测通道。模型不支持可由已核实的非空 CPA 目录缺项或上游明确的 400/404 确认。普通限流、超时和未知结果只记入运行记录。';
   if (errorActions.includes('disable_credential')) note += '错误确认停用后，该对象的全部模型退出后续运维检测和恢复复检，直到在 CPA 手动启用。';
-  if (errorActions.includes('delete_credential')) note += '上游错误的移除仅适用于 OAuth 文件凭证。';
+  if (errorActions.includes('delete_credential')) note += '上游错误的删除仅适用于 OAuth 文件凭证。供应商路由遇到此类错误仅记录。';
   if (!supported) note += state.resourceStatus.settings === 'error' ? '凭证处置能力读取失败，可刷新重试。' : '当前宿主未提供凭证处置。';
   else if (managing && value('rule-control-target') && !$('rule-control-fields').classList.contains('hidden')) note += '管理探测暂不支持独立对照凭证。';
   if (handlesCredential(action) && value('rule-judge-mode') !== 'deterministic') $('rule-handling-note').textContent += '答错自动处置需要标准答案判定；人工补充评审不自动处置。';
   $('rule-upstream-note').textContent = note;
+  const scope = $('rule-form').elements.namedItem('rule-scope').value;
+  const objects = kinds.map(kind => ({oauth: 'OAuth 账户', provider: 'Codex 供应商路由'})[kind]).filter(Boolean).join('、');
+  const selection = scope === 'single' ? $('rule-target').selectedOptions[0]?.textContent || '待选择对象' :
+    `${dynamicScopeLabel(scope)} · ${objects || '待选择对象类型'}`;
+  const legacy = !$('rule-legacy-scope').hidden && !checked('rule-adopt-scope');
+  $('rule-effective-scope').textContent = selection + (legacy ? '（沿用原规则的范围和权限）' : '');
+  const observingProviders = legacy && state.rules.find(rule => rule.id === value('rule-id'))?.legacy_provider_observation;
+  const writableType = supported && (kinds.includes('oauth') || kinds.includes('provider') && !observingProviders);
+  const effectiveErrors = effectiveUpstreamActions(errors, kinds, writableType);
+  $('rule-effective-answer').textContent = writableType ? $('rule-handling-note').textContent : '仅记录检测结果。';
+  const actions = [writableType ? action : 'observe_only', ...Object.values(effectiveErrors)];
+  const effects = ['disable_credential', 'delete_credential'].filter(effect => actions.includes(effect));
+  $('rule-policy-label').textContent = effects.length ? '可' + effects.map(effect => effect === 'disable_credential' ? '停用' : '删除').join('、') + '对象' : '仅记录结果';
+  const groups = ['disable_credential', 'delete_credential'].flatMap(effect => {
+    const conditions = Object.entries(upstreamConditions).filter(([key]) => effectiveErrors[key] === effect).map(([,label]) => label);
+    const handling = effect === 'delete_credential' ? '从 CPA 删除 OAuth 文件凭证' : '在 CPA 停用对象';
+    return conditions.length ? [conditions.join('、') + '确认后' + handling] : [];
+  });
+  $('rule-effective-upstream').textContent = groups.length ? groups.join('。') + '。其他错误仅记录。' : '所有上游错误仅记录。';
+  $('rule-effective-restore').textContent = writableType && pause && checked('rule-auto-restore') ? $('rule-restore-detail').textContent : '关闭。';
+  if (observingProviders && kinds.includes('provider')) $('rule-effective-scope').textContent += ' 旧规则对供应商路由仅观察。';
 }
 
 function draftRuleScope() {
@@ -2720,8 +2807,8 @@ function scopePreviewText(data) {
   if (!data.verified && !data.count && !data.skipped && !data.candidates.oauth && !data.candidates.provider) return pending;
   const candidates = `${data.verified ? '候选对象' : '已核实候选'} · OAuth 账户 ${data.candidates.oauth} 个 · Codex AI 供应商 ${data.candidates.provider} 条路由。`;
   return candidates + `检测 ${data.count - data.recovery_count} 个 · 恢复复检 ${data.recovery_count} 个 · ${scopeOutcomeText(data)}。` +
-    (data.verified ? data.reason || '' : pending) + (data.checked_at ? `最近核对 ${date(data.checked_at)}。` : '') +
-    (data.retry_at ? `下次检查 ${date(data.retry_at)}。` : '');
+    (data.verified ? data.reason || '' : pending) + (data.checked_at ? `最近核对 ${ruleTime(data.checked_at)}。` : '') +
+    (data.retry_at ? `下次检查 ${ruleTime(data.retry_at)}。` : '');
 }
 
 function renderRuleCandidateCount(scope, kinds, sources) {
@@ -2793,6 +2880,7 @@ function editRule(rule = {}) {
   $('rule-shortcut-panel').hidden = true;
   $('rule-shortcut-toggle').setAttribute('aria-expanded', 'false');
   $('rule-shortcut-status').textContent = shortcutStorageNote;
+  $('rule-policy-summary').open = false;
   $('rule-form').querySelectorAll('[aria-invalid="true"]').forEach(clearFieldError);
   $('rule-form').querySelector('.dialog-message')?.remove();
   $('rule-preview-toggle').setAttribute('aria-expanded', 'false');
@@ -2827,6 +2915,7 @@ function editRule(rule = {}) {
     'max-results': rule.max_results || $('rule-max-results').defaultValue,
   };
   for (const [name, current] of Object.entries(values)) $(`rule-${name}`).value = current;
+  updateTextValidity($('rule-name'), utf8LimitError(value('rule-name'), 128));
   $('rule-form').elements.namedItem('rule-scope').value = rule.id ? rule.target_scope || 'single' : 'all_enabled';
   const held = ruleHeld(rule);
   $('rule-form').elements.namedItem('rule-action').value = ['disable_credential','delete_credential'].includes(rule.action) ? rule.action : 'observe_only';
@@ -2891,13 +2980,14 @@ function showRuleCommand(slot, id, command) {
   }
   const action = ruleCommandAction(slot);
   const code = command.error?.code || command.code || '';
-  node.textContent = `${action} · ${commandStatus[command.state]}${code ? ' · ' + code : ''} · ${id}`;
+  const cleared = kind === 'run' && command.state === 'completed' && command.results_cleared === true;
+  node.textContent = `${action} · ${commandStatus[command.state]}${cleared ? ' · 检测记录已清理' : ''}${code ? ' · ' + code : ''} · ${id}`;
   node.hidden = false;
   node.dataset.finished = String(commandFinished(command.state));
   if (command.state === 'completed') {
     if (slot.startsWith('create:') && state.editor?.commandID === id && state.editor.saveUncertain) closeSurface('rule-dialog', true);
     const rule = state.rules.find(item => item.id === command.rule_id);
-    if (rule && command.result && scopeNumber(command.result.count)) showScopeReceipt(rule, command.result);
+    if (rule && !cleared && command.result && scopeNumber(command.result.count)) showScopeReceipt(rule, command.result);
   }
   return commandFinished(command.state);
 }
@@ -2972,6 +3062,7 @@ async function submitRuleCommand(slot, send, editor) {
   if (Object.hasOwn(commandStatus, reply?.state)) {
     if (showRuleCommand(slot, id, reply)) ruleCommands.forget(slot, id);
     if (reply.state === 'consumed') return { consumed: true };
+    if (reply.kind === 'run' && reply.state === 'completed' && reply.results_cleared === true) return { results_cleared: true };
     return reply.state === 'completed' ? (reply.result || { id: reply.rule_id, revision: reply.revision }) : { pending: true };
   }
   // Older synchronized responses use the rule or batch body directly.
@@ -3312,7 +3403,9 @@ async function dispatchClick(event) {
       catch (error) { if (isDiscarded(error)) return; }
       if (client.epoch !== epoch || state.page !== 'operations') return;
       const directory = scopePreviewText(preview);
-      const upstream = configuredUpstreamActions(rule.upstream_error_actions);
+      const kinds = ruleObjectTypes(rule);
+      const upstream = configuredUpstreamActions(effectiveUpstreamActions(rule.upstream_error_actions, kinds,
+        kinds.includes('oauth') || !rule.legacy_provider_observation));
       const managed = handlesCredential(rule.action) || upstream.length > 0;
       const configured = [
         ...(handlesCredential(rule.action) ? [`整轮可判且有答错时${credentialActions[rule.action]}`] : []),
@@ -3326,6 +3419,7 @@ async function dispatchClick(event) {
         try {
           receipt = await run();
           if (receipt?.consumed) { notice('原执行命令已随规则清理，不会重新派发。', true); return; }
+          if (receipt?.results_cleared) { notice('原命令已执行，检测记录已清理。'); return; }
           if (receipt?.pending) { scheduleOperationsPoll(1000); return; }
           if (!Number.isSafeInteger(receipt?.count) || receipt.count < 0 || !Number.isSafeInteger(receipt.skipped) || receipt.skipped < 0 || (receipt.count > 0 && !receipt.scope_batch_id)) throw Error('invalid receipt');
         } catch (error) {
@@ -3346,6 +3440,7 @@ async function dispatchClick(event) {
     }
     const reply = await run();
     if (reply?.consumed) { notice('原执行命令已随规则清理，不会重新派发。', true); return; }
+    if (reply?.results_cleared) { notice('原命令已执行，检测记录已清理。'); return; }
     if (reply?.pending) { scheduleOperationsPoll(1000); return; }
     if (scopeNumber(reply.count)) showScopeReceipt(rule, reply);
     if (reply.run_id || reply.id) await Promise.all([openQualityDetail(reply.run_id || reply.id), loadActivity()]);
@@ -3364,16 +3459,13 @@ async function dispatchClick(event) {
     return;
   }
   if (button.dataset.handlingAck) {
-    const ruleID = button.dataset.handlingRule;
-    const handling = ruleID ? state.rules.find(r => r.id === ruleID)?.handling : state.orphanedHandling;
-    const record = handling?.find(h => h.action_id === button.dataset.handlingAck && h.auth_id === button.dataset.handlingAuth);
+    const binding = { rule_id: button.dataset.handlingRule || '', auth_id: button.dataset.handlingAuth, action_id: button.dataset.handlingAck };
+    const record = pendingHandling(state.rules, state.orphanedHandling, binding);
     if (!record) throw new Error('处置记录已变化，请刷新。');
-    actionDialog({title: '核对未确认处置', description: '重新读取 CPA 当前状态，核对这次结果未确认的处置。只有确认已启用或已移除时才结束旧关联；不会修改 CPA 凭证或规则启停。普通已确认停用在 CPA 手动启用后会自动同步。', confirm: '核对当前状态', submit: async () => {
-      const scope = feedbackScope();
-      await api('/rules/handling/acknowledge', 'POST', {rule_id: ruleID || '', auth_id: record.auth_id, action_id: record.action_id});
-      await loadOperations();
-      if (scope === feedbackScope()) notice('处置结果已核对。');
-    }});
+    const object = record.email ? `${record.email}（${record.auth_id}）` : record.auth_id;
+    const scope = handlingScopeNote(record);
+    actionDialog({ title: '核对未确认处置', description: `核对对象 ${object} 的 CPA 当前状态。${scope}仅在验证已启用或已移除后结束本地处置关联。普通已确认停用在 CPA 手动启用后会自动同步。`,
+      confirm: '核对当前状态', submit: () => confirmHandling(binding, record) });
     return;
   }
   if (button.dataset.actionPreview != null) await previewAction(Number(button.dataset.actionPreview));
@@ -3628,7 +3720,7 @@ for (const [id, shift] of [['ops-batch-prev',-20],['ops-batch-next',20],['ops-ba
 $('ops-history-clear').addEventListener('click', () => actionDialog({
   title: '清空所有规则的运行记录？',
   description: (state.scopeBatch ? '当前显示单个批次。' : state.scopeRule ? `当前显示规则“${state.rules.find(rule => rule.id === state.scopeRule)?.name || state.scopeRule}”。` : '') +
-    '将清空所有规则的已结束记录，包括已确认的错误暂停记录。已确认的暂停继续生效，处置依据另行留档。仍在执行、处置待核对或用于历史独立暂停的记录会继续显示。',
+    '将清空所有规则的已结束记录，包括已确认的错误停用记录。已确认的 CPA 停用继续生效，处置依据另行留档。仍在执行、处置待核对或用于历史独立暂停的记录会继续显示。',
   confirm: '清空记录', danger: true,
   submit: async () => {
     const epoch = client.epoch;
@@ -3777,6 +3869,7 @@ document.addEventListener('input', (event) => {
     if (sampleCount(field.value) === null) markFieldError(field.id, sampleCountError, false);
     else clearFieldError(field);
   } else if (field.id === 'prompt') updateQuestionNote();
+  else if (field.id === 'rule-name') updateTextValidity(field, utf8LimitError(value('rule-name'), 128));
   else if (field.id === 'rule-prompt' || field.id === 'rule-review-standard') updateQuestionTextValidity(field, value('rule-question') === 'custom');
   else clearFieldError(field);
   if (event.target.closest('#rule-dialog')) updateEditorDirty();

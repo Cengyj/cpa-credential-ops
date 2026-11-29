@@ -1,7 +1,8 @@
-"""Verify a partial quality-store restore and recovery in a scratch official CPA."""
+"""Verify cold quality-store failure and recovery in a network-isolated CPA."""
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+import zipfile
 
+from host_8318_baseline import inspect_image, load_baseline, verify_package
 from release_support import ROOT, digest
 from smoke_credential_policy import HOST, PREFIX, docker
 from smoke_host_oauth_resources import await_registration, isolated_native_host
@@ -61,11 +64,30 @@ def stop(name):
         raise RuntimeError('Scratch CPA still running during cold storage replacement')
 
 
-def check(native, output, zero_byte=False):
-    build, library = checked_library(native)
-    if build['target_image_id'] != image_id(HOST):
-        raise ValueError('QA library and official CPA image do not match')
-    version = build['plugin_version']
+def check(native, output, zero_byte=False, *, package=None):
+    if package is None:
+        build, library = checked_library(native)
+        if build['target_image_id'] != image_id(HOST):
+            raise ValueError('QA library and official CPA image do not match')
+        version, host, platform = build['plugin_version'], HOST, build['platform']
+        provenance = dict(image_id=build['target_image_id'], build_tag=build['build_tag'],
+                          embedded_login_runtime=False, library_sha256=build['library_sha256'])
+    else:
+        baseline = load_baseline()
+        manifest = json.loads((package / 'build-manifest.json').read_bytes())
+        verify_package(manifest, baseline)
+        version, host, platform = manifest['plugin_version'], baseline['image'], baseline['image_arch']
+        archive = package / f'model-quality-v{version}-linux-amd64.zip'
+        checksum = digest(archive)
+        if checksum != manifest['checksums'][archive.name]:
+            raise ValueError('Release archive differs from its build manifest')
+        with zipfile.ZipFile(archive) as bundle:
+            library = bundle.read('model-quality.so')
+        library_checksum = hashlib.sha256(library).hexdigest()
+        if library_checksum != manifest['checksums']['model-quality.so']:
+            raise ValueError('Packaged library differs from its build manifest')
+        provenance = dict(image_id=inspect_image(baseline, docker), host_version=baseline['host_version'],
+                          embedded_login_runtime=True, library_sha256=library_checksum, package_sha256=checksum)
     with tempfile.TemporaryDirectory(prefix='mq-qa-quality-restore-') as tmp:
         scratch = Path(tmp)
         root = scratch / 'host'
@@ -84,7 +106,7 @@ def check(native, output, zero_byte=False):
         db = root / 'data/quality.db'
         get_attempts = Counter()
         get_responses = Counter()
-        with isolated_native_host(root, library) as (name, read):
+        with isolated_native_host(root, library, host=host, platform=platform) as (name, read):
             def get(path, *, auth=False):
                 get_attempts[path] += 1
                 result = read(path, auth=auth)
@@ -112,17 +134,19 @@ def check(native, output, zero_byte=False):
             assert not (root / 'data/management/connection.json').exists()
             assert not any((root / 'auths').iterdir())
 
+    container_removed = not docker('ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.Names}}').strip()
+    assert container_removed and not scratch.exists()
     expected_report = 'zero_byte_file_reported' if zero_byte else 'missing_receipt_bucket_reported'
     passed = (not partial['registered'] and not partial['effective_enabled'] and
               partial[expected_report] and partial['store_bytes_unchanged'] and
               partial['rules_status'] == 404 and partial['connection_status'] == 404)
-    report = dict(passed=passed, host=HOST, image_id=build['target_image_id'], build_tag=build['build_tag'],
+    report = dict(passed=passed, host=host, platform=platform, plugin_version=version, run_id=name, **provenance,
                   scenario='zero_byte_store' if zero_byte else 'missing_receipt_bucket',
-                  library_sha256=build['library_sha256'], network='none', request_methods=['GET'],
+                  network='none', request_methods=['GET'],
                   authorized_mutations=0, existing_accounts=0, model_calls=0, real_account_calls=0,
                   get_attempts=dict(get_attempts), get_response_statuses=dict(get_responses), cold_backup_sha256=original_healthy,
                   initial=initial, partial=partial, restored=restored, restored_from_saved_bytes=True,
-                  management_material_created=False)
+                  management_material_created=False, container_removed=container_removed, temporary_volume_removed=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     write_json(output, report)
     if not passed:
@@ -132,10 +156,12 @@ def check(native, output, zero_byte=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--native-dir', type=Path, required=True, help='Verified Linux arm64 host-OAuth QA build')
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--native-dir', type=Path, help='Verified Linux arm64 host-OAuth QA build')
+    source.add_argument('--package', type=Path, help='Complete Linux amd64 package for the pinned 8318 image')
     parser.add_argument('--output', type=Path, required=True, help='Path for the sanitized result JSON')
     parser.add_argument('--zero-byte', action='store_true', help='Restore a zero-byte file in place of the missing-bucket fixture')
     args = parser.parse_args()
     if not __debug__:
         parser.error('QA fixtures require Python assertions')
-    check(args.native_dir.resolve(), args.output.resolve(), args.zero_byte)
+    check(args.native_dir, args.output.resolve(), args.zero_byte, package=args.package)

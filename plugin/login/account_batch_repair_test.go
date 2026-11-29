@@ -38,7 +38,7 @@ func TestBatchRepairDistinguishesMissingAndDamagedCrossStoreReceipt(t *testing.T
 				t.Fatal(err)
 			}
 			id := s.journal.fingerprint(key)
-			if err := s.journal.acceptAccountBatch(id, s.journal.fingerprint("POST/conversion/upload", canonical), batchReceipt{Kind: "conversion", Status: "running", Total: 1, CommitID: commitID, Intent: &conversionOutcome{Index: 0, Filename: name}}); err != nil {
+			if err := s.journal.acceptAccountBatch(id, s.journal.fingerprint("POST/conversion/upload", canonical), batchReceipt{Kind: "conversion", Status: "running", Total: 1, CommitID: commitID, Intent: &batchOutcome{Index: 0, Filename: name}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Close(); err != nil {

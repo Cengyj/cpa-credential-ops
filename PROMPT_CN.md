@@ -193,7 +193,7 @@ HTML/SVG 原文转义展示，预览用 sandbox iframe 和严格 CSP，阻止外
 
 重启后无法证明完成的 run 标为 interrupted，保留已完成样本，不无条件重发可能已经消耗额度的请求。租约到期不允许重复启动仍在执行的网络调用。reconfigure/quiesce/shutdown 幂等，停止接单、取消操作、关闭流、回收 worker，避免重复调度和旧实例写入。
 
-配置最大模型数、总样本、输出、并发、队列、每日调用/token 预算和历史/存储上限。预算按已知用量执行，缺 usage 标未知，不伪造零成本。
+配置最大模型数、总样本、输出、并发、队列和历史/存储上限。智商测试与质量运维不设每日调用/token 准入额度，仍按 UTC 日记录调用次数与 token 用量；缺少 usage 时标未知，不伪造零用量。
 
 主动任务和结果是首期重点。被动生产指标复用 UsagePlugin/必要生命周期事件，回调里不请求模型或重型写库；缓冲有界，丢事件有可见计数。可信来源区分 production、manual_test、scheduled_probe、judge、internal_other/unknown，经 context→usage→ABI 传递，不进入上游业务 payload，历史缺字段不能默认生产。
 

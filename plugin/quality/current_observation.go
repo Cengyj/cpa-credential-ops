@@ -42,6 +42,7 @@ type observationRead struct {
 // be checked as one observation. Each captured authority is rechecked under
 // lock before publishing, even if another caller observed the same entry.
 func (en *Engine) reconcileDirectoryLocked(ctx context.Context, targets []Target, ids []string) map[string]error {
+	ctx = en.inventoryContextLocked(ctx)
 	h, supported := en.host.(managedHost)
 	if !supported || len(en.managed) == 0 {
 		return en.reconcileCurrentTargetsLocked(ctx, targets, ids)

@@ -66,6 +66,19 @@ func TestFinalDecisionPreservesNewerScheduleCursor(t *testing.T) {
 		<-done
 		t.Fatal("initial task did not reach its final decision snapshot")
 	}
+	check, readErr := f.engine.Run(task.id)
+	row, taskErr := f.engine.TaskProvider().Detail("quality_run:" + task.id)
+	if readErr != nil || check.Status != "completed" || check.ActionStatus != policyCheckPending || taskErr != nil || !row.Active || row.CompletedAt != nil || row.Stage != policyCheckPending {
+		close(gate.resume)
+		<-done
+		t.Fatal("final verification looked terminal", check, readErr, row, taskErr)
+	}
+	cleared, clearErr := f.engine.clearRuleHistory()
+	if clearErr != nil || cleared.Deleted != 0 || cleared.Kept != 2 {
+		close(gate.resume)
+		<-done
+		t.Fatal("history clear lost a checking or queued run", cleared, clearErr)
+	}
 	f.engine.Tick(due)
 	f.engine.mu.Lock()
 	advanced := f.engine.rules[rule.ID].NextRun
@@ -92,6 +105,9 @@ func TestFinalDecisionPreservesNewerScheduleCursor(t *testing.T) {
 	}
 	if got := f.engine.runs[task.id].Samples[0].ReviewNote; got != "review saved during final read" {
 		t.Fatalf("late decision replaced the current human review: %q", got)
+	}
+	if result, err := f.engine.Run(task.id); err != nil || result.ActionStatus == policyCheckPending {
+		t.Fatal("final verification stayed pending", result, err)
 	}
 	if len(f.patches) != 0 || f.deletes != 0 {
 		t.Fatal("correct answers unexpectedly mutated CPA")
@@ -336,5 +352,33 @@ func TestRuleEditReconcilesEndedOrdinaryHistory(t *testing.T) {
 				t.Fatal("rule edit rewrote the already enabled credential")
 			}
 		})
+	}
+}
+
+func TestStartupFinalizesInterruptedReadOnlyPolicyCheck(t *testing.T) {
+	f := managementTestFixture(t)
+	rule := f.rule(t, disableCredential, true, false)
+	now := f.engine.now()
+	run := &Run{ID: "completed-models", Source: "scheduled_probe", Status: "completed", CreatedAt: now, CompletedAt: &now,
+		Config: Frozen{RuleID: rule.ID, RuleRevision: rule.Revision}, ActionStatus: policyCheckPending,
+		Samples: []Sample{{ExecutionStatus: "completed", QualityVerdict: "incorrect"}}}
+	if err := f.engine.store.Put("runs", run.ID, run); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := f.engine.load(); err != nil {
+			t.Fatal(err)
+		}
+		current, err := f.engine.Run(run.ID)
+		if err != nil || current.ActionStatus != policyCheckInterrupted || len(current.Samples) != 1 || !current.CompletedAt.Equal(now) {
+			t.Fatal(current, err)
+		}
+		task, err := f.engine.TaskProvider().Detail("quality_run:" + run.ID)
+		if err != nil || task.Active || !task.NeedsAttention || task.Stage != policyCheckInterrupted {
+			t.Fatal(task, err)
+		}
+	}
+	if len(f.patches) != 0 || f.deletes != 0 || f.probes != 0 {
+		t.Fatal("replayed an interrupted policy check")
 	}
 }

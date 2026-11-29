@@ -56,11 +56,11 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 		} else {
 			result, err = en.Run(req.Query.Get("id"))
 		}
-	case "DELETE /rules/run-history":
-		result, err = en.clearRuleHistory()
-	case "DELETE /runs/history":
+	case "DELETE /rules/run-history", "DELETE /runs/history":
 		if len(req.Query) != 0 || len(req.Body) != 0 {
-			err = fmt.Errorf("invalid_request: clearing all manual tests does not take parameters")
+			err = fmt.Errorf("invalid_request: clearing history does not take parameters")
+		} else if path == "/rules/run-history" {
+			result, err = en.clearRuleHistory()
 		} else {
 			result, err = en.clearManualHistory()
 		}
@@ -242,9 +242,10 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 	case "PUT /settings":
 		var body struct {
 			Config
-			LegacyDailyCalls       *int  `json:"daily_calls"` // Ignored for old clients submitting a full configuration.
-			LegacyMaxSamples       *int  `json:"max_samples"`
-			IncludeProviderTargets *bool `json:"include_provider_targets"`
+			LegacyDailyCalls       *int            `json:"daily_calls"` // Ignored for old clients submitting a full configuration.
+			LegacyDailyTokens      json.RawMessage `json:"daily_tokens"`
+			LegacyMaxSamples       *int            `json:"max_samples"`
+			IncludeProviderTargets *bool           `json:"include_provider_targets"`
 		}
 		if err = DecodeStrict(req.Body, &body); err == nil {
 			err = en.updateConfig(body.Config, true)

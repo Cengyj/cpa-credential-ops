@@ -30,6 +30,7 @@ type Progress struct {
 	Total     *int `json:"total,omitempty"`
 	Succeeded int  `json:"succeeded"`
 	Failed    int  `json:"failed"`
+	Cancelled int  `json:"cancelled,omitempty"`
 	Unknown   int  `json:"unknown"`
 }
 
@@ -284,8 +285,10 @@ func Present(v Summary, now time.Time) Summary {
 		} else if !v.Active {
 			return v
 		}
-		ms := max(int64(0), end.Sub(*v.CreatedAt).Milliseconds())
-		v.ElapsedMS = &ms
+		if !end.Before(*v.CreatedAt) {
+			ms := end.Sub(*v.CreatedAt).Milliseconds()
+			v.ElapsedMS = &ms
+		}
 	}
 	return v
 }

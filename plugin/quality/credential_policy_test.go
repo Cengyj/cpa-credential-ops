@@ -979,11 +979,15 @@ func TestManualDisabledRecoveryCannotBorrowAnotherRulesAuthority(t *testing.T) {
 func TestManagedAcknowledgmentIsExplicitAndNeverEnablesCredential(t *testing.T) {
 	f := managementTestFixture(t)
 	r := f.rule(t, disableCredential, false, true)
-	f.answers["a"] = "5"
+	f.answers["a"], f.statusFailure = "5", true
 	if _, err := f.round(t, r); err != nil {
 		t.Fatal(err)
 	}
 	d := f.engine.managed["one"]
+	if d.State != "attention" {
+		t.Fatal("expected an uncertain write")
+	}
+	f.verifyManagement(t)
 	if err := f.engine.acknowledgeHandling(context.Background(), r.ID, "one", d.ActionID); err == nil {
 		t.Fatal("acknowledgment released a still-disabled credential")
 	}

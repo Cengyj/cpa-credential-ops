@@ -3,11 +3,41 @@ package quality
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	bolt "go.etcd.io/bbolt"
 )
+
+func TestCancelledCredentialPreparationSettlesOnlyItsOwnReservation(t *testing.T) {
+	en, _, rule := semanticsEngine(t)
+	run := semanticRound(en, rule, "incorrect")
+	run.Status = "running"
+	worker, stopWorker := context.WithCancel(t.Context())
+	en.active[run.ID] = stopWorker
+	en.busyAuth[rule.AuthID] = struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	prep := CredentialLoginPrepareRequest{AuthID: rule.AuthID, ExpectedIdentity: "existing", PreparationID: "cancelled-prepare"}
+	result := make(chan error, 1)
+	go func() {
+		_, err := en.PrepareCredentialLogin(ctx, prep)
+		result <- err
+	}()
+	<-worker.Done()
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled before SDK write: %v", err)
+	}
+	if err := en.loadLoginHolds(); err != nil || en.loginHolds[rule.AuthID].State != "failed" || len(en.PendingCredentialLogins()) != 0 {
+		t.Fatal("cancelled preparation left an unconfirmed write after restart", err)
+	}
+	delete(en.busyAuth, rule.AuthID)
+	prep.PreparationID = "new-explicit-prepare"
+	if v, err := en.PrepareCredentialLogin(t.Context(), prep); err != nil || !v.Ready {
+		t.Fatal("next explicit preparation could not proceed after a proved pre-write abort", err)
+	}
+}
 
 func TestOfficialCredentialLoginPreparationPreservesRetainedPause(t *testing.T) {
 	for _, marker := range []string{"action", "blocked_credential"} {

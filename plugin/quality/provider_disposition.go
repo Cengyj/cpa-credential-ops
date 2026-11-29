@@ -58,10 +58,15 @@ func (en *Engine) observeEnabledProviderGroupLocked(ctx context.Context, targets
 		current.ProviderGroupID != old.Snapshot.ProviderGroupID || current.Fingerprint == "" || !contains(current.ProviderMembers, anchor.AuthID) {
 		return errors.New("blocked: current provider group identity or enablement cannot be verified")
 	}
-	for _, d := range en.managed {
+	for _, t := range targets {
+		if t.ProviderGroupID == current.ProviderGroupID && t.ProviderDisableUnit != "route" && !contains(current.ProviderMembers, t.AuthID) {
+			return errors.New("blocked: provider directory and group members disagree")
+		}
+	}
+	for id, d := range en.managed {
 		if activeDisposition(d) && d.Snapshot.ProviderGroupID == current.ProviderGroupID &&
-			(!ordinaryDisposition(d) || en.credentialWriteInFlightLocked(d)) {
-			return errors.New("blocked: provider group contains an in-flight or independent credential action")
+			(!en.currentDirectoryAuthority(ctx, id) || !ordinaryDisposition(d) || en.credentialWriteInFlightLocked(d)) {
+			return errors.New("blocked: provider group handling changed or remains in flight")
 		}
 	}
 	for _, id := range current.ProviderMembers {
@@ -264,6 +269,30 @@ func (en *Engine) decideProviderLocked(run *Run, r *Rule, c *changeSet, verdict,
 	_ = en.commitLocked(update)
 }
 
+func (en *Engine) canAcknowledgeHandlingLocked(d *CredentialDisposition, rule *Rule) bool {
+	if !en.canAcknowledgeMemberLocked(d, rule) {
+		return false
+	}
+	if d.Snapshot.ProviderMechanism != "group_disabled" {
+		return true
+	}
+	members := d.Snapshot.ProviderMembers
+	if d.Snapshot.ProviderGroupID == "" || !contains(members, d.AuthID) {
+		return false
+	}
+	seen := make(map[string]bool, len(members))
+	for _, id := range members {
+		member := en.managed[id]
+		if seen[id] || !en.canAcknowledgeMemberLocked(member, rule) || member.ActionID != d.ActionID || member.RuleID != d.RuleID ||
+			member.Snapshot.ProviderGroupID != d.Snapshot.ProviderGroupID || member.Snapshot.ProviderMechanism != "group_disabled" ||
+			!slices.Equal(member.Snapshot.ProviderMembers, members) {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 func (en *Engine) acknowledgeProviderGroupLocked(ctx context.Context, rule *Rule, disposition *CredentialDisposition, targets []Target) error {
 	members := disposition.Snapshot.ProviderMembers
 	seen := make(map[string]bool)
@@ -285,22 +314,25 @@ func (en *Engine) acknowledgeProviderGroupLocked(ctx context.Context, rule *Rule
 	if current != nil && len(seen) != len(current.ProviderMembers) {
 		return errors.New("blocked: first verify every current provider group member in CPA")
 	}
+	for id := range seen {
+		config := RunConfig{AuthID: id}
+		if !en.currentDirectoryAuthority(ctx, id) || en.localPause(config) != "" || en.loginWaitLocked(config) != nil {
+			return errors.New("conflict: current provider group changed during verification")
+		}
+	}
+	if !en.canAcknowledgeHandlingLocked(disposition, rule) {
+		return errors.New("conflict: provider group ownership changed")
+	}
 	update := changes()
 	for _, id := range members {
 		d := en.managed[id]
-		_, busy := en.busyAuth[id]
-		if d == nil || busy || d.ActionID != disposition.ActionID || d.RuleID != disposition.RuleID || !activeDisposition(d) || rule == nil && !en.orphanedHandlingLocked(d) {
+		if !en.currentDirectoryAuthority(ctx, id) {
 			return errors.New("conflict: provider group ownership changed")
 		}
 		next := *d
 		next.State, next.UpdatedAt = "acknowledged", en.now()
 		update.dispositions = append(update.dispositions, &next)
-		if rule == nil {
-			en.cancelManagedRuns(update, id, "")
-		}
-	}
-	if rule != nil {
-		en.cancelRuleChangesLocked(update, rule.ID, "credential_handling_acknowledged")
+		en.expireCredentialEvidenceLocked(update, id)
 	}
 	update.audits = append(update.audits, en.audit("credential_handling_acknowledged", disposition.RuleID, "", disposition.ActionID, "Operator released local handling for the complete provider group; rule settings preserved"))
 	return en.commitLocked(update)

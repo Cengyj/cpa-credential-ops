@@ -172,17 +172,12 @@ test('account-scoped history is allowed while invalid routes never reach fetch',
   assert.equal(calls.length, 1);
 });
 
-test('writes have no client deadline, keep their idempotency key, and are sent only once', async () => {
+test('a delayed write can finish before its deadline with the same key and a single request', async () => {
   const { client, calls, clock } = harness();
   const body = { id: 'fixture-account', revision: 7 };
-  let settled = false;
   const write = client.requestHostLogin('/accounts/start', 'POST', body, 'fixture-once');
-  write.then(() => { settled = true; }, () => { settled = true; });
   assert.equal(calls.length, 1);
-  assert.equal(clock.timers.size, 0);
-  clock.advance(120000);
-  await Promise.resolve();
-  assert.equal(settled, false);
+  clock.advance(59999);
   assert.equal(calls[0].options.signal.aborted, false);
   assert.equal(calls[0].options.headers['Idempotency-Key'], 'fixture-once');
   assert.equal(calls[0].options.method, 'POST');
@@ -191,6 +186,22 @@ test('writes have no client deadline, keep their idempotency key, and are sent o
   assert.equal((await write).status, 'queued');
   assert.equal(calls.length, 1);
   assert.equal(clock.timers.size, 0);
+});
+
+test('stalled write acknowledgements become uncertain without retransmission', async () => {
+  for (const [method, path] of [['POST', '/accounts/start'], ['PUT', '/accounts/settings'], ['DELETE', '/accounts/entry']]) {
+    const { client, clock, calls, isDiscarded } = harness();
+    const write = client.requestHostLogin(path, method, { id: 'fixture-account' }, 'fixture-write');
+    const failure = assert.rejects(write, error => error.code === 'write_receipt_timeout' && error.source === 'browser_network' && error.outcomeUnknown && !isDiscarded(error));
+    clock.advance(59999);
+    assert.equal(calls[0].options.signal.aborted, false);
+    clock.advance(1);
+    await failure;
+    clock.advance(120000);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.headers['Idempotency-Key'], 'fixture-write');
+    assert.equal(clock.timers.size, 0);
+  }
 });
 
 test('a write transport failure is marked uncertain and never replayed', async () => {

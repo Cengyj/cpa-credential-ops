@@ -182,8 +182,8 @@ function seedQuality() {
     { id: 'fixture-audit-rule', time: '2026-11-16T21:00:00Z', kind: 'rule_saved', rule_id: 'fixture-rule-paused', detail: '[离线演示] 观察规则保持停止，等待明确手动操作。' },
     { id: 'fixture-audit-retained', time: '2026-11-15T08:00:00Z', kind: 'legacy_ownership_retained', rule_id: 'fixture-rule-retained', action_id: 'fixture-action-retained', detail: '[离线演示] 保留历史归属，未自动清理、重放或使用人工禁用模拟质量暂停。' },
   ];
-  qualitySettings = { data_dir: 'synthetic-memory-only', workers: 2, queue: 32, max_models: 8, max_samples: 32,
-    max_output_tokens: 4096, max_response_bytes: 262144, daily_calls: 200, daily_tokens: 1000000,
+  qualitySettings = { data_dir: 'synthetic-memory-only', workers: 2, queue: 32, max_models: 8,
+    max_output_tokens: 4096, max_response_bytes: 262144,
     retention_days: 30, max_storage_bytes: 134217728, scheduling_enabled: false, automatic_pause: false,
     capabilities: { mode: 'official_observation', credential_management: true, management_session: true, quality_pause: false, manual_release: false, verified_evidence: false, stream_close: true } };
 }

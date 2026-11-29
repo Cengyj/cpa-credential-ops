@@ -2,6 +2,7 @@ package quality
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -15,6 +16,9 @@ func migrateManualOnly(tx *bolt.Tx) error {
 		var r Rule
 		if err := json.Unmarshal(v, &r); err != nil {
 			return err
+		}
+		if r.ID == "" || r.ID != string(k) {
+			return fmt.Errorf("incomplete legacy quality store: invalid rule identity")
 		}
 		rules[string(k)] = &r
 		if r.ActionID != "" {

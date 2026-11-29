@@ -19,6 +19,8 @@ const records = Array.from({ length: 230 }, (_, index) => ({
 records.push({ ref:'account_job:fixture-job-failed',id:'fixture-job-failed',domain:'accounts',kind:'login',status:'failed',active:false,
   object:{id:'fixture-failed',label:'合成登录任务'},source:'manual',summary:'登录失败；未保存凭证',needs_attention:true,allowed_actions:['view'],href:'#login?job=fixture-job-failed' });
 records[0].related_refs=['quality_run:synthetic-1'];
+Object.assign(records[2], { status:'cancelled', summary:'手动测试已取消', needs_attention:false,
+  progress:{completed:2,total:2,succeeded:1,failed:0,unknown:0,cancelled:1} });
 const batch={ref:'account_batch:synthetic-opaque-batch',id:'synthetic-opaque-batch',domain:'accounts',kind:'conversion',status:'completed',active:false,
   object:{id:'',label:'合成转换上传批次'},source:'manual',summary:'已结束，部分上传结果待核对',needs_attention:true,outcome_unknown:true,
   allowed_actions:['view'],href:'#tasks/account_batch%3Asynthetic-opaque-batch',progress:{completed:75,total:75,succeeded:25,failed:25,unknown:25}};
@@ -46,6 +48,11 @@ async function main() {
         if(holdTasks) await holdTasks;
         if(failTasks) return route.fulfill({status:503,json:{code:'storage_unavailable',source:'task_query',error:'synthetic temporary failure'}});
         if(u.pathname.endsWith('/detail')) {
+          if (u.searchParams.get('ref') === 'account_batch:inspection-results') {
+            return route.fulfill({json:{ref:'account_batch:inspection-results',id:'inspection-results',kind:'inspection',domain:'accounts',status:'completed',
+              object:{label:'合成只读巡检'},progress:{completed:2,total:2,succeeded:1,failed:1},needs_attention:true,summary:'已处理 2 / 2 项，1 项失败',
+              result_page:{items:[{index:0,status:'succeeded'},{index:1,status:'failed',code:'host_read_failed'}],offset:0,limit:30,total:2}}});
+          }
           if(u.searchParams.get('ref')===batch.ref){
             const offset=Number(u.searchParams.get('result_offset')||0),limit=Number(u.searchParams.get('result_limit')||50);
             assert(limit<=30);const results=Array.from({length:75},(_,index)=>({index,status:index===0?'existing':['uploaded','failed','uncertain'][index%3],...(index%3===0?{enabled:true}:{code:index%3===1?'synthetic_rejected':'synthetic_outcome_unknown'})}));
@@ -82,6 +89,14 @@ async function main() {
     report.first_task_content_ms=Math.round(performance.now()-start); report.task_entry_requests=reads.slice(beforeTasks);
     assert.equal(await page.locator('.task-row').count(),30);assert.match(await page.locator('#tasks-counts').innerText(),/共 231 条/);
     assert.deepEqual(report.task_entry_requests.map(r=>r.path.split('/').at(-1)),['tasks']);
+    const cancelled = page.locator('[data-key="' + records[2].ref + '"]');
+    assert.match(await cancelled.innerText(), /已结束 2 \/ 2 · 已取消 1/);
+    assert.doesNotMatch(await cancelled.innerText(), /失败/);
+    await cancelled.locator('.task-title').click();
+    await page.locator('#tasks-detail-content').filter({hasText:'已结束 2 / 2 · 已取消 1'}).waitFor();
+    await page.locator('.task-back').click();
+    await cancelled.waitFor();
+    report.checks.push('List and detail display one cancelled sample separately from the other completed sample.');
     const seen=new Set();
     for(let i=0;i<8;i++){
       for(const ref of await page.locator('.task-row').evaluateAll(nodes=>nodes.map(n=>n.dataset.key))){assert(!seen.has(ref));seen.add(ref);}
@@ -161,6 +176,14 @@ async function main() {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await page.screenshot({path:path.join(out,'batch-results-390.png'),fullPage:true});report.screenshots.push('batch-results-390.png');
     report.checks.push('Fresh-tab batch reference exposes 75 persisted outcomes in three bounded GET pages, unknown result warning, no mutation key or cancel action');
+    assert(await page.getByRole('columnheader',{name:'已知启用状态'}).isVisible());
+    await page.goto(origin+'/#tasks/'+encodeURIComponent('account_batch:inspection-results'));
+    await page.locator('.task-batch-results tbody tr').filter({hasText:'host_read_failed'}).waitFor();
+    assert.match(await page.locator('.task-batch-results').innerText(),/执行成功.*失败/s);
+    assert.equal(await page.getByRole('columnheader',{name:'已知启用状态'}).count(),0,
+      'Read-only inspections do not claim to have enabled or disabled a credential');
+    assert.equal(await page.locator('#tasks-detail-content [data-key=unknown]').count(),0);
+    report.checks.push('Inspection displays each read result and diagnostic without upload-only enablement or unknown-write warning');
     await page.goto(origin+'/embedded.html');
     const frame=page.frameLocator('#fixture-plugin');
     await frame.locator('#account-import-open:enabled').waitFor();await frame.locator('html').evaluate(()=>{location.hash='#tasks';});await frame.locator('.task-row').first().waitFor();

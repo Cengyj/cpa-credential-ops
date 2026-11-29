@@ -197,7 +197,7 @@
         <input type="hidden" id="rule-id"><input type="hidden" id="rule-revision">
         <p id="rule-hold-note" class="field-note hidden">该规则涉及已保留的凭证暂停归属，不能通过编辑重新启用检测。</p>
         <div class="rule-identity">
-          <div class="rule-name-line"><label for="rule-name">规则名称 <span class="field-optional">便于区分检测任务</span></label><input id="rule-name" required maxlength="100" placeholder="例如：Codex 日常质量检测" autocomplete="off" autofocus></div>
+          <div class="rule-name-line"><label for="rule-name">规则名称 <span class="field-optional">最多 128 字节（UTF-8）</span></label><input id="rule-name" required placeholder="例如：Codex 日常质量检测" autocomplete="off" autofocus></div>
           <div class="rule-membership">
             <fieldset class="rule-context"><legend>检测范围</legend><div class="rule-scope-options">
               <label><input type="radio" name="rule-scope" id="rule-scope-all" value="all_enabled" checked><span>全部已启用凭证</span></label>
@@ -261,11 +261,11 @@
           <section class="setting-row rule-handling" aria-labelledby="rule-handling-title">
             <h3 id="rule-handling-title">答错后的处理</h3>
             <div class="handling-options" role="group" aria-labelledby="rule-handling-title" aria-describedby="rule-handling-note">
-              <label><input type="radio" name="rule-action" value="observe_only" checked><span>仅检测</span><small>记录结果</small></label>
-              <label><input type="radio" name="rule-action" value="disable_credential"><span>暂停对象</span><small>停止业务调用</small></label>
+              <label><input type="radio" name="rule-action" value="observe_only" checked><span>仅记录答错</span><small>保留对象状态</small></label>
+              <label><input type="radio" name="rule-action" value="disable_credential"><span>CPA 停用</span><small>停止业务调用</small></label>
               <label><input type="radio" name="rule-action" value="delete_credential"><span>删除对象</span><small>从 CPA 删除</small></label>
             </div>
-            <div id="rule-restore-option" class="handling-recovery" hidden><label class="check"><input id="rule-auto-restore" type="checkbox" aria-describedby="rule-restore-detail"><span>答错暂停后，整轮检测通过才自动恢复</span></label><small id="rule-restore-detail"></small></div>
+            <div id="rule-restore-option" class="handling-recovery" hidden><label class="check"><input id="rule-auto-restore" type="checkbox" aria-describedby="rule-restore-detail"><span>允许整轮检测通过后自动恢复</span></label><small id="rule-restore-detail"></small></div>
             <p id="rule-handling-note" class="setting-detail field-note" role="status">答错时仅记录检测结果。</p>
           </section>
           <section class="setting-row rule-upstream" aria-labelledby="rule-upstream-title">
@@ -292,7 +292,18 @@
         </div>
         </div>
         <footer class="editor-footer">
-          <span class="editor-dirty" role="status"></span>
+          <div class="rule-footer-status">
+            <details id="rule-policy-summary"><summary><span id="rule-policy-label">查看生效策略</span></summary>
+              <dl aria-label="保存后的规则设置">
+                <dt>检测范围</dt><dd id="rule-effective-scope"></dd>
+                <dt>运行计划</dt><dd id="rule-effective-schedule"></dd>
+                <dt>答错处理</dt><dd id="rule-effective-answer"></dd>
+                <dt>上游错误</dt><dd id="rule-effective-upstream"></dd>
+                <dt>自动恢复</dt><dd id="rule-effective-restore"></dd>
+              </dl>
+            </details>
+            <span class="editor-dirty" role="status"></span>
+          </div>
           <div class="rule-actions"><button type="button" class="text-button" data-close="rule-dialog">取消</button><button class="primary" type="submit"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"/></svg>保存规则</button></div>
         </footer>
       </form></dialog>
@@ -627,5 +638,5 @@
         referrerpolicy="no-referrer"
       ></iframe>
     </dialog>
-<script type="application/json" id="build-info">{"application":"model-quality","ui_version":"14.2.1"}</script>
+<script type="application/json" id="build-info">{"application":"model-quality","ui_version":"14.2.8"}</script>
 </body></html>

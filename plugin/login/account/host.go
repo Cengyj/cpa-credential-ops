@@ -293,8 +293,10 @@ func (m *Manager) QualityTarget(id string) (Target, error) {
 }
 
 type LoginHealth struct {
-	Exists, AutoEligible                                    bool
-	Status, Reason, Fingerprint, IdentityVersion, Principal string
+	LoginSnapshot
+	Exists, AutoEligible        bool
+	Status, Reason, Fingerprint string
+	Plans                       []string
 }
 
 func (m *Manager) LoginHealth(id string) (LoginHealth, error) {
@@ -306,7 +308,7 @@ func (m *Manager) LoginHealth(id string) (LoginHealth, error) {
 	if e != nil {
 		return LoginHealth{}, e
 	}
-	h := LoginHealth{Exists: true, Status: "unknown", Reason: "no_auth_failure_observed", IdentityVersion: s.IdentityVersion, Principal: s.Principal}
+	h := LoginHealth{LoginSnapshot: s, Exists: true, Status: "unknown", Reason: "no_auth_failure_observed"}
 	if a.Disabled {
 		h.Status = "disabled"
 		h.Reason = "manual_disabled"
@@ -337,6 +339,7 @@ func (m *Manager) LoginHealth(id string) (LoginHealth, error) {
 			}
 			h.AutoEligible = true
 			h.Fingerprint = loginHash("auth-failure", id, grant(a), code)
+			h.Plans = LoginPlanTypes(a)
 		}
 	}
 	if !h.AutoEligible && a.entry.Unavailable {
@@ -405,6 +408,33 @@ func (m *Manager) VerifyLoginReceipt(r LoginCommitResult) error {
 	return nil
 }
 
+func (m *Manager) checkNewLoginDestination(name, principal string) error {
+	entries, err := m.entries()
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name == name || entry.ID == name {
+			return errors.New("duplicate_identity")
+		}
+		if entry.Provider != "codex" && entry.Type != "codex" {
+			continue
+		}
+		a, err := m.read(entry)
+		if err != nil {
+			return err
+		}
+		other, err := LoginPrincipalFromAuth(a)
+		if err != nil {
+			return err
+		}
+		if other.Key() == principal {
+			return errors.New("duplicate_identity")
+		}
+	}
+	return nil
+}
+
 // Public host.auth.save has no CAS. Re-read immediately before the one write,
 // preserve all non-token fields, and never report a failed/uncertain write as
 // committed. The local mutex only serializes this plugin's own writers.
@@ -452,30 +482,8 @@ func (m *Manager) CommitLoginCandidate(ctx context.Context, r LoginCommitRequest
 		data = ojson.NewDoc(before.raw)
 		_ = data.Set("disabled", before.Disabled)
 	} else {
-		entries, e := m.entries()
-		if e != nil {
-			return result, e
-		}
-		for _, entry := range entries {
-			if entry.Name == name {
-				return result, errors.New("duplicate_identity")
-			}
-			if entry.Provider != "codex" && entry.Type != "codex" {
-				continue
-			}
-			a, e := m.read(entry)
-			if e != nil {
-				return result, e
-			}
-			{
-				p, e := LoginPrincipalFromAuth(a)
-				if e != nil {
-					return result, e
-				}
-				if e == nil && p.Key() == principal.Key() {
-					return result, errors.New("duplicate_identity")
-				}
-			}
+		if err := m.checkNewLoginDestination(name, result.Principal); err != nil {
+			return result, err
 		}
 		_ = data.Set("disabled", true)
 	}
@@ -542,6 +550,10 @@ func (m *Manager) CommitLoginCandidate(ctx context.Context, r LoginCommitRequest
 		if e != nil || fresh != r.Expected {
 			return abort(errors.New("policy_changed"))
 		}
+	} else if err := m.checkNewLoginDestination(name, result.Principal); err != nil {
+		// A create-only authorization cannot adopt a file or principal that
+		// appeared while preparation was draining an earlier operation.
+		return abort(err)
 	}
 	if e := ctx.Err(); e != nil {
 		return abort(errors.New("cancelled"))

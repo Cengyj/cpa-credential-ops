@@ -2,7 +2,9 @@ package quality
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"time"
 )
@@ -85,6 +87,9 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 		if prior, err := en.previousCreationLocked(command); err != nil || prior != nil {
 			return prior, err
 		}
+	}
+	if len(in.Name) > 128 {
+		return nil, fmt.Errorf("invalid_request: 规则名称不能超过 128 字节（UTF-8）")
 	}
 	if en.unsupportedRule(&in) {
 		return nil, unsupportedQuality()
@@ -174,7 +179,7 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 	needsCurrentState := false
 	if old != nil {
 		for _, d := range en.managed {
-			if d.RuleID == old.ID && ordinaryDisposition(d) {
+			if ownsHandlingPlan(d, old.ID) && ordinaryDisposition(d) {
 				needsCurrentState = true
 				break
 			}
@@ -195,7 +200,7 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 	if needsCurrentState {
 		var ownedIDs []string
 		for id, d := range en.managed {
-			if d.RuleID == old.ID {
+			if ownsHandlingPlan(d, old.ID) {
 				ownedIDs = append(ownedIDs, id)
 			}
 		}
@@ -204,16 +209,13 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 			return nil, err
 		}
 		for id, failure := range failures {
-			if d := en.managed[id]; d != nil && d.RuleID == old.ID {
+			if ownsHandlingPlan(en.managed[id], old.ID) {
 				return nil, failure
 			}
 		}
 	}
 	if err := en.validateManagedRule(&in, old); err != nil {
 		return nil, err
-	}
-	if len(in.Name) > 128 {
-		return nil, fmt.Errorf("name too long")
 	}
 	if in.FailThreshold == 0 {
 		in.FailThreshold = 3
@@ -722,17 +724,37 @@ func (en *Engine) Actions(ctx context.Context) ([]Action, error) {
 	en.mu.Lock()
 	defer en.mu.Unlock()
 	retained := []Action{}
-	for _, rule := range en.rules {
-		if rule.ActionID == "" {
-			continue
+	seen := map[string]bool{}
+	add := func(action Action) error {
+		if action.ActionID == "" || seen[action.ActionID] {
+			return nil
 		}
-		action := Action{AuthID: rule.AuthID, OwnerPlugin: "model-quality", RuleID: rule.ID, RuleRevision: rule.ActionRuleRevision, ActionID: rule.ActionID, ActionRevision: rule.ActionRevision, IdentityVersion: rule.IdentityVersion}
 		var intent Action
-		if err := en.store.Get("meta", "intent:"+rule.ActionID, &intent); err == nil {
+		err := en.store.Get("meta", "intent:"+action.ActionID, &intent)
+		if err == nil {
+			if intent.ActionID != action.ActionID || intent.AuthID != action.AuthID || intent.RuleID != action.RuleID {
+				return fmt.Errorf("incomplete quality store: retained pause intent binding conflict")
+			}
 			action = intent
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		action.Status = "retained_unverified"
 		retained = append(retained, action)
+		seen[action.ActionID] = true
+		return nil
+	}
+	for _, rule := range en.rules {
+		if err := add(Action{AuthID: rule.AuthID, OwnerPlugin: "model-quality", RuleID: rule.ID, RuleRevision: rule.ActionRuleRevision, ActionID: rule.ActionID, ActionRevision: rule.ActionRevision, IdentityVersion: rule.IdentityVersion}); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range en.managed {
+		if retainedPauseDisposition(d) {
+			if err := add(Action{AuthID: d.AuthID, OwnerPlugin: "model-quality", RuleID: d.RuleID, RuleRevision: d.RuleRevision, ActionID: d.ActionID, EvidenceRunID: d.RunID, CreatedAt: d.CreatedAt}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	sort.Slice(retained, func(i, j int) bool { return retained[i].ActionID < retained[j].ActionID })
 	return retained, nil

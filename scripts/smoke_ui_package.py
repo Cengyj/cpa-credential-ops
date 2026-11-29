@@ -49,7 +49,7 @@ def check_backend_connection(phase, get, fetch, prefix):
             raise AssertionError('Backend did not restore its verified connection')
 
 
-def check(package, output, quality_scope=False, provider_targets=False, provider_fixture=None):
+def check(package, output, quality_scope=False, provider_targets=False, provider_fixture=None, cleanup=None):
     manifest = json.loads((package / 'build-manifest.json').read_bytes())
     revalidates = validate_package_ui(manifest, ROOT)
     routing_qa = manifest.get('qa_variant') == 'quality-routing'
@@ -377,6 +377,9 @@ ThreadingHTTPServer(('127.0.0.1',18887),Mock).serve_forever()"""
                       'all_public_assets_revalidated': revalidates, 'management_cache_control': 'no-store'}
             if provider_targets:
                 report['provider_targets'] = provider_report
+            if cleanup:
+                report['cleanup'] = cleanup(get, fetch)
+            report['container'] = name
             if routing_qa:
                 report.update(qa_variant='quality-routing', embedded_login_runtime=False)
             if installed_runtime:

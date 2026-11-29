@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -110,5 +111,49 @@ func TestDeleteLoginHistoryRejectsActiveAndUnreconciledRecords(t *testing.T) {
 		if job, err := s.Detail(record.View.ID); err != nil || job.CanDelete {
 			t.Errorf("protected record %s is absent or marked deletable", tc.status)
 		}
+	}
+}
+
+func TestHistoryDeletionRemovesResponseCopiesIncludingLateReplies(t *testing.T) {
+	s := offlineService(t, offlineOptions(t))
+	payload := map[string]any{"consumer_plugin": "model-quality", "method": "browser", "intent": "import"}
+	start := securityRequest(t, s, "delete-start", "/start", payload)
+	if start.StatusCode != 200 {
+		t.Fatal(start.StatusCode)
+	}
+	id := ojson.GetBytes(start.Body, "id").String()
+	stopped := securityRequest(t, s, "delete-cancel", "/cancel", map[string]any{"job_id": id})
+	if stopped.StatusCode != 200 {
+		t.Fatal(stopped.StatusCode)
+	}
+	job, err := s.Detail(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	outcome := make(chan error, 1)
+	go func() {
+		_, err := s.Idempotent("delete-late", "POST/cancel", []byte(`{}`), func() (any, error) {
+			close(entered)
+			<-release
+			return job, nil
+		})
+		outcome <- err
+	}()
+	<-entered
+	err = s.DeleteJob(id, job.Revision)
+	close(release)
+	late := <-outcome
+	if err != nil || SafeCode(late) != "command_result_expired" {
+		t.Fatalf("deletion or late response: %v, %v", err, late)
+	}
+	for _, key := range []string{"delete-start", "delete-cancel", "delete-late"} {
+		record, err := s.journal.commandRecord(s.journal.fingerprint(key))
+		if err != nil || record == nil || !record.Retired || len(record.Response) != 0 || record.Fingerprint == "" {
+			t.Fatalf("%s retained response content or lost its reservation", key)
+		}
+	}
+	if r := securityRequest(t, s, "delete-start", "/start", payload); r.StatusCode != 410 {
+		t.Fatalf("consumed admission returned %d", r.StatusCode)
 	}
 }

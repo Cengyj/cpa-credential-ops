@@ -28,12 +28,17 @@ func (en *Engine) DeleteManualRun(id string) error {
 	return en.deleteManualRunsLocked([]string{id})
 }
 
+var errManualRunUnfinished = errors.New("conflict: test is still in progress")
+
 func (en *Engine) manualRunRemovalErrorLocked(r *Run) error {
-	if r.Source != "manual_test" || r.Config.RuleID != "" {
+	if r.Source != "manual_test" {
 		return fmt.Errorf("conflict: only manual tests can be removed here")
 	}
-	if r.CompletedAt == nil || en.handlingEvidenceLocked(r) || r.Status == "queued" || r.Status == "running" || r.Status == "cancelling" {
-		return fmt.Errorf("conflict: test is unfinished or retained for handling")
+	if r.CompletedAt == nil || en.active[r.ID] != nil || r.Status == "queued" || r.Status == "running" || r.Status == "cancelling" {
+		return errManualRunUnfinished
+	}
+	if r.Config.RuleID != "" || en.handlingEvidenceLocked(r) {
+		return fmt.Errorf("conflict: test retained for rule or credential handling")
 	}
 	return nil
 }
@@ -50,8 +55,11 @@ func (en *Engine) clearManualHistory() (historyClearResult, error) {
 		if run.Source != "manual_test" {
 			continue
 		}
-		if en.manualRunRemovalErrorLocked(run) != nil {
+		if err := en.manualRunRemovalErrorLocked(run); err != nil {
 			result.Kept++
+			if err != errManualRunUnfinished {
+				result.KeptForHandling++
+			}
 			continue
 		}
 		ids = append(ids, id)
@@ -244,23 +252,20 @@ func (en *Engine) evaluate(ctx context.Context, runID string, f Frozen, authID, 
 			if err != nil {
 				return s, err
 			}
-			if judgeDay, err := en.reserve(512); err != nil {
-				if !errors.Is(err, errTokenBudgetExhausted) {
-					return s, err
-				}
-				s.Reason = "judge_token_budget_exhausted"
+			judgeDay, err := en.reserve(512)
+			if err != nil {
+				return s, err
+			}
+			j := en.host.Execute(ctx, Execution{ObjectType: objectType(judge), AuthIndex: judge.AuthIndex, IdentityVersion: judge.IdentityVersion, ResponseLimit: min(responseLimit, 8192), AuthID: f.Judge.AuthID, Provider: f.Judge.Provider, Model: f.Judge.Model, Prompt: JudgePrompt(f.Question, s.Output), System: JudgeInstructions, Source: "judge", Parameters: Parameters{MaxTokens: 512}, Judge: true})
+			s.JudgeUsage = j.Usage
+			if err := en.account(judgeDay, j.Usage); err != nil {
+				return s, err
+			}
+			if j.ExecutionStatus == "completed" {
+				s.QualityVerdict, s.Reason = StrictJudge(j.Output)
+				s.Comparable = s.Comparable && j.Evidence.Verified && !j.Evidence.ConditionsChanged
 			} else {
-				j := en.host.Execute(ctx, Execution{ObjectType: objectType(judge), AuthIndex: judge.AuthIndex, IdentityVersion: judge.IdentityVersion, ResponseLimit: min(responseLimit, 8192), AuthID: f.Judge.AuthID, Provider: f.Judge.Provider, Model: f.Judge.Model, Prompt: JudgePrompt(f.Question, s.Output), System: JudgeInstructions, Source: "judge", Parameters: Parameters{MaxTokens: 512}, Judge: true})
-				s.JudgeUsage = j.Usage
-				if err := en.account(judgeDay, j.Usage); err != nil {
-					return s, err
-				}
-				if j.ExecutionStatus == "completed" {
-					s.QualityVerdict, s.Reason = StrictJudge(j.Output)
-					s.Comparable = s.Comparable && j.Evidence.Verified && !j.Evidence.ConditionsChanged
-				} else {
-					s.Reason = "judge execution failed"
-				}
+				s.Reason = "judge execution failed"
 			}
 		}
 	}
@@ -318,19 +323,30 @@ func (en *Engine) finishRunLocked(id string, err error) {
 		r.Status = "blocked"
 		r.Error = r.BlockReason
 	}
+	// An admitted rule can release the engine lock while checking its final
+	// credential snapshot. Model execution has finished, but the action has not.
+	if r.Status == "completed" && r.Source == "scheduled_probe" && managedRule(en.rules[r.Config.RuleID]) {
+		r.ActionStatus = policyCheckPending
+	}
 	c := changes()
 	c.runs[id] = r
 	if e := en.commitLocked(c); e != nil {
 		return
 	}
 	en.decideLocked(en.runs[id])
+	if current := en.runs[id]; current != nil && current.ActionStatus == policyCheckPending && en.fault == nil {
+		// Cancellation, shutdown or a change of authority may invalidate an
+		// unlocked read before a write intent exists. Never replay the check.
+		interrupted := cloneRun(current)
+		interrupted.ActionStatus = policyCheckInterrupted
+		c = changes()
+		c.runs[id] = interrupted
+		_ = en.commitLocked(c)
+	}
 }
 func scrubError(e error) string {
 	if e == nil {
 		return ""
-	}
-	if errors.Is(e, errTokenBudgetExhausted) {
-		return errTokenBudgetExhausted.Error()
 	}
 	s := e.Error()
 	for _, word := range []string{"token", "api_key", "Authorization", "Bearer ", "cookie"} {

@@ -410,7 +410,7 @@ func TestClearManualHistoryAcrossPages(t *testing.T) {
 	for _, deleted := range []int{len(deletedIDs), 0} {
 		res := en.Handle(context.Background(), req)
 		var counts historyClearResult
-		if res.StatusCode != http.StatusOK || json.Unmarshal(res.Body, &counts) != nil || counts.Deleted != deleted || counts.Kept != 3 {
+		if res.StatusCode != http.StatusOK || json.Unmarshal(res.Body, &counts) != nil || counts.Deleted != deleted || counts.Kept != 3 || counts.KeptForHandling != 1 {
 			t.Fatalf("clear response %d: %s", res.StatusCode, res.Body)
 		}
 	}
@@ -454,6 +454,34 @@ func TestRuleHistoryFiltersBeforePagination(t *testing.T) {
 	result, err = en.QueryRuns(query)
 	if err != nil || result["total"] != 0 || len(result["items"].([]Run)) != 0 {
 		t.Fatal(result, err)
+	}
+}
+
+func TestRuleHistoryClearRejectsScopeBeforeDeletingRecords(t *testing.T) {
+	for _, mode := range []string{"query", "body"} {
+		t.Run(mode, func(t *testing.T) {
+			en, _, rule := scopeFixture(t)
+			at := en.now()
+			row := &Run{ID: "unrelated", Source: "scheduled_probe", Config: Frozen{RuleID: rule.ID}, Status: "completed", CompletedAt: &at}
+			change := changes()
+			change.runs[row.ID] = row
+			if err := en.commitLocked(change); err != nil {
+				t.Fatal(err)
+			}
+			req := pluginapi.ManagementRequest{Method: http.MethodDelete, Path: "/v0/management/plugins/model-quality/rules/run-history"}
+			if mode == "body" {
+				req.Body = []byte(`{"rule_id":"other"}`)
+			} else {
+				req.Query = url.Values{"rule_id": {"other"}}
+			}
+			response := en.Handle(t.Context(), req)
+			if response.StatusCode != http.StatusBadRequest || en.runs[row.ID] == nil {
+				t.Fatalf("scoped request affected global history: status=%d retained=%v", response.StatusCode, en.runs[row.ID] != nil)
+			}
+			if _, err := en.TaskProvider().Detail("quality_run:" + row.ID); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

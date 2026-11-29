@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const Version = "0.34.1"
+const Version = "0.34.8"
 
 const maxRuleModels = 50
 const maxManualModels = 16
@@ -53,16 +53,15 @@ type Config struct {
 	MaxModels              int    `json:"max_models" yaml:"max_models"`
 	MaxOutputTokens        int    `json:"max_output_tokens" yaml:"max_output_tokens"`
 	MaxResponseBytes       int    `json:"max_response_bytes" yaml:"max_response_bytes"`
-	DailyTokens            int64  `json:"daily_tokens" yaml:"daily_tokens"`
 	RetentionDays          int    `json:"retention_days" yaml:"retention_days"`
 	MaxStorageBytes        int64  `json:"max_storage_bytes" yaml:"max_storage_bytes"`
 }
 
 func DefaultConfig() Config {
-	return Config{DataDir: "model-quality-data", Workers: 2, Queue: 32, MaxModels: 8, MaxOutputTokens: 4096, MaxResponseBytes: 262144, DailyTokens: 1000000, RetentionDays: 30, MaxStorageBytes: 128 << 20}
+	return Config{DataDir: "model-quality-data", Workers: 2, Queue: 32, MaxModels: 8, MaxOutputTokens: 4096, MaxResponseBytes: 262144, RetentionDays: 30, MaxStorageBytes: 128 << 20}
 }
 func (c Config) Validate() error {
-	if c.DataDir == "" || c.Workers < 1 || c.Workers > 16 || c.Queue < 1 || c.Queue > 1024 || c.MaxModels < 1 || c.MaxModels > maxRuleModels || c.MaxOutputTokens < 16 || c.MaxOutputTokens > 32768 || c.MaxResponseBytes < 1024 || c.MaxResponseBytes > 2<<20 || c.DailyTokens < 1 || c.RetentionDays < 1 || c.RetentionDays > 365 || c.MaxStorageBytes < 1<<20 {
+	if c.DataDir == "" || c.Workers < 1 || c.Workers > 16 || c.Queue < 1 || c.Queue > 1024 || c.MaxModels < 1 || c.MaxModels > maxRuleModels || c.MaxOutputTokens < 16 || c.MaxOutputTokens > 32768 || c.MaxResponseBytes < 1024 || c.MaxResponseBytes > 2<<20 || c.RetentionDays < 1 || c.RetentionDays > 365 || c.MaxStorageBytes < 1<<20 {
 		return fmt.Errorf("invalid resource limits")
 	}
 	return nil
@@ -180,28 +179,30 @@ type AnswerPreview struct {
 	Truncated bool   `json:"truncated"`
 }
 type Run struct {
-	HistoryCleared          bool             `json:"history_cleared,omitempty"`
-	AnswerPreview           *AnswerPreview   `json:"answer_preview,omitempty"` // Derived on reads.
-	PreflightDetail         *ScopeSkipDetail `json:"preflight_detail,omitempty"`
-	SkipDetail              *ScopeSkipDetail `json:"skip_detail,omitempty"`
-	UpstreamCondition       string           `json:"upstream_condition,omitempty"`
-	CredentialAction        string           `json:"credential_action,omitempty"`
-	CredentialEmail         string           `json:"credential_email,omitempty"`
-	PrunedSamples           int              `json:"pruned_samples,omitempty"`
-	PrunedSlots             []SampleSlot     `json:"pruned_sample_slots,omitempty"`
-	BlockReason             string           `json:"block_reason,omitempty"`
-	Controls                []Sample         `json:"controls,omitempty"`
-	ID                      string           `json:"id"`
-	Status                  string           `json:"status"`
-	Source                  string           `json:"source"`
-	CreatedAt               time.Time        `json:"created_at"`
-	CompletedAt             *time.Time       `json:"completed_at,omitempty"`
-	Config                  Frozen           `json:"config"`
-	Samples                 []Sample         `json:"samples"`
-	ActionStatus            string           `json:"action_status"`
-	Error                   string           `json:"error,omitempty"`
-	CancelRequested         bool             `json:"cancel_requested"`
-	HandlingEvidenceExpired bool             `json:"handling_evidence_expired,omitempty"`
+	dispatchCommand           string           // Derived from the admission receipt. Used only for retention.
+	HistoryCleared            bool             `json:"history_cleared,omitempty"`
+	AnswerPreview             *AnswerPreview   `json:"answer_preview,omitempty"` // Derived on reads.
+	PreflightDetail           *ScopeSkipDetail `json:"preflight_detail,omitempty"`
+	SkipDetail                *ScopeSkipDetail `json:"skip_detail,omitempty"`
+	UpstreamCondition         string           `json:"upstream_condition,omitempty"`
+	CredentialAction          string           `json:"credential_action,omitempty"`
+	CredentialEmail           string           `json:"credential_email,omitempty"`
+	PrunedSamples             int              `json:"pruned_samples,omitempty"`
+	PrunedSlots               []SampleSlot     `json:"pruned_sample_slots,omitempty"`
+	BlockReason               string           `json:"block_reason,omitempty"`
+	Controls                  []Sample         `json:"controls,omitempty"`
+	ID                        string           `json:"id"`
+	Status                    string           `json:"status"`
+	Source                    string           `json:"source"`
+	InterruptedBeforeDispatch bool             `json:"interrupted_before_dispatch,omitempty"`
+	CreatedAt                 time.Time        `json:"created_at"`
+	CompletedAt               *time.Time       `json:"completed_at,omitempty"`
+	Config                    Frozen           `json:"config"`
+	Samples                   []Sample         `json:"samples"`
+	ActionStatus              string           `json:"action_status"`
+	Error                     string           `json:"error,omitempty"`
+	CancelRequested           bool             `json:"cancel_requested"`
+	HandlingEvidenceExpired   bool             `json:"handling_evidence_expired,omitempty"`
 }
 type Rule struct {
 	DeletionCommandID         string            `json:"deletion_command_id,omitempty"`

@@ -331,7 +331,11 @@ async function main() {
     await click('[data-rule-edit="old-auto"]');await el('#rule-convert-cron').check();assert.equal(await el('#rule-cron').inputValue(),'0 9 * * *');await el('#rule-cron').fill('65 * * * *');await click('#rule-form button[type=submit]');await text('#rule-cron-error','无效');await focused('rule-cron');
     await el('#rule-cron').fill('15 10 * * *');await el('#rule-timer').check();await el('#rule-retention-mode').selectOption('count');await el('#rule-max-results').fill('1');await text('#rule-retention-note','最近 1 份结果');await pick('medium').check();
     await click('#rule-form button[type=submit]');await el('#rule-dialog').waitFor({state:'hidden'});assert.equal(writes.at(-1).b.cron,'15 10 * * *');assert.equal(writes.at(-1).b.max_results,1);
-    const changed=rules.find(r=>r.id==='old-auto');changed.next_run='2026-11-19T04:30:00Z';changed.next_run_local='2026-11-19T10:15:00+05:45';await click('#refresh');await text('#rules-list','10:15:00 · UTC+05:45');await click('[data-rule-edit="old-auto"]');assert.equal(await el('#rule-cron').inputValue(),'15 10 * * *');assert(await el('#rule-legacy-schedule').isHidden());await click('#rule-form .editor-footer [data-close]');
+    const changed=rules.find(r=>r.id==='old-auto');changed.next_run='2026-11-19T04:30:00Z';changed.next_run_local='2026-11-19T10:15:00+05:45';changed.last_scope_dispatch={at:'2026-11-19T04:00:00Z'};await click('#refresh');
+    const dates=el('[data-key="rule:old-auto"] .quality-rule-config');
+    await dates.getByText('服务端 · 下次 UTC+05:45',{exact:true}).waitFor();
+    for(const clock of ['20:30:00','20:00:00']) assert.match(await dates.getByText(new RegExp(clock)).innerText(), /UTC-08:00/);
+    await click('[data-rule-edit="old-auto"]');assert.equal(await el('#rule-cron').inputValue(),'15 10 * * *');assert(await el('#rule-legacy-schedule').isHidden());await click('#rule-form .editor-footer [data-close]');
     const held={...rules[1],id:'held-rule',revision:1,status:'awaiting_release',enabled:false,question_id:'random-linear',judge:{mode:'llm',auth_id:'fixture-1',model:'shared'},control_auth_id:'fixture-2'};
     rules.push(held);await click('#refresh');await click('[data-rule-edit="held-rule"]');assert(await el('#rule-hold-note').isVisible());
     assert(await el('#rule-control-fields').isVisible());assert(await el('#rule-judge-fields').isVisible());assert.equal(await el('#rule-judge-target').inputValue(),'fixture-1');assert.equal(await el('#rule-control-target').inputValue(),'fixture-2');await text('#rule-judge-note','不能执行');

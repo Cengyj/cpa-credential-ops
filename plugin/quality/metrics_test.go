@@ -148,3 +148,47 @@ func TestOverviewMetricsUseTheSameRetainedEvidenceAsFullMetrics(t *testing.T) {
 		t.Fatal("detailed metrics hid corrupt traffic", res.StatusCode)
 	}
 }
+
+func TestMetricsSaturateReportedUsageAndKeepNegativeUsageUnknown(t *testing.T) {
+	en, _ := lifeFixture(t)
+	large, extra, invalid := &Usage{Total: math.MaxInt64 - 1}, &Usage{Total: 2}, &Usage{Total: -7}
+	en.runs["round"] = &Run{
+		Config:   Frozen{RunConfig: RunConfig{Models: []string{"a"}, Samples: 3, Judge: Judge{Mode: "llm"}}},
+		Samples:  []Sample{{Usage: large, JudgeUsage: large}, {Usage: extra, JudgeUsage: extra}, {Usage: invalid, JudgeUsage: invalid}},
+		Controls: []Sample{{Usage: large, JudgeUsage: extra}, {Usage: extra, JudgeUsage: large}, {Usage: invalid, JudgeUsage: invalid}},
+	}
+	for i, usage := range []*Usage{large, extra, invalid} {
+		id := strconv.Itoa(i)
+		if err := en.store.Put("usage", id, UsageEvent{ID: id, Source: "production", TokensKnown: true, Tokens: usage.Total}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, view := range []string{"", "summary"} {
+		request := pluginapi.ManagementRequest{Method: http.MethodGet, Path: "/v0/management/plugins/model-quality/metrics", Query: url.Values{"view": {view}}}
+		reply := en.Handle(t.Context(), request)
+		var got struct {
+			KnownTokens    int64                       `json:"known_tokens"`
+			UnknownUsage   int                         `json:"unknown_usage"`
+			SubjectTokens  int64                       `json:"subject_known_tokens"`
+			ControlTokens  int64                       `json:"control_known_tokens"`
+			JudgeTokens    int64                       `json:"judge_known_tokens"`
+			ControlUnknown int                         `json:"control_unknown_usage"`
+			JudgeUnknown   int                         `json:"judge_unknown_usage"`
+			TrafficSources map[string]map[string]int64 `json:"traffic_sources"`
+		}
+		if err := decode(reply.Body, &got); err != nil || reply.StatusCode != http.StatusOK {
+			t.Fatalf("metrics %q: HTTP %d err=%v", view, reply.StatusCode, err)
+		}
+		if got.KnownTokens != math.MaxInt64 || got.UnknownUsage != 1 {
+			t.Errorf("metrics %q: combined tokens=%d, unknown subject usage=%d", view, got.KnownTokens, got.UnknownUsage)
+		}
+		if view == "" {
+			traffic := got.TrafficSources["production"]
+			if got.SubjectTokens != math.MaxInt64 || got.ControlTokens != math.MaxInt64 || got.JudgeTokens != math.MaxInt64 ||
+				got.ControlUnknown != 1 || got.JudgeUnknown != 2 || traffic["known_tokens"] != math.MaxInt64 ||
+				traffic["unknown_usage"] != 1 || traffic["attempts"] != 3 {
+				t.Errorf("full metrics lost saturated or unknown usage: %+v", got)
+			}
+		}
+	}
+}

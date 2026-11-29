@@ -111,9 +111,11 @@ export class ManagementClient {
     const epoch = this.#epoch;
     const controller = new AbortController();
     this.#pending.add(controller);
-    let readTimedOut = false;
+    const reading = method === 'GET';
+    let timedOut = false;
     let errorStatus = 0, retryAfter = 0;
-    const readTimer = method === 'GET' ? setTimeout(() => { readTimedOut = true; controller.abort(); }, 15000) : null;
+    // Bound the wait for an acknowledgement, including its body. A write may already be durable.
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, reading ? 15000 : 60000);
     const headers = { Authorization: `Bearer ${this.#key}`, Accept: 'application/json' };
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     if (method === 'POST' && prefix === this.prefix + '/login' && ['/conversion/upload', '/accounts/inspect'].includes(path)) headers.Prefer = 'respond-async';
@@ -165,7 +167,7 @@ export class ManagementClient {
       return data;
     } catch (error) {
       if (epoch !== this.#epoch) throw new DiscardedRequest();
-      if (errorStatus && (readTimedOut || error.name === 'AbortError' || error instanceof TypeError)) {
+      if (errorStatus && (timedOut || error.name === 'AbortError' || error instanceof TypeError)) {
         const incomplete = new Error(`管理接口返回 HTTP ${errorStatus}，错误详情未能完整读取。`);
         incomplete.status = errorStatus;
         incomplete.code = 'management_response_invalid';
@@ -173,10 +175,11 @@ export class ManagementClient {
         incomplete.outcomeUnknown = method !== 'GET';
         throw this.#admissionError(incomplete, retryAfter);
       }
-      if (readTimedOut) {
-        const timeout = new Error('管理数据读取超时，将重新读取。');
-        timeout.code = 'read_timeout';
+      if (timedOut) {
+        const timeout = new Error(reading ? '管理数据读取超时，将重新读取。' : '等待管理接口回执超时，操作结果待核对。');
+        timeout.code = reading ? 'read_timeout' : 'write_receipt_timeout';
         timeout.source = 'browser_network';
+        timeout.outcomeUnknown = !reading;
         throw timeout;
       }
       if (error.name === 'AbortError' && method === 'GET') throw new DiscardedRequest();
@@ -189,7 +192,7 @@ export class ManagementClient {
       }
       throw error;
     } finally {
-      clearTimeout(readTimer);
+      clearTimeout(timer);
       this.#pending.delete(controller);
     }
   }

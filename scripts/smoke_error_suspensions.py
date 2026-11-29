@@ -5,8 +5,11 @@ import subprocess
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from smoke_upstream_errors import POSITIVE
+from smoke_rule_deletion import delete_rule, wait_deletion
+from smoke_scope_skips import CATALOG_EXCLUDED_MODEL, verify_catalog_exclusion
 
 
 FAULTS = {**POSITIVE, 'unsupported-404': ('model_unsupported', 404, 'model_not_found', 'Synthetic model not found')}
@@ -51,6 +54,50 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
         assert sample['answer_match'] == 'correct' and row['source'] == 'manual_test'
         return row['id']
 
+    def cpa_readiness():
+        file = next(entry for entry in request('/v8/management/credentials')['files'] if entry['name'] == auth_id)
+        registered = request('/v8/management/credentials/models?name=' + quote(auth_id, safe=''))['models']
+        retry = file.get('next_retry_after')
+        return {'status': file['status'], 'disabled': file['disabled'], 'unavailable': file['unavailable'],
+                'retry_pending': bool(retry and datetime.fromisoformat(retry.replace('Z', '+00:00')) > datetime.now(timezone.utc)),
+                'file_disabled': json.loads((root / 'auths' / auth_id).read_bytes()).get('disabled'),
+                'model_registered': any(item['id'] == model for item in registered)}
+
+    availability_checks = []
+
+    def submit_enabled(key, samples=1):
+        # Enabling a CPA credential does not clear an independent runtime restriction.
+        # Observe readiness outside the plugin so this check cannot clear plugin ownership.
+        def enabled(state):
+            return state['status'] == 'active' and state['disabled'] is False and state['file_disabled'] is False and state['model_registered']
+
+        def ready(state):
+            return enabled(state) and not state['unavailable'] and not state['retry_pending']
+
+        first = await_value(cpa_readiness, enabled)
+        count = len(recorded_calls())
+        receipt = manual(key, allowed=(202, 409), samples=samples)
+        check = {'key': key, 'native_before_submission': first, 'extra_host_restart': False}
+        if receipt.get('error'):
+            latest = cpa_readiness()
+            assert not ready(first) or not ready(latest), ('plugin blocked a ready CPA credential', first, latest, receipt)
+            assert receipt['error']['code'] == 'blocked' and not receipt['error']['outcome_unknown'], receipt
+            assert request(prefix + '/runs/detail?idempotency_key=' + key, allowed=(404,))['error']['code'] == 'command_not_accepted'
+            assert len(recorded_calls()) == count
+            check.update(first_http=409, native_after_rejection=latest, unaccepted_key_verified=True, blocked_model_calls=0)
+            if not ready(latest):
+                # Recreate the synthetic host's runtime state from its already-enabled
+                # file. This separate positive path never writes a credential or rule.
+                restart(await_management=True)
+                check['extra_host_restart'] = True
+            check['native_before_resubmission'] = await_value(cpa_readiness, ready)
+            receipt = manual(key, samples=samples)
+        else:
+            check['first_http'] = 202
+        assert receipt.get('run_id'), receipt
+        availability_checks.append(check)
+        return receipt
+
     baseline = completed(manual('readmission-before-policy'))
     assert len(recorded_calls()) == 1 and not mutation_log()
     create = {'name': 'Synthetic error-policy exclusion', 'target_scope': 'all_enabled',
@@ -79,8 +126,7 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
     assert mutation_log() == [('PATCH', '/v8/management/credentials/status')]
     res = request('/v8/management/credentials/status', {'name': auth_id, 'auth_index': index, 'disabled': False}, 'PATCH')
     assert res['disabled'] is False
-    # The submission itself reads CPA; no acknowledgement or polling unlock is required.
-    after = completed(manual('readmission-after-enable'))
+    after = completed(submit_enabled('readmission-after-enable'))
     assert len(recorded_calls()) == 2 and all(not c['disabled'] for c in recorded_calls())
     enabled_target = current()
     assert not enabled_target['manual_disabled'] and not enabled_target.get('error_policy_block')
@@ -107,9 +153,9 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
     assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 3
     plugin_writes = [json.loads(line) for line in (root / 'writes.jsonl').read_text().splitlines()]
     assert len(plugin_writes) == 2 and all(w['disabled'] and w['cpa_status'] == 200 for w in plugin_writes), plugin_writes
-    deleted = request(prefix + '/rules', {'id': saved['id'], 'revision': saved['revision']}, 'DELETE')
-    assert deleted['ok'], deleted
-    restart()
+    delete_key = 'readmission-delete-rule'
+    delete_rule(prefix, request, saved, delete_key)
+    restart(await_management=True)
     deadline = time.monotonic() + 25
     while True:
         try:
@@ -124,30 +170,44 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
     # The loopback connection recovers asynchronously; compare persisted settings.
     assert {k: v for k, v in restored.items() if k != 'capabilities'} == {
         k: v for k, v in settings.items() if k != 'capabilities'}
-    assert command(create['idempotency_key'])['rule_id'] == rule['id']
-    assert command(run_key)['result']['scope_batch_id'] == readmitted['scope_batch_id']
-    assert request(prefix + '/rules/run', run_input, allowed=(202,))['result']['scope_batch_id'] == readmitted['scope_batch_id']
-    retained = request(prefix + '/runs?rule_id=' + saved['id'])
-    assert retained['total'] == 1 and retained['items'][0]['id'] == new_rows[0]['id'], retained
-    assert request(prefix + '/runs/detail?id=' + rows[0]['id'], allowed=(404,))
-    assert request(prefix + '/runs/detail?id=' + new_rows[0]['id'])['action_status'] == 'credential_suspended'
+    wait_deletion(prefix, request, delete_key)
+    for key in (create['idempotency_key'], run_key):
+        consumed = command(key)
+        assert consumed['state'] == 'consumed' and not consumed.get('rule_id') and not consumed.get('result')
+    assert request(prefix + '/rules', create, allowed=(410,))['error']['code'] == 'gone'
+    assert request(prefix + '/rules/run', run_input, allowed=(202,))['state'] == 'consumed'
+    assert request(prefix + '/runs?rule_id=' + saved['id'])['total'] == 0
+    for row in (rows[0], new_rows[0]):
+        assert request(prefix + '/runs/detail?id=' + row['id'], allowed=(404,))['error']['code'] == 'not_found'
+        assert request(prefix + '/tasks/detail?ref=quality_run:' + row['id'], allowed=(404,))
     disabled_after_delete = current()
-    assert disabled_after_delete['manual_disabled'] and disabled_after_delete.get('error_policy_block'), disabled_after_delete
-    replacement = request(prefix + '/rules', {'name': 'Synthetic peer after delete', 'target_scope': 'all_enabled',
+    assert disabled_after_delete['manual_disabled'] and not disabled_after_delete.get('error_policy_block'), disabled_after_delete
+    assert not listing.get('orphaned_handling')
+    replacement = request(prefix + '/rules', {'name': create['name'], 'target_scope': 'all_enabled',
                                                'models': [model], 'samples': 1, 'question_id': 'logic-boxes', 'enabled': True})
+    assert replacement['id'] != rule['id'] and not replacement.get('handling')
+    late_key = 'readmission-late-independent-delete'
+    request(prefix + '/rules', {'id': saved['id'], 'revision': saved['revision'], 'idempotency_key': late_key},
+            'DELETE', allowed=(202,), discard_reply=True)
+    wait_deletion(prefix, request, late_key)
+    wrong_key = 'readmission-wrong-revision'
+    assert request(prefix + '/rules', {'id': saved['id'], 'revision': saved['revision'] + 1, 'idempotency_key': wrong_key},
+                   'DELETE', allowed=(404,))['error']['code'] == 'not_found'
+    assert command(wrong_key, allowed=(404,))['error']['code'] == 'command_not_accepted'
+    assert [r['id'] for r in request(prefix + '/rules')['items']] == [replacement['id']]
     peer = request(prefix + '/rules/scope-preview', replacement)
-    assert peer['count'] == 0 and peer['skipped'] == 0, peer
+    assert peer['count'] == 0 and peer['out_of_scope'] == 1, peer
     assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 3 and len(recorded_calls()) == 2
     request('/v8/management/credentials/status', {'name': auth_id, 'auth_index': index, 'disabled': False}, 'PATCH')
     peer_enabled = request(prefix + '/rules/scope-preview', replacement)
     assert peer_enabled['count'] == 1 and peer_enabled['skipped'] == 0, peer_enabled
-    enabled_after_delete = current()
+    enabled_after_delete = await_value(current, lambda t: t is not None and not t['manual_disabled'])
     assert not enabled_after_delete['manual_disabled'] and not enabled_after_delete.get('error_policy_block')
     assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 4 and len(recorded_calls()) == 2
     samples = 33
     start = len(recorded_calls())
     (root / 'round.json').write_text(json.dumps({'start': start, 'outcomes': ['4'] * samples, 'emit_text_delta': True}))
-    large = manual('after-restart-large-round', samples=samples)
+    large = submit_enabled('after-restart-large-round', samples=samples)
     result = await_value(lambda: request(prefix + '/runs/detail?id=' + large['run_id']), lambda r: r.get('completed_at'))
     assert result['status'] == 'completed' and result['config']['samples'] == samples
     assert [(s['index'], s['output']) for s in result['samples']] == [(i, '4') for i in range(samples)]
@@ -168,22 +228,24 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
     return {'model': model, 'missing_rule_model': missing, 'manual_before_suspension': baseline,
             'large_manual_samples_after_restart': samples,
             'large_rule_samples_after_restart': samples, 'rule_history_window': 2,
-            'create_and_run_receipts_survived_rule_delete_and_restart': True,
+            'deleted_create_and_dispatch_receipts_consumed_without_result': True,
             'blocked_while_disabled': blocked, 'manual_after_cpa_enablement': after,
+            'native_manual_readiness': availability_checks,
             'original_error_run': rows[0]['id'], 'rule_after_enablement': readmitted,
             'fresh_error_run': new_rows[0]['id'], 'retained_disposition': handling['state'], 'original_rule_enabled': saved['enabled'],
-            'deleted_owner_error_source_retained_after_restart': True, 'superseded_record_removed': True, 'active_source_evidence_retained': True,
+            'old_rule_runs_cleared': 2, 'old_error_source_cleared': True, 'same_name_replacement_is_independent': True, 'late_second_window_receipt': late_key,
             'peer_rule_preview_after_delete': peer, 'peer_rule_preview_after_external_enable': peer_enabled, 'credential_mutations_for_deletion': 0,
             'fake_model_calls': len(recorded_calls()), 'calls_while_disabled': 0,
             'plugin_disable_writes': 2, 'explicit_external_enable_writes': 2}
 
 
 def verify_error_suspensions(prefix, request, restart, root, targets, recorded_calls, mutation_log, *, clear_history=False):
-    models = ['gpt-6-astra', 'gpt-6.1-sol']
+    models = ['gpt-6-astra', CATALOG_EXCLUDED_MODEL]
     directory = {row['auth_id'].removesuffix('.json'): row for row in targets}
     assert set(directory) == set(ACCOUNTS)
     assert all(set(models) <= set(row['models']) for name, row in directory.items() if name != 'catalog')
-    assert directory['catalog']['models'] and models[1] not in directory['catalog']['models']
+    catalog = verify_catalog_exclusion(prefix, request, directory['catalog'])
+    assert models[0] in catalog['registered_models'], catalog
     config = {
         'name': 'Synthetic persistent error suspensions', 'object_types': ['oauth'], 'target_scope': 'all_credentials',
         'models': models, 'samples': 2, 'question_id': 'logic-boxes', 'judge': {'mode': 'deterministic'},
@@ -296,7 +358,7 @@ def verify_error_suspensions(prefix, request, restart, root, targets, recorded_c
                 row = by_name[account]
                 assert row['action_status'] == 'credential_suspended' and row['credential_action'] == 'disable_credential', (account, row)
                 if account == 'catalog':
-                    assert row['status'] == 'completed' and row['config']['catalog_missing_model'] in models and not row['samples'] and not row.get('skip_detail')
+                    assert row['status'] == 'completed' and row['config']['catalog_missing_model'] == CATALOG_EXCLUDED_MODEL and not row['samples'] and not row.get('skip_detail')
                     assert row['preflight_detail']['code'] == 'missing_model'
                 else:
                     assert row['upstream_condition'] == FAULTS[account][0] and len(row['samples']) == 1
@@ -307,7 +369,16 @@ def verify_error_suspensions(prefix, request, restart, root, targets, recorded_c
         assert saved['auto_restore'] and saved['enabled']
         dispatched = saved if selected['id'] == rule['id'] else next(item for item in request(prefix + '/rules')['items'] if item['id'] == selected['id'])
         summary = dispatched['last_scope_dispatch']
-        assert dispatched['last_scope_batch'] == batch and summary['matched'] == len(rows) and summary['skipped'] == 0 and not summary.get('details'), (label, summary)
+        stopped = set() if first else SUSPENDED - externally_enabled
+        assert dispatched['last_scope_batch'] == batch and summary['matched'] == len(rows), (label, summary)
+        if selected['target_scope'] == 'all_enabled':
+            details = summary.get('out_of_scope_details', [])
+            assert summary.get('out_of_scope', 0) == len(stopped) and summary['skipped'] == 0
+        else:
+            details = summary.get('details', [])
+            assert summary['skipped'] == len(stopped), (label, summary)
+        assert {item['auth_id'].removesuffix('.json') for item in details} == stopped
+        assert all(item.get('not_executed') and not item.get('run_id') for item in details)
         held = {item['auth_id'].removesuffix('.json'): item['action_id'] for item in saved['handling'] if item['state'] == 'disabled'}
         assert set(held) == SUSPENDED - externally_enabled and all(held.values())
         if phases:
@@ -320,26 +391,39 @@ def verify_error_suspensions(prefix, request, restart, root, targets, recorded_c
     initial_batch = manual(rule)
     check('initial error suspensions', rule, initial_batch, start, first=True)
     if clear_history:
-        return verify_cleared_rule_history(prefix, request, restart, root, current, fixed, initial_batch,
-                                           phases[0], recorded_calls, mutation_log)
+        cleared = verify_cleared_rule_history(prefix, request, restart, root, current, fixed, initial_batch,
+                                              phases[0], recorded_calls, mutation_log)
+        return {**cleared, 'catalog_registration': catalog}
     start = plan()
     batch = manual(rule)
     check('manual after suspension', rule, batch, start)
     start = plan()
     receipt = request(prefix + '/rules/run', {'id': fixed['id'], 'revision': fixed['revision']})
-    assert receipt['count'] == 0 and receipt['skipped'] == 0 and not receipt.get('run_id') and not receipt.get('scope_batch_id'), receipt
+    assert receipt['count'] == 0 and receipt['skipped'] == 1 and receipt['skip_details'][0]['code'] == 'error_policy_disabled' and not receipt.get('run_id') and not receipt.get('scope_batch_id'), receipt
     assert request(prefix + '/runs?rule_id=' + fixed['id'])['total'] == 0
     assert len(recorded_calls()) == start and len(writes()) == len(SUSPENDED)
-    for name in ('one',):
-        request('/v8/management/credentials/status', {'name': name + '.json', 'auth_index': directory[name]['auth_index'], 'disabled': False}, 'PATCH')
-        externally_enabled.add(name)
     fixed_receipts = {'one': receipt}
     start = plan()
     check('all-enabled peer after suspension', enabled, manual(enabled), start)
-    start = plan()
+    request(prefix + '/rules/pause', {'id': fixed['id'], 'revision': fixed['revision'], 'paused': True})
     rule = request(prefix + '/rules/timer', {'id': rule['id'], 'revision': rule['revision'], 'enabled': True}, 'PUT')
-    batch = schedule_after(batch)
-    check('cron before restart', rule, batch, start, scheduled=True)
+    start = plan()
+    changed = request('/v8/management/credentials/status',
+                      {'name': 'one.json', 'auth_index': directory['one']['auth_index'], 'disabled': False}, 'PATCH')
+    assert changed['disabled'] is False
+    externally_enabled.add('one')
+    due = datetime.fromisoformat(rule['next_run'].replace('Z', '+00:00')).timestamp()
+    # No requests to the plugin between manual CPA enablement and the
+    # background tick. Only the synthetic upstream records are observed here.
+    while len(recorded_calls()) < start + 8:
+        if time.time() > due + 35:
+            raise AssertionError('cron did not rediscover the administratively enabled OAuth credential')
+        time.sleep(.2)
+    batch = current()['last_scope_batch']
+    check('cron readmits after CPA enable without panel traffic', rule, batch, start, scheduled=True)
+    stopped = next(row for row in request(prefix + '/rules')['items'] if row['id'] == fixed['id'])
+    assert not stopped['enabled'] and not stopped['timer_active']
+    assert request(prefix + '/runs?rule_id=' + fixed['id'])['total'] == 0
     before_calls = len(recorded_calls())
     restart_states = restart(await_management=True)
     deadline = time.monotonic() + 30
@@ -356,8 +440,27 @@ def verify_error_suspensions(prefix, request, restart, root, targets, recorded_c
     start = plan()
     batch = manual(rule)
     check('manual after restart', rule, batch, start)
+    opened = current()
+    draft = {**config, 'id': opened['id'], 'revision': opened['revision'], 'name': 'Edited after scheduled result'}
     start = plan()
     check('cron after restart', rule, schedule_after(batch), start, scheduled=True)
+    advanced = current()
+    assert advanced['last_scope_batch'] != opened['last_scope_batch'] and advanced['next_run'] != opened['next_run']
+    evidence = ['last_scope_batch', 'last_scope_dispatch', 'last_run', 'next_run', 'handling']
+    before_edit_calls, before_edit_writes = len(recorded_calls()), list(mutation_log())
+    saved = request(prefix + '/rules', draft, 'PUT')
+    rule = current()
+    assert saved['id'] == rule['id'] and saved['revision'] == rule['revision']
+    assert rule['revision'] == opened['revision'] + 1 and rule['name'] == draft['name']
+    assert rule['timer_active'] and all(rule.get(k) == advanced.get(k) for k in evidence)
+    conflict = request(prefix + '/rules', {**draft, 'name': 'Stale second editor'}, 'PUT', allowed=(409,))
+    assert conflict['error']['code'] == 'conflict' and current()['revision'] == rule['revision']
+    assert len(recorded_calls()) == before_edit_calls and mutation_log() == before_edit_writes
+    edit_after_cron = {'opened_revision': opened['revision'], 'saved_revision': rule['revision'],
+                       'opened_batch': opened['last_scope_batch'], 'preserved_batch': rule['last_scope_batch'],
+                       'opened_next_run': opened['next_run'], 'preserved_next_run': rule['next_run'],
+                       'stale_editor_status': 409, 'preserved_fields': evidence,
+                       'additional_model_calls': 0, 'additional_cpa_writes': 0}
     request(prefix + '/rules/timer', {'id': rule['id'], 'revision': rule['revision'], 'enabled': False}, 'PUT')
     history = request(prefix + '/runs?source=scheduled_probe&limit=100')['items']
     originals = phases[0]['error_credentials']
@@ -368,11 +471,12 @@ def verify_error_suspensions(prefix, request, restart, root, targets, recorded_c
         later = [row for row in history if row['config']['auth_id'] == name + '.json' and row['id'] != originals[name]['run_id']]
         assert all(row['action_status'] not in ('credential_suspended', 'credential_restored') and
                    len(row['samples']) == 4 and all(sample['quality_verdict'] == 'correct' for sample in row['samples']) for row in later)
-    return {'scope': 'all_credentials', 'fixed_receipts': fixed_receipts, 'restart_authorization_states': restart_states,
+    return {'scope': 'all_credentials', 'plugin_reads_between_enable_and_cron_sample': 0, 'stopped_peer_remained_stopped': True, 'fixed_receipts': fixed_receipts, 'restart_authorization_states': restart_states,
             'retained_original_rows': diagnostic_history, 'operator_enabled': sorted(externally_enabled),
             'later_upstream_probes_while_suspended': dict.fromkeys(sorted(SUSPENDED - externally_enabled), 0),
             'state_reads_are_allowed': True,
-            'auto_restore': True, 'models': models, 'samples_per_model': 2,
+            'auto_restore': True, 'models': models, 'samples_per_model': 2, 'catalog_registration': catalog,
+            'draft_saved_after_advancing_cron': edit_after_cron,
             'rounds': phases, 'cpa_writes': writes(), 'total_fake_model_calls': len(recorded_calls())}
 
 
@@ -383,6 +487,11 @@ def verify_cleared_rule_history(prefix, request, restart, root, current, fixed, 
     old_rows = request(runs_path)['items']
     assert len(old_rows) == len(SUSPENDED) + 1
     before = current()
+    action_ids = set(first['owned_actions'].values())
+    run_refs = {'quality_run:' + row['id'] for row in old_rows}
+    task_list = prefix + '/tasks?domain=quality&limit=100'
+    original_tasks = request(task_list)
+    assert not original_tasks['partial'] and run_refs <= {row['ref'] for row in original_tasks['items']}
     calls_before, writes_before = len(recorded_calls()), mutation_log()
     receipt = request(clear_path, method='DELETE')
     assert receipt['archived'] == len(SUSPENDED) and receipt['deleted'] == 1 and receipt['kept'] == 0, receipt
@@ -394,6 +503,11 @@ def verify_cleared_rule_history(prefix, request, restart, root, current, fixed, 
             assert page['total'] == 0 and not page['items'], (path, page)
         for row in old_rows:
             assert request(prefix + '/runs/detail?id=' + row['id'], allowed=(404,))['error']['code'] == 'not_found'
+            assert request(prefix + '/tasks/detail?ref=quality_run:' + row['id'], allowed=(404,))
+        projected = request(task_list)
+        assert not projected['partial'] and run_refs.isdisjoint(row['ref'] for row in projected['items'])
+        actions = {row['id']: row for row in projected['items'] if row['kind'] == 'credential_action'}
+        assert set(actions) == action_ids and all(row['status'] == 'disabled' and not row.get('parent_ref') for row in actions.values())
         rule = current()
         assert rule['revision'] == before['revision'] and rule['enabled'] == before['enabled']
         assert rule['timer_active'] == before['timer_active'] and rule['handling'] == before['handling']
@@ -402,7 +516,6 @@ def verify_cleared_rule_history(prefix, request, restart, root, current, fixed, 
             disabled = json.loads((root / 'auths' / (name + '.json')).read_text()).get('disabled', False)
             assert disabled == (name in SUSPENDED)
         audit = request(prefix + '/history?limit=100')['items']
-        action_ids = set(first['owned_actions'].values())
         preserved = {entry.get('action_id') for entry in audit if entry['kind'] == 'credential_suspended'}
         assert action_ids <= preserved
         return len(preserved)
@@ -411,21 +524,16 @@ def verify_cleared_rule_history(prefix, request, restart, root, current, fixed, 
     assert mutation_log() == writes_before and len(recorded_calls()) == calls_before
     repeated = request(clear_path, method='DELETE')
     assert not any(repeated.values()), repeated
-    restart()
-    deadline = time.monotonic() + 30
-    while True:
-        try:
-            current()
-            break
-        except (subprocess.CalledProcessError, AssertionError, StopIteration, ValueError):
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(.2)
+    restart_states = restart(await_management=True)
     assert check_hidden() == confirmed_audits
     excluded = request(prefix + '/rules/run', {'id': fixed['id'], 'revision': fixed['revision']})
-    assert excluded['count'] == excluded['skipped'] == 0 and not excluded.get('scope_batch_id'), excluded
+    assert excluded['count'] == 0 and excluded['skipped'] == 1 and not excluded.get('scope_batch_id'), excluded
+    detail, = excluded['skip_details']
+    assert detail['code'] == 'error_policy_disabled' and detail['not_executed'] and not detail.get('run_id')
     assert mutation_log() == writes_before and len(recorded_calls()) == calls_before
     return {'confirmed_dispositions': first['error_credentials'], 'clear_receipt': receipt, 'repeat_receipt': repeated,
             'public_runs_after_clear_and_restart': 0, 'public_detail_404': len(old_rows),
+            'cleared_task_detail_404': len(run_refs), 'retained_action_tasks_without_cleared_parent': len(action_ids),
+            'restart_authorization_states': restart_states,
             'confirmed_audit_entries_retained': confirmed_audits, 'fixed_rule_after_restart': excluded,
             'cpa_writes_for_clear_and_restart': 0, 'model_calls_for_clear_and_restart': 0}

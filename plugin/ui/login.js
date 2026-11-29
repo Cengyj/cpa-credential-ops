@@ -129,7 +129,7 @@ const jobLabel = job => job?.error_code === 'cpa_plan_excluded' && job.status ==
   : job?.status === 'committing' && job.enable_credential ? '保存并启用中'
   : job?.status === 'succeeded' && isSecurityJob(job) ? '安全操作已完成'
   : job?.status === 'running' && isSecurityJob(job) ? '安全操作中'
-  : job?.status === 'failed' && isSecurityJob(job) ? securityResult(job) ? '后续步骤未完成' : '安全操作未完成'
+  : ['failed', 'interrupted'].includes(job?.status) && isSecurityJob(job) ? securityResult(job) ? '后续步骤未完成' : '安全操作未完成'
   : labels[job?.status] || '待核对';
 const callbackReasons = {
   callback_url_invalid: 'OAuth 回调地址与本次授权不一致或格式无效',
@@ -221,6 +221,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   const accountLogs = { account: '', scope: 'current', selected: '', query: '', filter: 'all', follow: true, cache: new Map(), read: 0, loading: false, error: '', updated: '', signature: '', row: null, jobs: [], hasMore: false };
   const taskLogs = { cache: new Map(), query: '', filter: 'all', follow: false, loading: false, error: '', updated: '', read: 0, signature: '', cycle: null };
   const taskList = { query: '', filter: 'all', hasMore: false };
+  let linkedJob = '', missingLinkedJob = '';
   let historyDeleteTarget = null;
   let accountLoginTarget = null;
   let importOpener = null;
@@ -289,6 +290,14 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   }
   function batchReadError(slot, id, error) {
     if (isDiscarded(error)) return;
+    if (error.status === 410 && error.code === 'command_result_expired') {
+      const line = receiptLine($('account-batch-note'), id);
+      line.textContent = `${slot.startsWith('conversion:') ? '转换上传' : '账号巡检'} · 批次结果已过保留期 · ${id}`;
+      line.dataset.finished = 'true';
+      requestedCancellations.delete(id);
+      batches.forget(slot, id);
+      return;
+    }
     if (notAccepted(error) && slot.startsWith('conversion:')) conversion.missing(slot);
     const line = receiptLine($('account-batch-note'), id);
     if (line.dataset.finished === 'true') return;
@@ -322,7 +331,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     if (job) {
       const open = document.createElement('button');
       open.type = 'button'; open.className = 'text-button small'; open.textContent = '查看任务 ' + job.id;
-      open.addEventListener('click', () => { selectJob(job.id); setView('tasks', open); });
+      open.addEventListener('click', () => void openTask(job.id, open));
       line.append(' ', open);
     }
     // Unknown/consumed outcomes keep the original ID. A newly authorized
@@ -474,7 +483,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $(view === 'tasks' ? 'login-task-search' : 'account-default-proxy').focus({ preventScroll: true });
     if (view === 'tasks') {
       state.revealJob = true;
-      revealSelectedJob();
+      renderJobs();
       void loadSelected().catch(() => { /* The detail view reports its own read error. */ });
     }
     renderReadStatus();
@@ -1383,12 +1392,21 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     } catch (error) { if (current(epoch) && !isDiscarded(error)) updateControls(); }
   }
   function renderJobs() {
-    const signature = JSON.stringify([state.jobs, state.selected, taskList.query, taskList.filter, taskList.hasMore]);
+    $('login-job-count').textContent = state.jobs.length ? String(state.jobs.length) + (taskList.hasMore ? '+' : '') : '';
+    if (state.view !== 'tasks') return;
+    const extra = state.job && idOf(state.job) === state.selected && !state.jobs.some(job => idOf(job) === state.selected) ? state.job : null;
+    const signature = JSON.stringify([state.jobs, extra, state.selected, taskList.query, taskList.filter, taskList.hasMore]);
     if (state.jobSignature === signature) { revealSelectedJob(); return; }
     state.jobSignature = signature;
-    $('login-job-count').textContent = state.jobs.length ? String(state.jobs.length) : '';
-    const jobs = filterTaskJobs(state.jobs, taskList.filter, taskList.query);
-    $('login-task-total').textContent = `${jobs.length}${jobs.length !== state.jobs.length ? ` / ${state.jobs.length}` : ''}${taskList.hasMore ? ' · 最近 200 条' : ' 条'}`;
+    const visible = extra ? [extra, ...state.jobs] : state.jobs;
+    const jobs = filterTaskJobs(visible, taskList.filter, taskList.query);
+    $('login-task-total').textContent = `${jobs.length}${jobs.length !== visible.length ? ` / ${visible.length}` : ''}${taskList.hasMore ? ' · 最近 200 条' : ' 条'}${extra ? '及当前所选记录' : ''}`;
+    if (taskList.hasMore) {
+      const archive = document.createElement('a');
+      archive.href = '#tasks';
+      archive.textContent = '查找更早的任务';
+      $('login-task-total').append(' · ', archive);
+    }
     $('login-task-filter').value = taskList.filter;
     $('login-history-summary').textContent = `${taskList.hasMore ? '最近' : '共'} ${state.jobs.length} 条记录`;
     const focused = document.activeElement?.dataset.loginJob;
@@ -1473,10 +1491,12 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     jobSummaryStale = false;
     state.job = null; state.candidate = null; state.detailSignature = ''; state.detailRead++;
     taskLogs.signature = '';
-    $('login-job-detail').innerHTML = state.selected ? '<p class="empty-line" role="status">正在读取任务…</p>' : '<p class="empty-line">请选择一条记录。</p>';
+    const message = !state.selected ? '请选择一条记录。' : missingLinkedJob === state.selected ? '这条历史记录已删除或不存在。可从列表选择其他任务。' : '正在读取任务…';
+    $('login-job-detail').innerHTML = `<p class="empty-line" role="status">${message}</p>`;
     updateHistoryDelete();
   }
   function selectJob(id) {
+    linkedJob = missingLinkedJob = '';
     state.selected = id; state.revealJob = true;
     taskLogs.read++; taskLogs.query = ''; taskLogs.filter = 'all'; taskLogs.follow = false; taskLogs.error = ''; taskLogs.updated = ''; taskLogs.loading = false; taskLogs.cycle = null;
     clearSelectedDetail();
@@ -1507,8 +1527,13 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     accountLogs.cache.delete(id);
     accountLogs.jobs = accountLogs.jobs.filter(job => idOf(job) !== id);
     if (state.selected === id) {
-      const next = filterTaskJobs(state.jobs, taskList.filter, taskList.query)[0];
-      selectJob(next ? idOf(next) : '');
+      if (linkedJob === id) {
+        missingLinkedJob = id;
+        clearSelectedDetail();
+      } else {
+        const next = filterTaskJobs(state.jobs, taskList.filter, taskList.query)[0];
+        selectJob(next ? idOf(next) : '');
+      }
     }
     renderJobs();
   }
@@ -1537,12 +1562,19 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       if (current(epoch) && state.view === 'tasks') feedback('已删除记录');
     } catch (error) {
       if (!current(epoch)) return;
-      if (error.status === 404 || error.outcomeUnknown || error instanceof TypeError) {
-        await reload();
+      let missing = error.status === 404 && error.code === 'not_found';
+      if (!missing && (error.outcomeUnknown || error instanceof TypeError)) {
+        try { await get(`/detail?id=${encodeURIComponent(target.id)}`); }
+        catch (readError) { missing = readError.status === 404 && readError.code === 'not_found'; }
         if (!current(epoch)) return;
       }
-      if (error.status === 404 || state.selected !== target.id) {
+      if (missing) {
+        state.jobsRead++;
+        state.accountRead++;
+        removeHistoryJob(target.id);
         closeHistoryDelete(true);
+        await reload();
+        if (!current(epoch)) return;
         feedback('记录已移除，历史列表已更新。');
         return;
       }
@@ -1672,7 +1704,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     }
   }
   async function loadSelected() {
-    if (state.view !== 'tasks' || !state.selected) return;
+    if (state.view !== 'tasks' || !state.selected || missingLinkedJob === state.selected) return;
     const epoch = state.epoch;
     const sequence = ++state.detailRead;
     const selected = state.selected;
@@ -1683,6 +1715,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       const job = result.job || result;
       if (idOf(job) !== selected || typeof job.status !== 'string') throw new Error('invalid_job_response');
       state.job = job;
+      if (linkedJob === selected) renderJobs();
       summaryRead = true;
       jobSummaryStale = false;
       if (job.status === 'awaiting_commit') {
@@ -1866,7 +1899,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     state.jobSignature = ''; state.revealJob = false;
     closeAccountEditors();
     closeAccountSurface(false, true);
-    $('login-job-detail').innerHTML = '<p class="empty-line">选择任务，查看进度和结果。</p>';
+    if (reset || !missingLinkedJob) $('login-job-detail').innerHTML = '<p class="empty-line">选择任务，查看进度和结果。</p>';
     if (reset) {
       displayReadDeferred = false;
       $('account-batch-note').textContent = ''; $('account-batch-note').hidden = true;
@@ -1875,6 +1908,8 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       snapshotReads.clear();
       snapshotReads = new Map();
       state.capabilities = null; state.targets = []; state.jobs = []; state.selected = ''; state.vault = null;
+      linkedJob = missingLinkedJob = '';
+      taskList.hasMore = false;
       state.accounts = []; state.accountsLoaded = false; state.readErrors.clear(); state.nextReadAt = 0; state.readFailures = 0; state.bootstrapReady = false; state.jobsAvailable = false; state.accountSettings = null; state.accountsAvailable = false; state.accountSignature = ''; state.settingsDirty = false; state.settingsDraftRevision = null; taskList.query = ''; taskList.filter = 'all'; $('login-task-search').value = ''; state.accountQuery = ''; state.accountFilter = 'all'; state.accountPage = 0; $('account-search').value = '';
       $('account-list').replaceChildren(); $('account-settings-form').reset(); $('account-settings-note').textContent = ''; renderAccountSettings(); renderAccounts();
       renderJobs(); feedback(); renderReadStatus();
@@ -2039,7 +2074,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   });
   $('account-search').addEventListener('input', event => { state.accountQuery = event.target.value; state.accountPage = 0; renderAccounts(); });
   $('account-status-filter').addEventListener('change', () => { state.accountFilter = $('account-status-filter').value; state.accountPage = 0; renderAccounts(); });
-  $('account-clear-filter').addEventListener('click', () => { taskList.query = ''; taskList.filter = 'all'; $('login-task-search').value = ''; state.accountQuery = ''; state.accountFilter = 'all'; state.accountPage = 0; $('account-search').value = ''; renderAccounts(); $('account-search').focus(); });
+  $('account-clear-filter').addEventListener('click', () => { state.accountQuery = ''; state.accountFilter = 'all'; state.accountPage = 0; $('account-search').value = ''; renderAccounts(); $('account-search').focus(); });
   $('account-page-prev').addEventListener('click', () => { state.accountPage = Math.max(0, state.accountPage - 1); renderAccounts(); });
   $('account-page-next').addEventListener('click', () => { state.accountPage++; renderAccounts(); });
   $('account-import-form').addEventListener('submit', event => {
@@ -2189,10 +2224,8 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       return;
     }
     if (action === 'task' || action === 'upload') {
-      taskList.query = ''; taskList.filter = 'all'; $('login-task-search').value = '';
-      selectJob(action === 'upload' && account.pending_upload_job_id ? account.pending_upload_job_id : account.last_job_id);
       const opener = [...$('account-list').querySelectorAll('[data-account-action="more"]')].find(node => node.dataset.accountId === account.id);
-      setView('tasks', action === 'upload' ? button : opener); renderJobs();
+      await openTask(action === 'upload' && account.pending_upload_job_id ? account.pending_upload_job_id : account.last_job_id, action === 'upload' ? button : opener);
       return;
     }
     if (action === 'start') openAccountLogin(account);
@@ -2267,12 +2300,14 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       if (taskLogs.follow) viewport.scrollTop = viewport.scrollHeight;
     } else if (['copy', 'export'].includes(action)) void exportTaskLog(action);
   });
-  async function openTask(id) {
+  async function openTask(id, opener = $('account-history-open')) {
     if (!connected()) return;
     await open({ focus: false });
     if (!state.open || !connected()) return;
+    taskList.query = ''; taskList.filter = 'all'; $('login-task-search').value = '';
     selectJob(id);
-    if (state.view !== 'tasks') setView('tasks', $('account-history-open'));
+    linkedJob = id;
+    if (state.view !== 'tasks') setView('tasks', opener);
     else await loadSelected();
   }
   return { entryResource: '/login/accounts', open, openTask, close, syncVisibility, refresh: () => { state.bootstrapReady = false; return reload(); }, reset: () => close({ reset: true, focus: false }) };

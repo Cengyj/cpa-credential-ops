@@ -199,8 +199,10 @@ class HostBaselineTests(HostFixture, unittest.TestCase):
                 return b'fixture-container'
             return self.docker(*parts, **kwargs)
 
-        def check(package, output, provider_targets=False):
+        def check(package, output, quality_scope=False, provider_targets=False, cleanup=None):
+            self.assertFalse(quality_scope)
             self.assertTrue(provider_targets)
+            self.assertTrue(callable(cleanup))
             self.assertEqual(verify.smoke.HOST, self.baseline['image'])
             verify.smoke.docker('run', '-d', '--pull=never', '--network', 'none', verify.smoke.HOST)
             verify.smoke.docker('run', '--rm', '--pull=never', '--network', 'container:fixture', verify.smoke.CURL)
@@ -219,6 +221,7 @@ class HostBaselineTests(HostFixture, unittest.TestCase):
                                      '--network', 'none', self.baseline['image']))
         self.assertNotIn('--platform', starts[1])
         report = json.loads(output.read_text())
+        self.assertNotIn('rule_lifecycle_cleanup', report)
         self.assertEqual(report['image_id'], self.image_id)
         for field, value in self.baseline.items():
             self.assertEqual(report[field], value)

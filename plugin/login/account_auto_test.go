@@ -240,6 +240,140 @@ func TestInspectionSkipsDisabledAndRechecksConsentBeforeSave(t *testing.T) {
 	}
 }
 
+func TestAutomaticCommitHonorsConsentRevokedDuringFinalHealthRead(t *testing.T) {
+	for _, test := range []struct {
+		name, receipt, jobStatus, code string
+		beforeRead                     bool
+	}{
+		{"global", "aborted", "failed", "automation_disabled", false},
+		{"account", "aborted", "failed", "automation_disabled", false},
+		{"excluded_plan", "upload_excluded", "awaiting_commit", "cpa_plan_excluded", false},
+		{"changed_exclusion", "upload_excluded", "awaiting_commit", "cpa_plan_excluded", false},
+		{"credential_recovered", "aborted", "failed", "policy_changed", true},
+		{"credential_disabled", "aborted", "failed", "policy_changed", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newFakeHost()
+			opts := planOptions(t, h, "plus")
+			var s *Service
+			var arm atomic.Bool
+			var commitID atomic.Value
+			var reads atomic.Int32
+			checkpoint := make(chan string, 1)
+			outcome := make(chan string, 1)
+			paused, resume := context.WithCancel(t.Context())
+			defer resume()
+			opts.Prepare = func(_ context.Context, _, _, id string) error {
+				if arm.Load() {
+					commitID.Store(id)
+				}
+				return nil
+			}
+			pauseRead := func() {
+				id, _ := commitID.Load().(string)
+				if id != "" {
+					receipt, readErr := s.opts.Manager.LoginCommitStatus(id)
+					// After the durable intent, the SDK reads health and plans,
+					// verifies the frozen binding, and makes its final policy read.
+					if readErr == nil && receipt.State == "commit_unknown" && reads.Add(1) == 3 {
+						checkpoint <- id
+						<-paused.Done()
+					}
+				}
+			}
+			opts.Call = func(method string, in, out any) error {
+				if test.beforeRead && method == "host.auth.list" {
+					pauseRead()
+				}
+				err := h.call(method, in, out)
+				if !test.beforeRead && method == "host.auth.get" && err == nil {
+					pauseRead()
+				}
+				return err
+			}
+			opts.FinishWrite = func(_, id, _, state string) error {
+				if current, _ := commitID.Load().(string); current == id {
+					outcome <- state
+				}
+				return nil
+			}
+			s = offlineService(t, opts)
+			a := importOfflineAccount(t, s)
+			first := startOfflineAccount(t, s, a, "", "committed")
+			accounts, err := s.Accounts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.UpdateAccount(AccountUpdate{ID: a.ID, Revision: accounts[0].Revision, AutoRelogin: true}); err != nil {
+				t.Fatal(err)
+			}
+			settings, _ := s.AccountSettings()
+			settings.InspectionEnabled, settings.AutoReloginEnabled = true, true
+			if test.name == "changed_exclusion" || test.beforeRead {
+				settings.CPAUploadExcludedPlans = []string{"free"}
+			}
+			if _, err := s.UpdateAccountSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			entry := h.entries[first.TargetAuthID]
+			entry.Status, entry.StatusMessage = "error", "invalid_grant"
+			h.entries[entry.ID] = entry
+			h.mu.Unlock()
+			arm.Store(true)
+			s.accountMu.Lock()
+			err = s.inspectAccountLocked(s.accounts[a.ID], true)
+			s.accountMu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var id string
+			select {
+			case id = <-checkpoint:
+			case <-time.After(5 * time.Second):
+				t.Fatal("scheduled repair did not reach its final SDK policy read")
+			}
+			switch test.name {
+			case "global":
+				settings, _ = s.AccountSettings()
+				settings.AutoReloginEnabled = false
+				_, err = s.UpdateAccountSettings(settings)
+			case "account":
+				accounts, err = s.Accounts()
+				if err == nil {
+					_, err = s.UpdateAccount(AccountUpdate{ID: a.ID, Revision: accounts[0].Revision, AutoRelogin: false})
+				}
+			case "excluded_plan", "changed_exclusion":
+				setPlanExclusions(t, s, "plus")
+			case "credential_recovered", "credential_disabled":
+				h.mu.Lock()
+				entry.Status, entry.StatusMessage = "active", ""
+				if test.name == "credential_disabled" {
+					entry.Status, entry.Disabled = "disabled", true
+				}
+				h.entries[entry.ID] = entry
+				h.mu.Unlock()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			resume()
+			select {
+			case got := <-outcome:
+				if got != test.receipt || h.saves != 1 {
+					t.Fatalf("policy change during final read: receipt=%s saves=%d, want %s and one fixture save", got, h.saves, test.receipt)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("scheduled repair did not finish")
+			}
+			job := waitLogin(t, s, id, test.jobStatus)
+			if !job.Automatic || job.CredentialEnabled || job.ErrorCode != test.code || test.receipt == "upload_excluded" && job.CandidateID == "" {
+				t.Fatal("job lost the reason or candidate after the pre-write veto")
+			}
+		})
+	}
+}
+
 func TestAccountCancellationDuringExchangeDoesNotCommitLateSuccess(t *testing.T) {
 	h := newFakeHost()
 	opts := offlineOptions(t)

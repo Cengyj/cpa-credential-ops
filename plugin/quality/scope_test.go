@@ -232,7 +232,7 @@ func TestObservationModelLimitsAreIndependentOfSampleCounts(t *testing.T) {
 	}
 }
 
-func TestScopeRechecksBeforeCallAndRespectsBudget(t *testing.T) {
+func TestScopeRechecksBeforeCallsAndAccountsForAllTargets(t *testing.T) {
 	for name, mutate := range map[string]func(*Target){
 		"disabled": func(t *Target) { t.ManualDisabled = true }, "cooling": func(t *Target) { t.EffectiveAvailable = false }, "unregistered": func(t *Target) { t.Models = nil }, "index": func(t *Target) { t.AuthIndex = "replaced" }, "provider": func(t *Target) { t.Provider = "replaced" }, "status": func(t *Target) { t.RuntimeStatus = "pending" }, "held": func(t *Target) { t.RetainedPause = true },
 	} {
@@ -254,16 +254,19 @@ func TestScopeRechecksBeforeCallAndRespectsBudget(t *testing.T) {
 			}
 		})
 	}
-	en, h, r := scopeFixture(t, scopedTarget("one", "a", "b"), scopedTarget("two", "a"))
-	en.cfg.DailyTokens = int64(r.Parameters.MaxTokens)
+	en, h, r := scopeFixture(t, scopedTarget("one", "a", "b"), scopedTarget("two", "a", "b"))
+	const previousCalls = 200
+	seedWorkflowCallCount(t, en, previousCalls)
+	before := en.budget
 	if _, err := en.dispatchRule(context.Background(), r.ID, r.Revision, false); err != nil {
 		t.Fatal(err)
 	}
 	for task := en.nextRunnableLocked(); task != nil; task = en.nextRunnableLocked() {
 		en.executeTask(task)
 	}
-	if h.executeCalls != 1 || en.budget.Calls != 1 || h.pauseCalls != 0 {
-		t.Fatal("shared budget bypassed")
+	if h.executeCalls != 4 || en.budget.Calls != previousCalls+4 || en.budget.ReservedTokens != before.ReservedTokens+4*int64(r.Parameters.MaxTokens) ||
+		en.budget.UnknownUsage != 4 || en.budget.KnownTokens != before.KnownTokens || h.pauseCalls != 0 {
+		t.Fatalf("multi-target rule: calls=%d ledger=%+v pause_writes=%d", h.executeCalls, en.budget, h.pauseCalls)
 	}
 }
 

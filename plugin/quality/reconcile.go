@@ -224,7 +224,7 @@ func (en *Engine) Prune(now time.Time) error {
 		}
 	}
 	for _, d := range en.managed {
-		if d.State == "attention" || pendingCredentialAction(d.State) != "" {
+		if retainedPauseDisposition(d) || d.State == "attention" || pendingCredentialAction(d.State) != "" {
 			if d.RunID != "" {
 				policy.cutoffs[d.RunID] = time.Time{}
 			}
@@ -265,9 +265,21 @@ func (en *Engine) Prune(now time.Time) error {
 			}
 		}
 	}
-	deleted, err := en.store.prune(policy, en.runs)
-	if err != nil {
+	var deleted []string
+	var rules map[string]*Rule
+	if err := en.store.Write(func(tx *bolt.Tx) error {
+		var err error
+		deleted, err = pruneHistory(tx, policy, en.runs)
+		if err != nil {
+			return err
+		}
+		rules, err = en.retireRunLinks(tx, deleted)
 		return err
+	}); err != nil {
+		return err
+	}
+	for id, r := range rules {
+		*en.rules[id] = *r
 	}
 	for _, id := range deleted {
 		delete(en.runs, id)

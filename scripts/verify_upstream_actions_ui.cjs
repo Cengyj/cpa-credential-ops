@@ -68,8 +68,8 @@ async function main() {
     const providerCases = [
       [providerRun, '本轮未处置'],
       [{ ...providerRun, id: 'provider-skipped', status: 'skipped', samples: [], skip_detail: { code: 'provider_unavailable', reason: 'Synthetic route unavailable' } }, '本轮未执行，未处置'],
-      [{ ...providerRun, id: 'provider-legacy-skipped', status: 'skipped', action_status: undefined, samples: [], skip_detail: { code: 'error_policy_disabled', reason: 'Synthetic previous upstream error' } }, '保持暂停，本轮未改写'],
-      [{ ...providerRun, id: 'provider-suspended', action_status: 'credential_suspended', credential_action: 'disable_credential' }, '已暂停'],
+      [{ ...providerRun, id: 'provider-legacy-skipped', status: 'skipped', action_status: undefined, samples: [], skip_detail: { code: 'error_policy_disabled', reason: 'Synthetic previous upstream error' } }, '保持停用，本轮未改写'],
+      [{ ...providerRun, id: 'provider-suspended', action_status: 'credential_suspended', credential_action: 'disable_credential' }, 'CPA 已停用'],
       [{ ...providerRun, id: 'provider-restored', action_status: 'credential_restored', credential_action: 'restore_credential' }, '整轮通过，已恢复'],
       [{ ...providerRun, id: 'provider-uncertain', action_status: 'credential_action_uncertain', credential_action: 'restore_credential' }, '恢复结果待核对'],
     ];
@@ -144,10 +144,19 @@ async function main() {
     await page.click('#rule-new'); await page.fill('#rule-name', '上游错误验证');
     for (const [i, code] of codes.entries()) {
       assert.equal(await picker(code).inputValue(), 'disable_credential');
-      assert.equal(await picker(code).locator('option').allTextContents().then(names => names.join('/')), '不处理/暂停凭证/移除凭证');
+      assert.equal(await picker(code).locator('option').allTextContents().then(names => names.join('/')), '仅记录/CPA 停用/从 CPA 删除');
       assert.equal(await el('#rule-upstream-options label').nth(i).locator('select').getAttribute('id'), 'rule-upstream-' + code);
     }
     assert(await wrong('observe_only').isChecked()); assert(await el('#rule-auto-restore').isDisabled());
+    const summary = el('#rule-policy-summary');
+    assert.match(await summary.locator('summary').innerText(), /可停用对象/);
+    await summary.locator('summary').press('Enter');
+    assert.match(await el('#rule-effective-answer').innerText(), /答错时仅记录/);
+    assert.match(await el('#rule-effective-upstream').innerText(), /401.*402.*429.*指定模型不支持.*CPA 停用对象/);
+    assert.match(await el('#rule-effective-scope').innerText(), /OAuth/);
+    assert.match(await el('#rule-effective-schedule').innerText(), /仅手动/);
+    assert.match(await el('#rule-effective-restore').innerText(), /关闭/);
+    await summary.locator('summary').press('Enter');
     await wrong('disable_credential').check(); await el('#rule-auto-restore').check();
     await page.selectOption('#rule-judge-mode', 'manual'); await page.click('#rule-form button[type=submit]');
     await el('#rule-judge-mode-error').waitFor(); assert.equal(writes.length, 0);
@@ -176,11 +185,12 @@ async function main() {
     await save(); assert.deepEqual(writes[1].upstream_error_actions, policies);
     await page.click('[data-rule-run=new]');
     await el('#action-dialog').waitFor(); const confirmation = await el('#action-description').innerText();
-    assert(confirmation.includes('401 认证失败时暂停凭证') && confirmation.includes('指定模型不支持时移除凭证'));
+    assert(confirmation.includes('401 认证失败时CPA 停用') && confirmation.includes('指定模型不支持时从 CPA 删除'));
     await page.click('#action-cancel'); assert.equal(writes.length, 2);
     await page.click('[data-rule-edit=new]');
     for (const code of codes) assert.equal(await picker(code).inputValue(), policies[code]);
     for (const code of codes) await picker(code).selectOption('observe_only');
+    assert.match(await summary.locator('summary').innerText(), /仅记录结果/);
     await save(); assert.deepEqual(writes[2].upstream_error_actions, neutral);
     await page.click('[data-rule-edit=new]'); for (const code of codes) assert.equal(await picker(code).inputValue(), 'observe_only');
     await page.click('#rule-form .editor-footer [data-close]');
@@ -189,8 +199,8 @@ async function main() {
     const handlingDetails = el('#ops-rule-context details[data-rule-handling]');
     await handlingDetails.locator('summary').click();
     const resolved = handlingDetails.locator('.quality-handling-records > div').first();
-    assert.match(await resolved.innerText(), /401 认证失败.*已按错误规则停用，退出答题和恢复复检/);
-    assert.match(await resolved.innerText(), /正常状态读取会自动结束旧关联/);
+    assert.match(await resolved.innerText(), /401 认证失败.*已按错误规则停用，仍停用期间退出答题和恢复复检/);
+    assert.match(await resolved.innerText(), /在 CPA 手动启用后，后台会核对当前状态；仍启用的规则按当前范围参加后续巡检/);
     assert(await handlingDetails.locator('[data-handling-ack=known]').isHidden()); assert(await handlingDetails.locator('[data-handling-ack=removed]').isHidden());
     assert(await handlingDetails.locator('[data-handling-ack=attention]').isVisible());
     const member = handlingDetails.locator('.quality-handling-records > div').filter({ hasText:'route-two' });
@@ -255,8 +265,8 @@ async function main() {
     for (const run of skipped) {
       await page.click('#operations-history [data-run="' + run.id + '"]');
       const facts = el('#quality-detail-content .quality-detail-facts');
-      await facts.getByText('已确认的错误策略暂停', { exact: true }).waitFor(); assert.match(await facts.innerText(), /本轮未重复答题/);
-      await facts.getByText('保持暂停，本轮未改写', { exact: true }).waitFor();
+      await facts.getByText('已确认的错误策略停用', { exact: true }).waitFor(); assert.match(await facts.innerText(), /本轮未重复答题/);
+      await facts.getByText('保持停用，本轮未改写', { exact: true }).waitFor();
       assert((await facts.innerText()).includes(run.skip_detail.reason)); assert.equal(await el('#quality-detail-content .sample').count(), 0);
       if (run.skip_detail.model) await facts.getByText(run.skip_detail.model, { exact: true }).waitFor();
       const downloading = page.waitForEvent('download'); await page.click('#quality-detail-export');

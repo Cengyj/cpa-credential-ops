@@ -5,6 +5,30 @@ import json
 import subprocess
 import time
 from datetime import datetime
+from urllib.parse import quote
+
+
+CATALOG_EXCLUDED_MODEL = 'gpt-6.1-sol'
+
+
+def verify_catalog_exclusion(prefix, request, target):
+    name = target['auth_id']
+    # The initial target snapshot can precede both host registration and the
+    # explicit connection PUT. Compare fresh reads of both directories.
+    deadline = time.monotonic() + 15
+    attempts = 0
+    while True:
+        attempts += 1
+        rows = request('/v8/management/credentials/models?name=' + quote(name, safe=''))['models']
+        registered = {row['id'] for row in rows}
+        matching = [row for row in request(prefix + '/targets')['items'] if row['auth_id'] == name]
+        shown = set(matching[0]['models']) if len(matching) == 1 else set()
+        if registered and shown == registered and CATALOG_EXCLUDED_MODEL not in registered:
+            return {'credential': name, 'excluded_model': CATALOG_EXCLUDED_MODEL,
+                    'registered_models': sorted(registered), 'paired_directory_reads': attempts}
+        if time.monotonic() >= deadline:
+            raise AssertionError(('per-file model directories did not converge', name, sorted(registered), sorted(shown)))
+        time.sleep(.1)
 
 
 def verify_scope_skips(prefix, request, restart, root, targets, recorded_calls, mutation_log, package, output):
@@ -14,8 +38,8 @@ def verify_scope_skips(prefix, request, restart, root, targets, recorded_calls, 
     native = by_email['native@example.test']
     unprobeable = by_email['native-disabled@example.test']
     assert disabled['manual_disabled'] and codex['provider'] == 'codex' and native['provider'] == 'kimi'
-    model = 'gpt-6.1-sol'
-    assert codex['models'] and model not in codex['models']
+    model = CATALOG_EXCLUDED_MODEL
+    catalog = verify_catalog_exclusion(prefix, request, codex)
     rule = request(prefix + '/rules', {
         'name': 'Synthetic mixed directory checks', 'object_types': ['oauth'], 'target_scope': 'all_credentials',
         'models': [model], 'samples': 1, 'question_id': 'logic-boxes',
@@ -57,8 +81,9 @@ def verify_scope_skips(prefix, request, restart, root, targets, recorded_calls, 
     rows = request(prefix + '/runs?source=scheduled_probe&rule_id=' + rule['id'])
     report = {
         'plugin_version': package['plugin_version'], 'host_version': package['host_version'],
-        'package_sha256': package['checksums'][f"model-quality-v{package['plugin_version']}-linux-arm64.zip"],
-        'network': 'none', 'model': model, 'receipt': receipt, 'rule_before_restart': before, 'rule_after_restart': after,
+        'package_sha256': package['checksums'][f"model-quality-v{package['plugin_version']}-linux-{package['arch']}.zip"],
+        'network': 'none', 'model': model, 'catalog_registration': catalog, 'receipt': receipt,
+        'rule_before_restart': before, 'rule_after_restart': after,
         'restart_authorization_states': restart_states,
         'targets': [{k: target[k] for k in ('auth_id', 'email', 'provider', 'manual_disabled')} for target in targets],
         'runs_after_restart': rows['total'], 'fake_model_calls': len(recorded_calls()), 'cpa_writes': mutation_log(),
@@ -143,10 +168,15 @@ def verify_scope_skips(prefix, request, restart, root, targets, recorded_calls, 
     free.update(email='delete-free@example.test', account_id='synthetic-delete-free', access_token='offline-only-delete-free')
     request('/v8/management/credentials?name=delete-free.json', free)
     deadline = time.monotonic() + 15
-    while not any(t['auth_id'] == 'delete-free.json' and t['models'] for t in request(prefix + '/targets')['items']):
+    while True:
+        replacement = next((t for t in request(prefix + '/targets')['items']
+                            if t['auth_id'] == 'delete-free.json' and t['models']), None)
+        if replacement:
+            break
         if time.monotonic() >= deadline:
             raise AssertionError('Replacement synthetic Free credential did not appear')
         time.sleep(.2)
+    report['replacement_catalog_registration'] = verify_catalog_exclusion(prefix, request, replacement)
     catalog_actions.append(handle_catalog('delete_credential', 'delete-free.json'))
     assert json.loads((root / 'auths' / 'operator.json').read_bytes())['disabled'] is True
     assert not json.loads((root / 'auths' / 'native.json').read_bytes()).get('disabled', False)

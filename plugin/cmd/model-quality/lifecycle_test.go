@@ -154,12 +154,12 @@ func TestOrdinaryQualityReloadReusesBackgroundServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.close()
-	settings.settings.DailyTokens++
+	settings.settings.MaxOutputTokens++
 	if err := r.configure(settings, true, create); err != nil {
 		t.Fatal(err)
 	}
 	if starts != 1 || app.closed.Load() != 0 {
-		t.Fatalf("changing budget recreated background services: starts=%d closes=%d", starts, app.closed.Load())
+		t.Fatalf("changing the output limit recreated background services: starts=%d closes=%d", starts, app.closed.Load())
 	}
-	t.Logf("startup + budget change: starts=%d closes=%d", starts, app.closed.Load())
+	t.Logf("startup + output limit change: starts=%d closes=%d", starts, app.closed.Load())
 }

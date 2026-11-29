@@ -20,22 +20,33 @@ const batchQueueDepth = 3
 
 var errBatchMissing = errors.New("not_found")
 
+type batchOutcome struct {
+	CommitRef string `json:"-"`
+	Index     int    `json:"index"`
+	AccountID string `json:"account_id,omitempty"`
+	Filename  string `json:"filename"`
+	AuthID    string `json:"auth_id"`
+	Code      string `json:"code"`
+	Status    string `json:"status"`
+	Enabled   *bool  `json:"enabled,omitempty"`
+}
+
 // Only display-safe progress and the current write intent cross a restart.
 // The source document, converted credentials and SDK context stay in memory.
 type batchReceipt struct {
-	StartedAt       *time.Time          `json:"started_at,omitempty"`
-	UpdatedAt       *time.Time          `json:"updated_at,omitempty"`
-	CancelRequested bool                `json:"cancel_requested,omitempty"`
-	CommitID        string              `json:"-"`
-	ID              string              `json:"id,omitempty"`
-	Kind            string              `json:"kind"`
-	Status          string              `json:"status"`
-	Total           int                 `json:"total"`
-	Completed       int                 `json:"completed"`
-	Code            string              `json:"code,omitempty"`
-	Items           []conversionOutcome `json:"items,omitempty"`
-	InspectID       string              `json:"account_id,omitempty"`
-	Intent          *conversionOutcome  `json:"-"`
+	StartedAt       *time.Time     `json:"started_at,omitempty"`
+	UpdatedAt       *time.Time     `json:"updated_at,omitempty"`
+	CancelRequested bool           `json:"cancel_requested,omitempty"`
+	CommitID        string         `json:"-"`
+	ID              string         `json:"id,omitempty"`
+	Kind            string         `json:"kind"`
+	Status          string         `json:"status"`
+	Total           int            `json:"total"`
+	Completed       int            `json:"completed"`
+	Code            string         `json:"code,omitempty"`
+	Items           []batchOutcome `json:"items,omitempty"`
+	InspectID       string         `json:"account_id,omitempty"`
+	Intent          *batchOutcome  `json:"-"`
 }
 
 func (v batchReceipt) active() bool {
@@ -108,6 +119,9 @@ func (s *Service) lookupAccountBatch(key string) (batchReceipt, error) {
 			return batchReceipt{}, readErr
 		}
 		if record != nil {
+			if record.Retired {
+				return batchReceipt{}, errors.New("command_result_expired")
+			}
 			return batchReceipt{}, errors.New("idempotency_unknown")
 		}
 		return batchReceipt{}, errors.New("command_not_accepted")
@@ -279,7 +293,7 @@ func (s *Service) runAccountBatch(work *accountBatchWork) error {
 		}
 		if v.Kind == "conversion" {
 			item := work.uploads[i]
-			v.Intent = &conversionOutcome{Index: item.Index, Filename: item.Filename}
+			v.Intent = &batchOutcome{Index: item.Index, Filename: item.Filename}
 			v.CommitID = "conversion:" + conversion.Identity(item)
 			if err := s.journal.updateBatch(work.id, *v); err != nil {
 				return err
@@ -289,10 +303,16 @@ func (s *Service) runAccountBatch(work *accountBatchWork) error {
 			v.Items = append(v.Items, row)
 			v.Intent, v.CommitID = nil, ""
 		} else {
-			opErr = s.inspectSelectedAccount(work.accounts[i])
-			if opErr != nil {
-				break
+			id := work.accounts[i]
+			code, err := s.inspectSelectedAccount(id)
+			row := batchOutcome{Index: i, AccountID: id, Status: "succeeded"}
+			if err != nil {
+				opErr, code = err, SafeCode(err)
 			}
+			if code != "" {
+				row.Status, row.Code = "failed", code
+			}
+			v.Items = append(v.Items, row)
 		}
 		v.Completed++
 		// Each upload is a side effect. Read-only inspections checkpoint in groups.

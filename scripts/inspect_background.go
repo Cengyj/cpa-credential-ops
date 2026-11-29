@@ -151,12 +151,14 @@ func inspectQuality(tx *bolt.Tx, q *qualityCounts) error {
 	}
 	if err := runs.ForEach(func(_, raw []byte) error {
 		var v struct {
-			Status string `json:"status"`
+			Status       string `json:"status"`
+			ActionStatus string `json:"action_status"`
 		}
 		if json.Unmarshal(raw, &v) != nil || v.Status == "" {
 			return invalid
 		}
-		if v.Status == "queued" || v.Status == "running" {
+		// A completed model response may still be authorizing or committing a disposition.
+		if v.Status == "queued" || v.Status == "running" || strings.HasSuffix(v.ActionStatus, "_pending") {
 			q.ActiveRuns++
 		}
 		return nil

@@ -39,7 +39,10 @@ const waitingRows = renderRuleRows([waitingTimer], [], { connected: true, target
 assert.match(waitingRows, /部分对象等待管理目录/);
 assert.match(waitingRows, /aria-checked="true"/);
 const waitingDetails = renderRuleActivityContext(waitingTimer, id => id, {});
-assert.match(waitingDetails, /待补检周期.*2026-11-21 00:00:00/);
+const due = new Date(waitingTimer.pending_schedule.due);
+assert.match(waitingDetails, /待补检周期.*UTC/);
+assert(waitingDetails.includes(due.toTimeString().slice(0, 8)));
+assert.match(waitingRows, /调度时区.*下次 UTC\+08:00/);
 const loginHold = renderRuleRows([{ ...waitingTimer, status: 'credential_write_unknown', timer_active: false }], [], { connected: true, targetsFresh: true });
 assert.match(loginHold, /凭证写入待核对/);
 assert.match(loginHold, /data-rule-run="fixture-rule" disabled/);
@@ -90,7 +93,19 @@ assert.match(handlingView(disposition), /触发模型 example-model/);
 assert.match(handlingView(disposition), /退出答题和恢复复检/);
 assert.doesNotMatch(handlingView(disposition), /data-handling-ack/);
 assert.match(handlingView({ ...disposition, state: 'attention' }), /data-handling-ack/);
+for (const state of ['disable_pending','delete_pending','restore_pending','entry_missing','precondition_failed','future_state'])
+  assert.doesNotMatch(handlingView({...disposition,state}), /data-handling-ack/);
+assert.match(handlingView({...disposition,state:'attention',can_acknowledge:false}), /data-handling-ack=[^>]+disabled/);
+assert.match(handlingView({...disposition,state:'attention',can_acknowledge:true,acknowledge_group_size:2}), /2 条成员关联，核对将覆盖整组/);
+assert.match(handlingView({...disposition,state:'attention',auth_id:'codex:apikey:012345abcdef'}), /旧记录未标明组范围/);
+const originalIdentity = renderRuleActivityContext({id:'answer-rule',handling:[{...disposition,email:''}]}, () => 'new-directory@example.test', {handlingOpen:true,canAcknowledge:true});
+assert.match(originalIdentity,/fake-current · 当前目录：new-directory@example.test/);
 assert.match(handlingView({ ...disposition, state: 'externally_enabled' }), /本次处置关联已结束/);
+for (const state of ['disabled','attention']) {
+  const historical = handlingView({...disposition,operation:'pause_credential',state,can_acknowledge:true});
+  assert.match(historical,/历史独立质量暂停归属已保留/);
+  assert.doesNotMatch(historical,/答错恢复归属|已记录答错停用|手动启用后|data-handling-ack/);
+}
 assert.doesNotMatch(handlingView({ ...disposition, answer_owner_rule_id: '', rule_id: 'error-rule' }), /答错恢复归属/);
 assert.match(handlingView({ ...disposition, error_source: {rule_id:'error-rule',condition:'model_unsupported',model:'missing-model',catalog_missing:true} }), /CPA 注册目录缺少 missing-model/);
 assert.doesNotMatch(handlingView({ ...disposition, error_source: {rule_id:'<script>rule</script>',condition:'unauthorized',model:'<img src=x>'} }), /<script>|<img src=x>/);
@@ -255,8 +270,8 @@ for (const [execution_status, error, outcome, statusLabel, upstream_condition] o
 }
 // A run-level issue invalidates the whole-round score, while a sound sample remains judged.
 for (const [error, explanation] of [
-  ['token_budget_exhausted', '当日 token 预算不足，未发起这次模型调用。'],
-  ['budget_exhausted', '当时的调用预算不足，记录未区分具体上限。'],
+  ['token_budget_exhausted', '历史任务受当日 token 额度限制，这次模型调用未发出。'],
+  ['budget_exhausted', '历史任务的调用预算不足，原记录未区分次数或 token 限额。'],
   ['storage_limit: retention or archival required', '插件存储达到容量上限，后续调用已停止。已记录的样本可在历史中查看，请清理或归档历史后再提交。'],
 ]) {
   const partial = { ...managedProviderRun, status: 'failed', error, config: { ...managedProviderRun.config, samples: 2 } };
@@ -274,8 +289,8 @@ for (const [error, explanation] of [
   assert.doesNotMatch(surfaces[4], /class="history-score"/);
 }
 for (const [reason, explanation] of [
-  ['judge_token_budget_exhausted', '当日 token 预算不足，未发起独立判题调用。'],
-  ['judge budget exhausted', '独立判题预算不足，无法判定'],
+  ['judge_token_budget_exhausted', '历史任务受当日 token 额度限制，独立判题调用未发出。'],
+  ['judge budget exhausted', '历史任务的独立判题预算不足，具体限额未记录，无法判定。'],
 ]) {
   const sample = { ...managedProviderRun.samples[0], quality_verdict: 'unknown', reason };
   const rendered = renderSampleEvidence(sample).split('<details class="raw-evidence">')[0];
@@ -444,20 +459,21 @@ for (const change of [
 ]) assertRunHandling({ ...managedProviderRun, ...change }, '本轮未处置');
 const errorSkippedProvider = { ...managedProviderRun, status: 'skipped', samples: [],
   skip_detail: { code: 'error_policy_disabled', reason: 'Synthetic previous upstream error' } };
-assertRunHandling(errorSkippedProvider, '保持暂停，本轮未改写');
-assertRunHandling({ ...errorSkippedProvider, action_status: undefined }, '保持暂停，本轮未改写');
-assertRunHandling({ ...managedProviderRun, action_status: 'credential_suspended', config: { ...run.config, auth_id: 'fake-account' } }, '已暂停凭证');
-assertRunHandling({ ...managedProviderRun, action_status: 'credential_suspended', config: { ...managedProviderRun.config, provider_name: '' } }, '已暂停');
+assertRunHandling(errorSkippedProvider, '保持停用，本轮未改写');
+assertRunHandling({ ...errorSkippedProvider, action_status: undefined }, '保持停用，本轮未改写');
+assertRunHandling({ ...managedProviderRun, action_status: 'credential_suspended', config: { ...run.config, auth_id: 'fake-account' } }, 'CPA 已停用凭证');
+assertRunHandling({ ...managedProviderRun, action_status: 'credential_suspended', config: { ...managedProviderRun.config, provider_name: '' } }, 'CPA 已停用');
 for (const [action_status, label] of Object.entries({
-  credential_suspended: '已暂停', credential_removed: '已移除凭证', credential_restored: '整轮通过，已恢复',
+  policy_check_pending: '正在核对处置条件', policy_check_interrupted: '处置核对已中断',
+  credential_suspended: 'CPA 已停用', credential_removed: '已移除凭证', credential_restored: '整轮通过，已恢复',
   credential_kept_disabled: '保持停用', credential_action_attention: '凭证处置待核对',
   insufficient_evidence: '整轮判定依据不足，未处理凭证', catalog_action_unconfirmed: '目录或凭证资格未能再次确认，未执行处置',
   credential_changed: '凭证已变更，未处理', provider_config_conflict: '提供商配置已变化，本次写入已终止',
-  disable_pending: '正在暂停凭证', delete_pending: '正在移除凭证', restore_pending: '正在恢复凭证',
+  disable_pending: '正在由 CPA 停用凭证', delete_pending: '正在移除凭证', restore_pending: '正在恢复凭证',
   future_action_result: 'future_action_result', '': '未记录处理结果',
 })) {
   assertRunHandling({ ...managedProviderRun, action_status }, label);
-  assertRunHandling({ ...errorSkippedProvider, action_status }, action_status ? label : '保持暂停，本轮未改写');
+  assertRunHandling({ ...errorSkippedProvider, action_status }, action_status ? label : '保持停用，本轮未改写');
 }
 for (const [credential_action, label] of Object.entries({ disable_credential: '停用结果待核对', delete_credential: '移除结果待核对', restore_credential: '恢复结果待核对', '': '处置结果待核对' })) {
   assertRunHandling({ ...managedProviderRun, action_status: 'credential_action_uncertain', credential_action }, label);

@@ -15,6 +15,9 @@ const dispositionPrefix = "credential-disposition:"
 const disableCredential = "disable_credential"
 const deleteCredential = "delete_credential"
 
+const policyCheckPending = "policy_check_pending"
+const policyCheckInterrupted = "policy_check_interrupted"
+
 // The native independent-pause action is intentionally kept separate from CPA's
 // disabled boolean. Historical pause ownership never becomes a new API action.
 func managedRule(r *Rule) bool {
@@ -79,6 +82,7 @@ func upstreamAction(f *Frozen, s *Sample) string {
 type CredentialDisposition struct {
 	ErrorSource         *CredentialErrorSource `json:"error_source,omitempty"`
 	AnswerOwnerRuleID   string                 `json:"answer_owner_rule_id,omitempty"`
+	NoAnswerOwner       bool                   `json:"no_answer_owner,omitempty"`
 	TriggerAuthID       string                 `json:"trigger_auth_id,omitempty"`
 	TriggerRunID        string                 `json:"trigger_run_id,omitempty"`
 	CatalogMissingModel string                 `json:"catalog_missing_model,omitempty"`
@@ -129,17 +133,21 @@ func (en *Engine) setErrorSource(d *CredentialDisposition, run *Run, condition s
 }
 
 func answerOwner(d *CredentialDisposition) string {
-	if d == nil {
+	if d == nil || d.NoAnswerOwner {
 		return ""
 	}
 	if d.AnswerOwnerRuleID != "" {
 		return d.AnswerOwnerRuleID
 	}
 	// Older answer dispositions predate the explicit owner field.
-	if d.State == "disabled" && d.UpstreamCondition == "" && d.CatalogMissingModel == "" && d.ErrorSource == nil {
+	if (d.Operation == "" || d.Operation == disableCredential) && d.State == "disabled" && d.UpstreamCondition == "" && d.CatalogMissingModel == "" && d.ErrorSource == nil {
 		return d.RuleID
 	}
 	return ""
+}
+
+func ownsHandlingPlan(d *CredentialDisposition, ruleID string) bool {
+	return d != nil && ruleID != "" && (d.RuleID == ruleID || answerOwner(d) == ruleID)
 }
 
 func (en *Engine) loadDispositions() error {
@@ -253,24 +261,50 @@ func (en *Engine) interruptCredentialWrites() error {
 }
 
 type HandlingSummary struct {
-	AnswerOwnerRuleID   string                 `json:"answer_owner_rule_id,omitempty"`
-	ErrorSource         *CredentialErrorSource `json:"error_source,omitempty"`
-	CatalogMissingModel string                 `json:"catalog_missing_model,omitempty"`
-	UpstreamCondition   string                 `json:"upstream_condition,omitempty"`
-	Email               string                 `json:"email,omitempty"`
-	AuthID              string                 `json:"auth_id"`
-	ActionID            string                 `json:"action_id"`
-	State               string                 `json:"state"`
+	Operation            string                 `json:"operation,omitempty"`
+	CanAcknowledge       bool                   `json:"can_acknowledge"`
+	AcknowledgeGroupSize int                    `json:"acknowledge_group_size,omitempty"`
+	AnswerOwnerRuleID    string                 `json:"answer_owner_rule_id,omitempty"`
+	ErrorSource          *CredentialErrorSource `json:"error_source,omitempty"`
+	CatalogMissingModel  string                 `json:"catalog_missing_model,omitempty"`
+	UpstreamCondition    string                 `json:"upstream_condition,omitempty"`
+	Email                string                 `json:"email,omitempty"`
+	AuthID               string                 `json:"auth_id"`
+	ActionID             string                 `json:"action_id"`
+	State                string                 `json:"state"`
 }
 
-func handlingSummary(d *CredentialDisposition) HandlingSummary {
-	return HandlingSummary{Email: d.Email, AuthID: d.AuthID, ActionID: d.ActionID, State: d.State,
+func (en *Engine) handlingSummaryLocked(d *CredentialDisposition) HandlingSummary {
+	size := 0
+	if d.Snapshot.ProviderMechanism == "group_disabled" {
+		size = len(d.Snapshot.ProviderMembers)
+	}
+	return HandlingSummary{CanAcknowledge: en.canAcknowledgeHandlingLocked(d, en.rules[d.RuleID]), AcknowledgeGroupSize: size,
+		Email: d.Email, AuthID: d.AuthID, ActionID: d.ActionID, State: d.State, Operation: d.Operation,
 		UpstreamCondition: d.UpstreamCondition, CatalogMissingModel: d.CatalogMissingModel,
 		AnswerOwnerRuleID: answerOwner(d), ErrorSource: cloneValue(d.ErrorSource)}
 }
 
 func (en *Engine) orphanedHandlingLocked(d *CredentialDisposition) bool {
-	return d != nil && d.State == "attention" && en.rules[d.RuleID] == nil
+	return ordinaryDisposition(d) && d.State == "attention" && en.rules[d.RuleID] == nil
+}
+
+func (en *Engine) canAcknowledgeMemberLocked(d *CredentialDisposition, rule *Rule) bool {
+	if !ordinaryDisposition(d) || d.State != "attention" || d.ActionID == "" || en.managed[d.AuthID] != d || en.closed || en.fault != nil ||
+		en.credentialWriteInFlightLocked(d) || en.localPause(RunConfig{AuthID: d.AuthID}) != "" || en.loginWaitLocked(RunConfig{AuthID: d.AuthID}) != nil {
+		return false
+	}
+	// The current catalog can only verify removal of Codex provider routes.
+	if family := familyOfProviderID(d.AuthID); family != "" && family != "codex" || d.Snapshot.ProviderMechanism != "" && d.Snapshot.Provider != "codex" {
+		return false
+	}
+	if _, busy := en.busyAuth[d.AuthID]; busy {
+		return false
+	}
+	if rule == nil {
+		return en.orphanedHandlingLocked(d)
+	}
+	return en.rules[rule.ID] == rule && d.RuleID == rule.ID && !ruleDeleting(rule) && !en.ruleRevokedLocked(rule.ID)
 }
 
 // Acknowledgment is an explicit local release of bookkeeping after an operator
@@ -283,23 +317,17 @@ func (en *Engine) acknowledgeHandling(ctx context.Context, ruleID, authID, actio
 	}
 	d := en.managed[authID]
 	r := en.rules[ruleID]
-	orphaned := ruleID == "" && en.orphanedHandlingLocked(d)
-	if authID == "" || actionID == "" || d == nil || d.ActionID != actionID || !activeDisposition(d) || !orphaned && (r == nil || d.RuleID != ruleID) {
+	if authID == "" || actionID == "" || d == nil || d.ActionID != actionID || ruleID != "" && r == nil || !en.canAcknowledgeHandlingLocked(d, r) {
 		return fmt.Errorf("conflict: credential handling record changed")
-	}
-	if _, busy := en.busyAuth[authID]; busy {
-		return fmt.Errorf("conflict: wait for the active credential task to finish")
-	}
-	// The Codex directory cannot confirm the removal of a legacy provider.
-	if family := familyOfProviderID(authID); family != "" && family != "codex" || d.Snapshot.ProviderMechanism != "" && d.Snapshot.Provider != "codex" {
-		return fmt.Errorf("blocked: 当前仅可核对 Codex AI 供应商，已保留历史处置记录")
 	}
 	directory := &providerInventoryStatus{Verified: true}
 	if d.Snapshot.ProviderMechanism != "" {
 		directory.Verified = false
 		ctx = context.WithValue(ctx, providerInventoryStatusKey{}, directory)
 	}
-	targets, err := en.host.Targets(ctx)
+	ctx = en.inventoryContextLocked(ctx)
+	config := RunConfig{AuthID: authID}
+	targets, err := en.readAdmissionTargetsLocked(ctx, en.host.Targets, config, r)
 	if err != nil {
 		return err
 	}
@@ -329,7 +357,9 @@ func (en *Engine) acknowledgeHandling(ctx context.Context, ruleID, authID, actio
 		if !ok {
 			return fmt.Errorf("blocked: current Codex route removal cannot be verified")
 		}
-		absent, err := host.providerRouteAbsent(ctx, d.Snapshot)
+		absent, err := admissionReadLocked(en, ctx, config, r, func() (bool, error) {
+			return host.providerRouteAbsent(ctx, d.Snapshot)
+		})
 		if err != nil || !absent {
 			return fmt.Errorf("blocked: current Codex route removal could not be confirmed in CPA")
 		}
@@ -341,21 +371,22 @@ func (en *Engine) acknowledgeHandling(ctx context.Context, ruleID, authID, actio
 		if !ok {
 			return fmt.Errorf("blocked: current credential removal cannot be verified")
 		}
-		removed, err := h.removedCredentials(ctx, []*CredentialDisposition{d}, 1)
+		removed, err := admissionReadLocked(en, ctx, config, r, func() ([]*CredentialDisposition, error) {
+			return h.removedCredentials(ctx, []*CredentialDisposition{d}, 1)
+		})
 		if err != nil || len(removed) != 1 {
 			return fmt.Errorf("blocked: current credential removal could not be confirmed in CPA")
 		}
+	}
+	if !en.currentDirectoryAuthority(ctx, authID) || !en.canAcknowledgeHandlingLocked(d, r) {
+		return fmt.Errorf("conflict: credential handling changed during verification")
 	}
 	next := *d
 	next.State = "acknowledged"
 	next.UpdatedAt = en.now()
 	c := changes()
 	c.disposition = &next
-	if r != nil {
-		en.cancelRuleChangesLocked(c, r.ID, "credential_handling_acknowledged")
-	} else {
-		en.cancelManagedRuns(c, authID, "")
-	}
+	en.expireCredentialEvidenceLocked(c, authID)
 	c.audits = append(c.audits, en.audit("credential_handling_acknowledged", d.RuleID, "", d.ActionID, "Operator acknowledged external resolution; rule settings preserved; no CPA credential write"))
 	return en.commitLocked(c)
 }
@@ -371,7 +402,9 @@ func (en *Engine) acknowledgedTargetSnapshot(ctx context.Context, t Target) (Cre
 	if !ok {
 		return empty, fmt.Errorf("unsupported: current credential snapshots are unavailable")
 	}
-	s, err := h.CredentialSnapshot(ctx, t.AuthID, t.AuthIndex)
+	s, err := admissionReadLocked(en, ctx, RunConfig{AuthID: t.AuthID}, nil, func() (CredentialSnapshot, error) {
+		return h.CredentialSnapshot(ctx, t.AuthID, t.AuthIndex)
+	})
 	if err != nil {
 		return empty, err
 	}
@@ -407,7 +440,7 @@ func (en *Engine) validateManagedRule(in, old *Rule) error {
 	}
 	if old != nil {
 		for _, d := range en.managed {
-			if d.RuleID != old.ID || !activeDisposition(d) || d.State == "deleted" {
+			if !ownsHandlingPlan(d, old.ID) || !activeDisposition(d) || d.State == "deleted" {
 				continue
 			}
 			scopeChanged := in.TargetScope != old.TargetScope && !(dynamicScope(in.TargetScope) && dynamicScope(old.TargetScope))
@@ -439,6 +472,14 @@ func recoveryDenied(r *Rule, d *CredentialDisposition) ScopeSkipDetail {
 		}
 		if answerOwner(d) != r.ID {
 			return ScopeSkipDetail{Code: "other_rule_owner", Reason: "停用记录属于另一条规则。"}
+		}
+		if len(d.Models) != len(r.Models) {
+			return ScopeSkipDetail{Code: "recovery_models_changed", Reason: "当前所选模型数量与停用记录中的数量不同。"}
+		}
+		for _, model := range r.Models {
+			if !contains(d.Models, model) {
+				return ScopeSkipDetail{Code: "recovery_models_changed", Model: model, Reason: "当前所选模型不在停用时的模型集合中。"}
+			}
 		}
 	} else if r.TargetScope != scopeAllCredentials {
 		return ScopeSkipDetail{Code: "recovery_not_permitted", Reason: "当前范围没有复检人工停用凭证的权限。"}
@@ -538,12 +579,9 @@ func projectOwnedTarget(r *Rule, t Target, snapshot CredentialSnapshot, d *Crede
 	if !sameCredentialEntry(snapshot, d.Snapshot) {
 		return t, nil, rejectScope("blocked: suspended entry identity cannot be matched", "identity_conflict", "CPA 当前条目标识无法与原答错停用记录唯一关联；原记录保留，不猜测恢复归属。")
 	}
-	if d.RuleID == r.ID && r.AutoRestore && len(d.Models) != len(r.Models) {
-		return t, nil, rejectScope("blocked: recovery must test the original complete model selection", "recovery_models_changed", "当前所选模型数量与停用记录中的数量不同。")
-	}
-	for _, model := range r.Models {
-		if d.RuleID == r.ID && r.AutoRestore && !contains(d.Models, model) {
-			return t, nil, &scopeRejection{"blocked: recovery must test the original complete model selection", ScopeSkipDetail{Code: "recovery_models_changed", Model: model, Reason: "当前所选模型不在停用时的模型集合中。"}}
+	if answerOwner(d) == r.ID && r.AutoRestore {
+		if detail := recoveryDenied(r, d); detail.Code != "" {
+			return t, nil, &scopeRejection{"blocked: recovery must test the original complete model selection", detail}
 		}
 	}
 	return projectManagedTarget(r, t, snapshot)

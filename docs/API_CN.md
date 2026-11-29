@@ -74,7 +74,7 @@
 | POST | /actions/preview | `{rule_id,action_id,action_revision}`，人工释放预览 |
 | POST | /actions/release | 相同动作绑定，人工 CAS 释放；始终停住相关规则 |
 | GET | /history | 运维审计 |
-| GET | /metrics | 质量率、覆盖率、来源尝试、用量、延迟与预算 |
+| GET | /metrics | 质量率、覆盖率、来源尝试、用量、延迟与 UTC 日用量记录 |
 | GET / PUT | /settings | 当前配置与更新 |
 
 分页为 offset（默认0）、limit（默认50，最大100），返回 `{items,total,offset,limit}`。GET /runs 支持 source=manual_test或scheduled_probe，其他值返回400；相同时间以ID稳定排序，先分页后复制输出。创建运行返回202与 `{run_id}`，再鉴权轮询；不是 SSE。JSON body 最大128KiB，拒绝重复字段和未知字段。
@@ -83,7 +83,7 @@
 
 `GET /targets` 中，可选的 Codex API Key 路由带有 `object_type: "provider"`、`is_provider: true` 和 `provider_family: "codex"`。文件凭证的对象类型为 `oauth`。手动请求通过 `expected_object_type` 和 `expected_auth_index` 绑定所选来源和索引。规则的 `object_types` 可同时包含 `oauth` 和 `provider`，默认只含 `oauth`。供应商组使用目录中的 `provider_group_id` 填写 `target_group`。配置组只定义检测范围。旧 `authorized_groups` 请求字段会被忽略。Codex 路由按规则中的 `action` 处理答错，可仅检测、暂停或删除触发的路由。
 
-错误结构 `{error:{code,message}}`；参数错误400，not_found为404，版本/幂等键冲突409，暂停状态冲突409，队列/预算429，不可用503，存储准入超限507，不支持能力422，幂等结果已过保留期410。对暂停凭证的新调用不能返回202后再消耗额度。
+错误结构为 `{error:{code,message}}`。参数错误返回 400，记录缺失返回 404，版本、幂等键或暂停状态冲突返回 409，队列已满返回 `429 queue_full`，存储准入超限返回 507，不可用返回 503，不支持的能力返回 422，幂等结果已过保留期返回 410。暂停凭证在入队前被拒绝。CPA 管理限流和模型上游 429 各有独立来源，只有已确认的上游账户配额耗尽可以匹配相应错误策略。[上游错误处理](QUALITY_UPSTREAM_ERRORS_CN.md)
 
 `pause_rule` 仅作为旧客户端兼容输入；false 不会继续启用检测。当前 UI 不提供“解除后继续自动检测”选项。
 
@@ -100,9 +100,9 @@
 }
 ```
 
-`samples` 指每模型的份数，默认 1。手动测试、定时和立即执行的规则均可指定正整数。每个对象计划的份数（模型数 × 每模型份数，带对照时再乘 2）须能在 Go 和 JSON 客户端精确表示。模型数、temperature、reasoning_effort、输出预算均由服务端检查。custom 题可提供 prompt、review_standard，二者共同冻结；不得改内建题面后继承原答案。视觉/自定义题默认没有确定性 oracle。
+`samples` 指每模型的份数，默认 1。手动测试、定时和立即执行的规则均可指定正整数。每个对象计划的份数（模型数 × 每模型份数，带对照时再乘 2）须能在 Go 和 JSON 客户端精确表示。模型数、temperature、reasoning_effort、每次请求的输出 token 上限均由服务端检查。custom 题可提供 prompt、review_standard，二者共同冻结；不得改内建题面后继承原答案。视觉/自定义题默认没有确定性 oracle。
 
-直接提交人工评阅任务（`judge.mode=manual` 或不指定 `judge.mode`）时，若 `parameters.max_tokens` 缺省或为零，服务端冻结 `min(2048, max_output_tokens)`；非手动模式原有默认值 1024 不变。省略 `temperature` 不等于传入 0。显式 token 预算超出上限仍会被拒绝；规则、旧记录和显式同配置重跑不改写已有参数。
+直接提交人工评阅任务（`judge.mode=manual` 或不指定 `judge.mode`）时，若 `parameters.max_tokens` 缺省或为零，服务端冻结 `min(2048, max_output_tokens)`；非手动模式原有默认值 1024 不变。省略 `temperature` 不等于传入 0。显式 `parameters.max_tokens` 超出实例允许范围时会被拒绝；规则、旧记录和显式同配置重跑不改写已有参数。
 
 原生模型流式回调按解码后的 UTF-8 正文字节执行 `max_response_bytes` 限制。每个响应帧和整条流另设有限的接收额度，覆盖 JSON 包装及 SSE 元数据。回答超限、响应帧超限、累计传输超限均保留此前收到的正文并报告各自原因。上游明确返回 `finish_reason=length` 时，样本状态为 `incomplete`。
 
@@ -122,13 +122,13 @@ automatic_recovery、pass_threshold、pass_count、retest_seconds 不再是新 A
 
 schema1升级保留历史与动作，不删除数据库，不发起复测，不自动释放。旧queued/running标记interrupted。已暂停主体及相关control/judge依赖规则停止；schema2规则不能因旧恢复开关、历史通过结果或到期计时器自动恢复。
 
-跨库使用持久意图与host action_status对账；释放墓碑不会被当成“尚未暂停”而重放。人工释放和对账都不会恢复规则启用。UTC每日预算计入主体/control/judge调用，未知usage单独显示；被动生产仅保存脱敏事件，原始Source、凭证和生产全文不落盘。
+跨库使用持久意图与 host action_status 对账。释放墓碑阻止重复请求，人工释放或对账后仍需显式启用规则。UTC 日用量涵盖主体、对照和判题调用。被动生产仅保存脱敏事件，排除原始 Source、凭证和生产全文。
 
 审计或被动指标数据损坏/读取失败时返回503，不再伪装成空历史或零指标。缺失或非法的历史流量来源归入unknown，不能自动归入production。
 
-每日预算按调用准入时的 UTC 日期记账，跨日完成仍更新原日。`meta` 内的 `budget:YYYY-MM-DD` 按配置天数保留，在途日期受保护。`GET /metrics` 的 `budget.calls` 是当日已预留调用的累计统计。手动智商测试、规则立即执行、定时检测、恢复复检以及对照和判题均可继续累计。设置接口已移除 `daily_calls` 和 `max_samples`。旧客户端在 `PUT /settings` 中附带这些字段时，服务端接受旧格式并忽略旧限额。
+从 0.34.8 起，插件取消智商测试与质量运维的每日 token 额度。完整 `GET /metrics` 用兼容字段 `budget` 返回 UTC 日用量记录。`day` 标明归属日期，`calls` 计入已登记的调用，`reserved_tokens` 累计各次请求的输出 token 上限，`known_tokens` 累计上报的实际用量，`unknown_usage` 计数缺少用量的调用。手动、立即执行、定时、补检、恢复复检、对照与判题共用这份统计。跨午夜完成的调用计入原准入日，`budget:YYYY-MM-DD` 按保留期清理，在途日期受保护。`GET /metrics?view=summary` 的 `known_tokens` 汇总保留的测试样本及相关判题和对照。设置接口接受旧客户端在 `PUT /settings` 中附带 `daily_tokens`、`daily_calls`、`max_samples`，并忽略这些旧限额。
 
-每次模型调用前，插件取预留总量与已知用量的较大值，加上本次请求的输出预留。超过 `daily_tokens` 时，任务记录 `token_budget_exhausted`。独立判题的预留不足时，已取得的样本保留，判题原因记为 `judge_token_budget_exhausted`。两者都在发送对应请求前判定。旧记录中的 `budget_exhausted` 可能来自次数或 token 预算。主动任务缺少 usage 时仍显示未知，被动 ABI 无法证实的零用量和未标记 `tokens_known` 的旧事件按 `unknown_usage` 统计。
+历史运行保留原失败原因。`token_budget_exhausted` 表示当时的每日额度阻止了对应模型请求，`judge_token_budget_exhausted` 表示独立判题请求未发出。更早的 `budget_exhausted` 与 `judge budget exhausted` 只记录了调用或判题预算不足，无法区分触发的是次数还是 token 限额。升级不会重发这些任务。主动任务缺少 usage 时显示未知，被动 ABI 无法证实的零用量和未标记 `tokens_known` 的旧事件按 `unknown_usage` 统计。
 
 
 ## OpenAI 登录（0.4.0）

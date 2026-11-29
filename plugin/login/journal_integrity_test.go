@@ -145,7 +145,7 @@ func TestJournalIntegrityAdoptionPreservesSchema2Authority(t *testing.T) {
 	seedJobCommandReceipt(t, s)
 	if err := s.journal.acceptAccountBatch("retained-batch-command", "retained-fingerprint", batchReceipt{
 		Kind: "conversion", Status: "reconciliation_required", Total: 1, Completed: 1,
-		Items: []conversionOutcome{{Status: "uncertain", CommitRef: "retained-write"}},
+		Items: []batchOutcome{{Status: "uncertain", CommitRef: "retained-write"}},
 	}); err != nil {
 		t.Fatal(err)
 	}

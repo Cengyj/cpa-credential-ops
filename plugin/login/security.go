@@ -48,16 +48,23 @@ func (s *Service) securityAvailable() bool {
 }
 
 func (s *Service) securityJournalPath(id string, create bool) (string, error) {
+	return privateSecurityJournalPath(s.opts.Dir, id, create)
+}
+
+func privateSecurityJournalPath(storageDir, id string, create bool) (string, error) {
 	if id == "" || filepath.Base(id) != id || strings.ContainsAny(id, "/\\:\x00") {
 		return "", errors.New("security_journal_invalid")
 	}
-	dir := filepath.Join(s.opts.Dir, "security")
+	dir := filepath.Join(storageDir, "security")
 	if create {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return "", errors.New("storage_unavailable")
 		}
 	}
 	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
 		return "", errors.New("security_journal_invalid")
 	}
@@ -66,6 +73,29 @@ func (s *Service) securityJournalPath(id string, create bool) (string, error) {
 		return "", errors.New("security_journal_invalid")
 	}
 	return filepath.Join(dir, id+".json"), nil
+}
+
+// Only a durably resolved operation authorizes unlinking its private helper
+// journal. Unknown operations keep their evidence, even after a confirmed reset.
+func (j *journal) removeResolvedSecurityJournal(record storedJob) error {
+	if !record.SecurityResolved || !record.SecurityStarted || !validSecurityAction(record.View.Action) {
+		return nil
+	}
+	path, err := privateSecurityJournalPath(filepath.Dir(j.db.Path()), record.View.ID, false)
+	if err == nil {
+		var info os.FileInfo
+		info, err = os.Lstat(path)
+		if err == nil && !info.Mode().IsRegular() {
+			return errors.New("storage_unavailable")
+		}
+		if err == nil {
+			err = os.Remove(path)
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("storage_unavailable")
+	}
+	return nil
 }
 
 func (s *Service) readSecurityJournal(record storedJob, email string) (securityJournal, error) {
@@ -325,6 +355,18 @@ func (s *Service) reconcileSecurityLocked(j *session, localCompletion ...bool) e
 	}
 	a.View.LastJobAction, a.View.LastJobSecurityStatus = record.View.Action, record.View.SecurityStatus
 	a.View.LastJobTOTPReset, a.View.LastJobDevicesLoggedOut = record.View.TOTPReset, record.View.DevicesLoggedOut
+	if len(localCompletion) != 0 {
+		// Local completion is admitted only for terminal jobs. Publish the job
+		// outcome with the account and vault so a crash cannot leave a resolved
+		// account attached to a permanently uncertain job.
+		record.View.Status, record.View.Phase, record.View.ErrorCode = "succeeded", "totp_saved", ""
+		record.View.HTTPStatus = 0
+		record.View.ErrorStage, record.View.ErrorReason, record.View.RuntimeCode = "", "", ""
+		if !evidence.complete(record.View) || record.View.Reauthorize {
+			record.View.Status, record.View.ErrorCode = "interrupted", "interrupted"
+		}
+		record.View.Revision++
+	}
 	a.View.Revision++
 	if err := s.journal.capacity(true); err != nil {
 		s.fault = true
@@ -355,6 +397,9 @@ func (s *Service) reconcileSecurityLocked(j *session, localCompletion ...bool) e
 		}
 		return errors.New("security_uncertain")
 	}
+	// A failed unlink is retried at startup, deletion and retention cleanup.
+	// The confirmed account transaction remains authoritative.
+	_ = s.journal.removeResolvedSecurityJournal(record)
 	if record.SecurityStarted && !evidence.complete(record.View) {
 		return errors.New("security_failed")
 	}
@@ -373,7 +418,11 @@ func (s *Service) finishSecurityRun(j *session, reconcile bool) {
 func (s *Service) recoverSecurity() error {
 	// Startup has no active helper; any interrupted mutation remains isolated.
 	for _, j := range s.jobs {
-		if j.record.View.Action == "" || j.record.SecurityResolved {
+		if j.record.SecurityResolved {
+			_ = s.journal.removeResolvedSecurityJournal(j.record)
+			continue
+		}
+		if j.record.View.Action == "" {
 			continue
 		}
 		if err := s.reconcileSecurity(j); err != nil && err.Error() != "security_uncertain" && err.Error() != "security_failed" {
@@ -430,9 +479,6 @@ func (s *Service) CompleteAccountSecurity(id string, revision uint64, jobID stri
 		return Job{}, errors.New("security_uncertain")
 	}
 	if err = s.reconcileSecurityLocked(j, true); err != nil && err.Error() != "security_failed" {
-		return Job{}, err
-	}
-	if err = s.transitionLocked(j, "succeeded", "totp_saved", ""); err != nil {
 		return Job{}, err
 	}
 	return s.viewLocked(j), nil

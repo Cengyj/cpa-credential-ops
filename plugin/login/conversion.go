@@ -62,6 +62,47 @@ func (l conversionLease) matches(email, accountID, principal string) bool {
 	return l.email != "" && strings.EqualFold(email, l.email) || accountID != "" && accountID == l.accountID || principal != "" && principal == l.principal
 }
 
+func (r *storedJob) pendingWriteForPrincipal(principal string) bool {
+	switch r.View.Status {
+	case "committing", "commit_unknown", "saved_not_adopted":
+		return principal != "" && (r.CommitPrincipal == principal || r.AdoptedPrincipal == principal)
+	}
+	return false
+}
+
+// An unconfirmed write owns its verified account and user across file locators.
+// Callers hold the service mutex until the new login intent is durable.
+func (s *Service) checkPrincipalWriteLocked(current *session, principal auth.LoginPrincipal) error {
+	key := principal.Key()
+	if lease := s.activeConversion; lease != nil && lease.principal == key {
+		return errors.New("login_commit_pending")
+	}
+	for _, job := range s.jobs {
+		if job != current && job.record.pendingWriteForPrincipal(key) {
+			return errors.New("login_commit_pending")
+		}
+	}
+	ref := "conversion:" + conversion.Identity(conversion.Item{AccountID: principal.AccountID, UserID: principal.UserID})
+	held, err := s.journal.unconfirmedConversion(ref)
+	if err != nil {
+		return err
+	}
+	if held {
+		return errors.New("login_commit_pending")
+	}
+	receipt, err := s.opts.Manager.LoginCommitStatus(ref)
+	if err != nil {
+		if SafeCode(err) == "not_found" {
+			return nil
+		}
+		return err
+	}
+	if receipt.State != "committed" && receipt.State != "aborted" {
+		return errors.New("login_commit_pending")
+	}
+	return nil
+}
+
 func (s *Service) reserveConversion(item conversion.Item) error {
 	lease := conversionLease{item.Email, item.AccountID, (auth.LoginPrincipal{AccountID: item.AccountID, UserID: item.UserID}).Key()}
 	s.accountMu.Lock()
@@ -86,6 +127,9 @@ func (s *Service) reserveConversion(item conversion.Item) error {
 	rateKey := s.journal.fingerprint(item.Email)
 	for _, job := range s.jobs {
 		r := job.record
+		if r.pendingWriteForPrincipal(lease.principal) {
+			return errors.New("security_pending")
+		}
 		matches := guarded[r.View.AccountID] || lease.matches(job.displayEmail, r.SecurityAccountID, r.AdoptedPrincipal) ||
 			item.Email != "" && rateKey == r.RateKey
 		if matches && (securityBlocks(r) || !terminal(r.View.Status) || r.View.Status == "commit_unknown" || r.View.Status == "saved_not_adopted") {
@@ -115,18 +159,8 @@ func selectedConversions(raw []byte, now time.Time) ([]conversion.Item, error) {
 	return items, nil
 }
 
-type conversionOutcome struct {
-	CommitRef string `json:"-"`
-	Index     int    `json:"index"`
-	Filename  string `json:"filename"`
-	AuthID    string `json:"auth_id"`
-	Code      string `json:"code"`
-	Status    string `json:"status"`
-	Enabled   *bool  `json:"enabled,omitempty"`
-}
-
-func (s *Service) uploadConvertedItem(ctx context.Context, owner Owner, item conversion.Item, batchID string) conversionOutcome {
-	out := conversionOutcome{Index: item.Index, Filename: item.Filename, Status: "failed"}
+func (s *Service) uploadConvertedItem(ctx context.Context, owner Owner, item conversion.Item, batchID string) batchOutcome {
+	out := batchOutcome{Index: item.Index, Filename: item.Filename, Status: "failed"}
 	commitID := "conversion:" + conversion.Identity(item)
 	blocked, err := s.journal.unconfirmedConversion(commitID)
 	if err != nil {
@@ -157,8 +191,11 @@ func (s *Service) uploadConvertedItem(ctx context.Context, owner Owner, item con
 	}
 	prepared := ""
 	result, uploadErr := s.opts.Manager.ImportConvertedForCommand(ctx, item, batchID, guard, func(ctx context.Context, id, identity string) error {
+		if err := owner.Prepare(ctx, id, identity, commitID); err != nil {
+			return err
+		}
 		prepared = id
-		return owner.Prepare(ctx, id, identity, commitID)
+		return nil
 	})
 	if prepared != "" {
 		if finishErr := s.finishCredentialWrite(prepared, commitID, result); finishErr != nil && uploadErr == nil {

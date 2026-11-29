@@ -21,6 +21,24 @@ type scheduledDirectoryHost struct {
 	failedReads int
 }
 
+func TestRuleNameUTF8ByteBoundary(t *testing.T) {
+	en, _, rule := scopeFixture(t)
+	rule.Name = strings.Repeat("测", 42) + "AB"
+	saved, err := en.SaveRule(t.Context(), *rule, true)
+	if err != nil || saved.Name != rule.Name {
+		t.Fatalf("128-byte name did not survive the edit: %v", err)
+	}
+	change := *saved
+	change.Name = strings.Repeat("测", 43)
+	if _, err := en.SaveRule(t.Context(), change, true); err == nil || !strings.Contains(err.Error(), "128 字节") {
+		t.Fatalf("missing byte-limit feedback for a 129-byte name: %v", err)
+	}
+	var got Rule
+	if err := en.store.Get("rules", saved.ID, &got); err != nil || got.Name != saved.Name || got.Revision != saved.Revision {
+		t.Fatal("rejected name changed the saved rule")
+	}
+}
+
 func (h *scheduledDirectoryHost) Targets(context.Context) ([]Target, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

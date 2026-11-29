@@ -45,12 +45,16 @@ async function main() {
       object_types: ['oauth','provider'], target_scope: 'single', auth_id: 'fixture-' + 'target'.repeat(20) + '@example.test',
       models: ['long-model-' + 'suffix'.repeat(28)], action: 'disable_credential', auto_restore: true };
     const rules = [first, rule('b', '备用目录'), multi, long];
-    let failRules = false;
+    let failRules = false, shortHistory = false;
     await page.route('**/*', async route => {
       const req = route.request(), u = new URL(req.url()); assert.equal(u.origin, origin);
       const api = u.pathname.slice('/v0/management/plugins/model-quality'.length);
       if (req.method() === 'GET') {
-        if (api === '/rules') return failRules ? route.fulfill({ status: 503, json: { error: 'temporary rule list failure' } }) : route.fulfill({ json: { items: rules, total: rules.length, offset: 0 } });
+        if (api === '/rules') {
+          if (failRules) return route.fulfill({ status: 503, json: { error: 'temporary rule list failure' } });
+          const items = shortHistory ? rules.map(r => r === first ? { ...r, handling: r.handling.slice(0, 1) } : r) : rules;
+          return route.fulfill({ json: { items, total: items.length, offset: 0 } });
+        }
         return route.continue();
       }
       if (api === '/rules/scope-preview' && req.method() === 'POST') return route.continue();
@@ -133,7 +137,16 @@ async function main() {
           pageFits: document.documentElement.scrollWidth <= innerWidth + 1 };
       });
       assert(layout.fits && layout.pageFits, JSON.stringify({ width, ...layout }));
-      assert(Math.abs(layout.heights[0] - layout.heights[1]) < 1, 'History must not change card height');
+      // Compare the same card. Two different rules can show different current schedule facts.
+      const originalHeight = (await card('a').boundingBox()).height;
+      for (const shorter of [true, false]) {
+        shortHistory = shorter;
+        const nextList = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/rules') && r.request().method() === 'GET');
+        await page.click('#refresh');
+        await (await nextList).finished();
+        await el('#refresh:not([aria-busy="true"])').waitFor();
+        assert(Math.abs((await card('a').boundingBox()).height - originalHeight) < 1, 'Historical handling items must not grow the rule card');
+      }
       captures.push({ width, theme, kind: 'rule-list', ...layout });
       if (out) await list.screenshot({ path: path.join(out, 'rules-' + width + '.png'), animations: 'disabled' });
     }

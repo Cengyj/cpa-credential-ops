@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/gob"
 	"errors"
+	"time"
+
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -59,6 +61,43 @@ func (j *journal) batchByID(id string) (batchReceipt, error) {
 		return batchReceipt{}, errors.New("storage_unavailable")
 	}
 	return view, err
+}
+
+// Old receipts without a completion timestamp predate progress timestamps.
+// Their durable admission time supplies the retention baseline.
+func expireAccountBatch(tx *bolt.Tx, id string, created, now time.Time) (bool, error) {
+	view, err := getBatch(tx, id)
+	if err != nil {
+		return false, err
+	}
+	switch view.Status {
+	case "completed", "cancelled", "interrupted", "failed":
+	default:
+		return false, nil
+	}
+	if view.Intent != nil || view.CommitID != "" {
+		return false, nil
+	}
+	last := created
+	if view.UpdatedAt != nil && view.UpdatedAt.After(last) {
+		last = *view.UpdatedAt
+	}
+	if last.Add(terminalRetention).After(now) {
+		return false, nil
+	}
+	for _, row := range view.Items {
+		if row.Status == "uncertain" {
+			return false, nil
+		}
+	}
+	b := tx.Bucket([]byte(batchBucket))
+	if active := b.Bucket([]byte(activeBatchBucket)); active == nil || active.Get([]byte(id)) != nil {
+		return false, errors.New("storage_unavailable")
+	}
+	if err := b.Delete([]byte(id)); err != nil {
+		return false, err
+	}
+	return true, deleteAccountTaskIndex(tx, batchBucket, id)
 }
 
 const unconfirmedBatchBucket = "unconfirmed-conversions"
@@ -140,7 +179,7 @@ func (j *journal) updateBatch(id string, view batchReceipt) error {
 // Only a complete receipt for this batch and locator can settle a row. A
 // missing receipt is unknown. A corrupt/unreadable store aborts the local
 // transaction so a repaired backup can be checked at the next startup.
-func (s *Service) reconcileConversionRow(id string, row *conversionOutcome) (bool, error) {
+func (s *Service) reconcileConversionRow(id string, row *batchOutcome) (bool, error) {
 	result, err := s.opts.Manager.LoginCommitStatus(row.CommitRef)
 	if err != nil {
 		if SafeCode(err) == "not_found" {
@@ -198,6 +237,8 @@ func (s *Service) reconcileHeldConversions(tx *bolt.Tx, b *bolt.Bucket) error {
 				if !view.active() {
 					view.finishAfterRestart()
 				}
+				now := s.opts.Now()
+				view.UpdatedAt = &now
 				if err := saveBatch(tx, id, view); err != nil {
 					return err
 				}
@@ -260,6 +301,8 @@ func (s *Service) recoverAccountBatches() error {
 				view.Intent, view.CommitID = nil, ""
 			}
 			view.finishAfterRestart()
+			now := s.opts.Now()
+			view.UpdatedAt = &now
 			if err := saveBatch(tx, id, view); err != nil {
 				return err
 			}

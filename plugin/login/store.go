@@ -40,6 +40,7 @@ type storedJob struct {
 	SecurityAccountID                 string
 	SecurityStarted                   bool
 	SecurityResolved                  bool
+	CommitPrincipal                   string // Verified before recording the durable save intent.
 	AdoptedIdentity, AdoptedPrincipal string
 	AccountEvidence                   string
 	AccountSequence                   uint64
@@ -146,6 +147,7 @@ func (j *journal) prune(now time.Time) ([]string, error) {
 	removed := []string{}
 	err := j.db.Update(func(tx *bolt.Tx) error {
 		protected := map[string]bool{}
+		deleted := map[string]bool{}
 		jobs := tx.Bucket([]byte("jobs"))
 		cursor := jobs.Cursor()
 		for key, raw := cursor.First(); key != nil; key, raw = cursor.Next() {
@@ -154,39 +156,71 @@ func (j *journal) prune(now time.Time) ([]string, error) {
 				return err
 			}
 			status := record.View.Status
+			if record.HistoryDeleted {
+				deleted[record.View.ID] = true
+			}
 			if !terminal(status) || status == "saved_not_adopted" || status == "commit_unknown" || securityBlocks(record) {
 				protected[record.View.ID] = true
 				continue
 			}
 			if !record.Updated.IsZero() && !record.Updated.Add(terminalRetention).After(now) {
+				pending, err := accountBindingPending(tx, record.View)
+				if err != nil {
+					return err
+				}
+				if pending {
+					protected[record.View.ID] = true
+					continue
+				}
+				if err := j.removeResolvedSecurityJournal(record); err != nil {
+					// Keep the ownership row so later maintenance can retry.
+					continue
+				}
 				removed = append(removed, record.View.ID)
-				if err := deleteAccountTaskIndex(tx, "jobs", string(key)); err != nil {
-					return err
-				}
-				if err := cursor.Delete(); err != nil {
-					return err
-				}
 			}
 		}
-		var retired map[string]idempotency
+		for _, id := range removed {
+			if err := deleteAccountTaskIndex(tx, "jobs", id); err != nil {
+				return err
+			}
+			if err := jobs.Delete([]byte(id)); err != nil {
+				return err
+			}
+		}
+		retired := map[string]idempotency{}
 		cursor = tx.Bucket([]byte("idempotency")).Cursor()
 		for key, raw := cursor.First(); key != nil; key, raw = cursor.Next() {
 			var record idempotency
 			if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&record); err != nil {
 				return err
 			}
+			if !record.Retired && len(deleted) > 0 {
+				if id := record.historyJobID(); deleted[id] {
+					retired[string(key)] = record.retiredJob(id)
+					continue
+				}
+			}
 			jobID := record.JobID
 			if jobID == "" {
 				jobID = ojson.ParseBytes(record.Response).Get("id").String()
 			}
-			if record.BatchVersion != 0 || record.Retired || record.Pending || protected[jobID] || record.Created.IsZero() || record.Created.Add(terminalRetention).After(now) {
+			if record.Retired || record.Pending || protected[jobID] || record.Created.IsZero() || record.Created.Add(terminalRetention).After(now) {
 				continue
+			}
+			if record.BatchVersion != 0 {
+				if record.BatchVersion != 1 {
+					return errors.New("storage_unavailable")
+				}
+				expired, err := expireAccountBatch(tx, string(key), record.Created, now)
+				if err != nil {
+					return err
+				}
+				if !expired {
+					continue
+				}
 			}
 			// Retain a compact reservation for commands whose result has aged out.
 			// A cleanup or restart must never turn a consumed key into new authority.
-			if retired == nil {
-				retired = make(map[string]idempotency)
-			}
 			retired[string(key)] = idempotency{Fingerprint: record.Fingerprint, JobPath: record.JobPath, Retired: true}
 		}
 		for id, record := range retired {
@@ -448,8 +482,27 @@ func (j *journal) idempotent(key, path string, raw []byte, fn func() (any, error
 	d := ojsonDocumentWithoutAuthorization(response)
 	record.Response = d
 	record.JobID = ojson.ParseBytes(d).Get("id").String()
-	if err = j.db.Update(func(tx *bolt.Tx) error { return putGob(tx, "idempotency", id, record) }); err != nil {
+	if err = j.db.Update(func(tx *bolt.Tx) error {
+		if jobReplyPath(path) && record.JobID != "" {
+			if raw := tx.Bucket([]byte("jobs")).Get([]byte(record.JobID)); raw != nil {
+				var state struct {
+					HistoryDeleted bool
+					View           struct{ ID string }
+				}
+				if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&state); err != nil {
+					return err
+				}
+				if state.HistoryDeleted {
+					record = record.retiredJob(record.JobID)
+				}
+			}
+		}
+		return putGob(tx, "idempotency", id, record)
+	}); err != nil {
 		return nil, errors.New("idempotency_unknown")
+	}
+	if record.Retired {
+		return nil, errors.New("command_result_expired")
 	}
 	if opErr != nil {
 		return nil, errors.New(record.Code)

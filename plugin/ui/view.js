@@ -71,6 +71,25 @@ export function providerRouteReady(target, models = []) {
 
 // CPA reserves these ID namespaces for configuration entries, including collision suffixes.
 const configuredRouteID = /^(.+:apikey|openai-compatibility:.+):[0-9a-f]{12}(?:-[1-9][0-9]*)?$/;
+export const retainedPauseLabel = '历史独立质量暂停归属已保留';
+
+export function canAcknowledgeHandling(record, providerDirectoryVerified = true) {
+  if (record?.state !== 'attention' || !record.auth_id || !record.action_id ||
+      (record.operation && !['disable_credential', 'delete_credential', 'restore_credential'].includes(record.operation)) ||
+      (record.can_acknowledge !== undefined && record.can_acknowledge !== true)) return false;
+  if (record.acknowledge_group_size !== undefined &&
+      (!Number.isSafeInteger(record.acknowledge_group_size) || record.acknowledge_group_size < 1)) return false;
+  const origin = configuredRouteID.exec(record.auth_id)?.[1];
+  return !origin || (origin === 'codex:apikey' && providerDirectoryVerified);
+}
+
+export function handlingScopeNote(record) {
+  if (Number.isSafeInteger(record.acknowledge_group_size) && record.acknowledge_group_size > 0)
+    return `历史配置组包含 ${record.acknowledge_group_size} 条成员关联，核对将覆盖整组。`;
+  // Old hosts do not distinguish a single Codex route from a historical group outcome.
+  return record.can_acknowledge === undefined && configuredRouteID.exec(record.auth_id)?.[1] === 'codex:apikey'
+    ? '旧记录未标明组范围；如属历史配置组，将核对该组全部成员关联。' : '';
+}
 
 export function ruleTargetType(target) {
   if (!target?.auth_id || !target.auth_index || !target.provider ||
@@ -133,8 +152,9 @@ export const questionTitle = (question, id = question?.id) =>
   question?.title || questionTitles[id] || id || '题目未记录';
 const auditLabels = {
   provider_config_conflict: '提供商配置条件已变化，已终止写入',
-  disable_pending: '正在暂停凭证', delete_pending: '正在移除凭证', restore_pending: '正在恢复凭证',
-  credential_suspended: '已暂停凭证', credential_removed: '已移除凭证', credential_restored: '整轮通过，已恢复凭证',
+  disable_pending: '正在由 CPA 停用凭证', delete_pending: '正在移除凭证', restore_pending: '正在恢复凭证',
+  credential_suspended: 'CPA 已停用凭证', credential_removed: '已移除凭证', credential_restored: '整轮通过，已恢复凭证',
+  policy_check_pending: '正在核对处置条件', policy_check_interrupted: '处置核对已中断',
   credential_action_uncertain: '处置结果待核对', credential_external_enable: '已识别 CPA 人工启用',
   credential_external_change: '已识别 CPA 当前凭证变更', credential_handling_acknowledged: '人工处理已核对，规则设置保持不变',
 
@@ -158,8 +178,8 @@ const reasonLabels = {
   cancelled: '测试已取消',
   'context canceled': '测试已取消',
   queue_full: '队列容量不足，本轮未入队。',
-  budget_exhausted: '当时的调用预算不足，记录未区分具体上限。',
-  token_budget_exhausted: '当日 token 预算不足，未发起这次模型调用。',
+  budget_exhausted: '历史任务的调用预算不足，原记录未区分次数或 token 限额。',
+  token_budget_exhausted: '历史任务受当日 token 额度限制，这次模型调用未发出。',
   'storage_limit: retention or archival required': '插件存储达到容量上限，后续调用已停止。已记录的样本可在历史中查看，请清理或归档历史后再提交。',
   official_host_evidence_unavailable: '当前宿主未提供可验证的最终执行条件，本次结果仅供观察。',
   retained_pause_unverified: '历史暂停归属待核对',
@@ -180,8 +200,8 @@ const reasonLabels = {
   'response output token limit reached': '回答达到输出 token 上限，未能完整生成。',
   'incomplete SSE frame': '流式响应在单帧接收完成前结束，回答可能不完整。',
   'premature stream EOF': '流式响应提前结束，未确认回答完整完成。',
-  'judge budget exhausted': '独立判题预算不足，无法判定',
-  judge_token_budget_exhausted: '当日 token 预算不足，未发起独立判题调用。',
+  'judge budget exhausted': '历史任务的独立判题预算不足，具体限额未记录，无法判定。',
+  judge_token_budget_exhausted: '历史任务受当日 token 额度限制，独立判题调用未发出。',
   'judge execution failed': '独立判题执行失败，无法判定',
   'invalid judge JSON': '独立判题未返回有效 JSON，无法判定',
   'judge must return an object': '独立判题未返回 JSON 对象，无法判定',
@@ -235,15 +255,16 @@ export const statusLabels = {
   credential_update_failed: '等待重新授权成功',
   credential_write_unknown: '凭证写入待核对',
   credential_identity_conflict: '授权条目身份待核对',
-  credential_paused: '凭证已暂停',
+  credential_paused: '凭证已质量暂停',
   blocked: '受阻',
   skipped: '未执行',
   pending: '等待中',
   observe_only: '仅检测',
-  credential_suspended: '已暂停凭证',
+  credential_suspended: 'CPA 已停用凭证',
   credential_kept_disabled: '保持停用',
   credential_removed: '已移除凭证',
   credential_restored: '整轮通过，已恢复',
+  policy_check_pending: '正在核对处置条件', policy_check_interrupted: '处置核对已中断',
   credential_action_uncertain: '处置结果待核对',
   credential_action_attention: '凭证处置待核对',
   insufficient_evidence: '整轮判定依据不足，未处理凭证',
@@ -251,10 +272,10 @@ export const statusLabels = {
   credential_changed: '凭证已变更，未处理',
   provider_config_conflict: '提供商配置已变化，本次写入已终止',
   management_session_required: '后台管理授权待就绪',
-  disable_pending: '正在暂停凭证',
+  disable_pending: '正在由 CPA 停用凭证',
   delete_pending: '正在移除凭证',
   restore_pending: '正在恢复凭证',
-  paused: '凭证已暂停',
+  paused: '凭证已质量暂停',
   released: '已释放',
   conflict: '归属冲突',
   none: '无动作',
@@ -538,12 +559,12 @@ function qualityCounts(samples) {
 
 function credentialHandlingLabel(run) {
   const noAction = ['observe_only', 'provider_observation', 'not_applicable'].includes(run.action_status);
-  if (run.status === 'skipped' && run.skip_detail?.code === 'error_policy_disabled' && (!run.action_status || noAction)) return '保持暂停，本轮未改写';
+  if (run.status === 'skipped' && run.skip_detail?.code === 'error_policy_disabled' && (!run.action_status || noAction)) return '保持停用，本轮未改写';
   if (noAction) {
     if (run.status === 'skipped') return '本轮未执行，未处置';
     return active(run) ? '检测中，尚未处置' : '本轮未处置';
   }
-  if (run.action_status === 'credential_suspended' && (run.config?.provider_observation || run.config?.provider_name)) return '已暂停';
+  if (run.action_status === 'credential_suspended' && (run.config?.provider_observation || run.config?.provider_name)) return 'CPA 已停用';
   if (run.action_status === 'credential_action_uncertain') {
     const intent = { disable_credential: '停用', delete_credential: '移除', restore_credential: '恢复' }[run.credential_action];
     if (intent) return `${intent}结果待核对`;
@@ -566,9 +587,13 @@ export const upstreamConditions = Object.freeze({
   quota_exhausted: '429 配额耗尽', model_unsupported: '指定模型不支持',
 });
 
-export const credentialActions = Object.freeze({ observe_only: '不处理', disable_credential: '暂停凭证', delete_credential: '移除凭证' });
+export const credentialActions = Object.freeze({ observe_only: '仅记录', disable_credential: 'CPA 停用', delete_credential: '从 CPA 删除' });
 export function handlesCredential(action) {
   return action === 'disable_credential' || action === 'delete_credential';
+}
+export function effectiveUpstreamActions(actions, kinds, canManage = true) {
+  return Object.fromEntries(Object.entries(actions || {}).map(([condition, action]) =>
+    [condition, !canManage || action === 'delete_credential' && !kinds.includes('oauth') ? 'observe_only' : action]));
 }
 export function configuredUpstreamActions(actions) {
   return Object.entries(upstreamConditions)
@@ -621,9 +646,9 @@ function admissionEvidence(run) {
     model: detail?.model || catalogModel,
     status: checked ? tag('已检测') : statusTag(run.status),
     catalogResult,
-    result: catalogResult ? 'CPA 目录未注册所选模型' : suspended ? '已按错误规则暂停，未重复检测' : '未发起模型请求',
+    result: catalogResult ? 'CPA 目录未注册所选模型' : suspended ? '已按错误策略停用，未重复检测' : '未发起模型请求',
     explanation: catalogResult ? 'CPA 目录未注册所选模型，本次未请求上游。' : suspended ? '本轮未重复答题。' : '未发起模型请求',
-    source: catalog || detail?.code === 'missing_model' ? `CPA ${object}模型目录` : suspended ? '已确认的错误策略暂停' : preflight ? `当前${object}状态检查` : '范围调度准入',
+    source: catalog || detail?.code === 'missing_model' ? `CPA ${object}模型目录` : suspended ? '已确认的错误策略停用' : preflight ? `当前${object}状态检查` : '范围调度准入',
     reasonLabel: stopped ? '未执行原因' : catalog || preflight ? '检查结果' : '跳过原因',
     reason: stopped ? reasonLabel(stopped) : reason || (catalog ? `${object}目录中缺少所选模型。` : '原因未记录'),
   };
@@ -1025,11 +1050,21 @@ const restrictionList = (reasons, fallback) =>
     ? `<ul class="restriction-list">${reasons.map((reason) => `<li>${escapeHTML(restrictionText(reason))}</li>`).join('')}</ul>`
     : `<p class="field-note">${escapeHTML(fallback)}</p>`;
 
-function ruleTime(stamp = '') {
-  // Keep the offset of this occurrence, including DST, independent of the browser zone.
-  const match = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$/.exec(stamp);
-  if (!match || stamp.startsWith('0001-')) return '时间待确认';
-  return `${match[1]} ${match[2]} · UTC${match[3] === 'Z' ? '' : match[3]}`;
+const ruleClock = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23', timeZoneName: 'longOffset',
+});
+export function ruleTime(stamp) {
+  if (typeof stamp !== 'string' || !stamp || stamp.startsWith('0001-')) return '时间待确认';
+  const parsed = new Date(stamp);
+  return Number.isNaN(parsed.getTime()) ? '时间待确认' : ruleClock.format(parsed).replace('GMT', 'UTC');
+}
+
+function scheduleZone(rule) {
+  if (rule.timezone) return rule.timezone;
+  // The server returns the offset of the next cron occurrence, which can change with DST.
+  const offset = rule.next_run_local?.match(/(Z|[+-]\d\d:\d\d)$/)?.[1];
+  return offset ? `服务端 · 下次 UTC${offset === 'Z' ? '' : offset}` : '服务端本地时区';
 }
 
 export function renderQualityEmpty(title, description = '', action = '') {
@@ -1048,29 +1083,37 @@ export function dynamicScopeLabel(scope) {
   return scope === 'all_credentials' ? '全部凭证' : scope === 'all_enabled' ? '全部已启用凭证' : '';
 }
 
-function handlingRecord(record, name, canAcknowledge, ruleID = '') {
+function handlingRecord(record, name, canAcknowledge, providerDirectoryVerified, ruleID = '') {
   const source = record.error_source;
   const upstream = source?.condition || record.upstream_condition;
   const catalogModel = source?.catalog_missing ? source.model : record.catalog_missing_model;
-  const resolved = record.state === 'disabled' || record.state === 'deleted';
   const evidence = catalogModel ? `CPA 注册目录缺少 ${catalogModel}` : upstream && upstreamLabel(upstream);
-  const ended = ['restored', 'acknowledged', 'externally_enabled'].includes(record.state);
-  const owner = record.answer_owner_rule_id || (!evidence && record.state === 'disabled' ? record.rule_id : '');
-  const status = record.state === 'disabled' ? (evidence ? '已按错误规则停用，退出答题和恢复复检' : '已因答错停用，恢复归属保留')
-    : record.state === 'deleted' ? '已移除凭证' : ended ? '本次处置关联已结束' : '处置待核对';
-  const summary = [record.email || name(record.auth_id), evidence, source?.rule_id && `错误来源规则 ${source.rule_id}`,
+  const ended = ['restored', 'acknowledged', 'externally_enabled', 'entry_missing', 'precondition_failed'].includes(record.state);
+  const historicalPause = record.operation === 'pause_credential';
+  const owner = !historicalPause && (record.answer_owner_rule_id || (!evidence && record.state === 'disabled' ? record.rule_id : ''));
+  const status = historicalPause && !ended ? retainedPauseLabel
+    : record.state === 'disabled' ? (evidence ? '已按错误规则停用，仍停用期间退出答题和恢复复检' : '已记录答错停用')
+    : record.state === 'deleted' ? '已记录 CPA 删除' : ended ? '本次处置关联已结束'
+    : record.state === 'attention' ? '处置结果待核对'
+    : ['disable_pending','delete_pending','restore_pending'].includes(record.state) ? statusLabels[record.state] : '处置状态未识别';
+  const currentName = name(record.auth_id);
+  const summary = [record.email || record.auth_id, record.email && record.email !== record.auth_id && record.auth_id,
+    !record.email && currentName !== record.auth_id && `当前目录：${currentName}`, evidence, source?.rule_id && `错误来源规则 ${source.rule_id}`,
     source?.model && `触发模型 ${source.model}`, source?.created_at && `错误记录于 ${date(source.created_at)}`,
     owner && `${ended ? '原答错恢复归属' : '答错恢复归属'} ${owner}`, status].filter(Boolean).map(escapeHTML).join(' · ');
-  const check = `<button type="button" class="text-button" data-handling-ack="${escapeHTML(record.action_id)}" data-handling-auth="${escapeHTML(record.auth_id)}" data-handling-rule="${escapeHTML(ruleID)}" ${canAcknowledge ? '' : 'disabled title="请刷新核对规则与目录"'}>核对人工处理</button>`;
-  const followup = record.state === 'disabled' ? '。在 CPA 手动启用后，后台会核对当前状态；仍启用的规则按当前范围参加后续巡检。' : record.state === 'deleted' ? '。不会自动重建凭证。' : '';
-  return `<div data-key="handling:${escapeHTML(JSON.stringify([record.action_id, record.auth_id]))}"><span>${summary}${followup}</span>${resolved || ended ? '' : check}</div>`;
+  const allowed = canAcknowledge && canAcknowledgeHandling(record, providerDirectoryVerified);
+  const check = `<button type="button" class="text-button" data-handling-ack="${escapeHTML(record.action_id)}" data-handling-auth="${escapeHTML(record.auth_id)}" data-handling-rule="${escapeHTML(ruleID)}" ${allowed ? '' : 'disabled title="当前未取得核对许可，请刷新查看最新状态"'}>核对人工处理</button>`;
+  const followup = historicalPause ? '' : record.state === 'disabled' ? '。在 CPA 手动启用后，后台会核对当前状态；仍启用的规则按当前范围参加后续巡检。' : record.state === 'deleted' ? '。不会自动重建凭证。' : '';
+  const reviewableState = record.state === 'attention' && !historicalPause;
+  const scope = reviewableState ? handlingScopeNote(record) : '';
+  return `<div data-key="handling:${escapeHTML(JSON.stringify([record.action_id, record.auth_id]))}"><span>${summary}${followup}${scope ? '。' + escapeHTML(scope) : ''}</span>${reviewableState && record.auth_id && record.action_id ? check : ''}</div>`;
 }
 
-export function renderOrphanedHandling(records, name, { expanded, canAcknowledge, readError }) {
+export function renderOrphanedHandling(records, name, { expanded, canAcknowledge, providerDirectoryVerified, readError }) {
   if (!records.length) return '';
   const note = readError ? `<p class="field-note" role="status">${escapeHTML(readError)}</p>` : '';
   return `<div class="rule-activity-tools" data-key="orphaned-handling"><details data-orphaned-handling><summary>已删除规则的待核对处置（${records.length}）</summary>
-    ${note}<div class="quality-handling-records">${expanded ? records.map(record => handlingRecord(record, name, canAcknowledge)).join('') : ''}</div></details></div>`;
+    ${note}<div class="quality-handling-records">${expanded ? records.map(record => handlingRecord(record, name, canAcknowledge, providerDirectoryVerified)).join('') : ''}</div></details></div>`;
 }
 
 export function renderScopeSkipDetails(dispatch) {
@@ -1107,8 +1150,8 @@ export function scopeOutcomeText(dispatch) {
 export function renderScopeDispatch(dispatch, title, ruleID, { receipt = false, expanded = false } = {}) {
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : '未知';
   const checked = dispatch.checked_at || dispatch.at;
-  const at = checked ? ` <span>最近核对 <time datetime="${escapeHTML(checked)}">${escapeHTML(date(checked))}</time></span>` : '';
-  const retry = dispatch.retry_at ? `<span class="dispatch-counts">下次检查 ${escapeHTML(date(dispatch.retry_at))}</span>` : '';
+  const at = checked ? ` <span>最近核对 <time datetime="${escapeHTML(checked)}">${escapeHTML(ruleTime(checked))}</time></span>` : '';
+  const retry = dispatch.retry_at ? `<span class="dispatch-counts">下次检查 ${escapeHTML(ruleTime(dispatch.retry_at))}</span>` : '';
   const recovery = count(dispatch.recovery_count);
   const matched = count(dispatch.matched ?? dispatch.count);
   const normal = typeof matched === 'number' && typeof recovery === 'number' ? matched - recovery : matched;
@@ -1125,7 +1168,7 @@ export function renderScopeDispatch(dispatch, title, ruleID, { receipt = false, 
   return `<details class="scope-dispatch" data-part="dispatch-skips" data-skip-rule="${escapeHTML(ruleID)}"><summary>${header}</summary><div class="scope-skip-body">${body}</div></details>`;
 }
 
-export function renderRuleActivityContext(rule, name, { dispatchOpen, handlingOpen, canAcknowledge }) {
+export function renderRuleActivityContext(rule, name, { dispatchOpen, handlingOpen, canAcknowledge, providerDirectoryVerified }) {
   const recent = rule.last_scope_batch
     ? `<button type="button" class="text-button small" data-rule-batch="${escapeHTML(rule.last_scope_batch)}">最近批次</button>`
     : rule.last_run ? `<button type="button" class="text-button small" data-run="${escapeHTML(rule.last_run)}">最近结果</button>` : '';
@@ -1139,7 +1182,7 @@ export function renderRuleActivityContext(rule, name, { dispatchOpen, handlingOp
     dispatch = `<details class="scope-dispatch" data-part="legacy-skips" data-skip-rule="${escapeHTML(rule.id)}"><summary>上轮跳过 ${skipped.length} 个手动禁用凭证</summary><div class="scope-skip-body">${body}</div></details>`;
   }
   const handling = rule.handling?.length ? `<details data-part="handling" data-rule-handling="${escapeHTML(rule.id)}"><summary>处置记录（${rule.handling.length}）</summary>
-    <div class="quality-handling-records">${handlingOpen ? rule.handling.map(record => handlingRecord(record, name, canAcknowledge, rule.id)).join('') : ''}</div></details>` : '';
+    <div class="quality-handling-records">${handlingOpen ? rule.handling.map(record => handlingRecord(record, name, canAcknowledge && !ruleDeleting(rule), providerDirectoryVerified, rule.id)).join('') : ''}</div></details>` : '';
   const due = rule.pending_schedule?.due;
   const catchup = due ? `<p class="field-note">待补检周期：${escapeHTML(ruleTime(due))}</p>` : '';
   return recent || dispatch || handling || catchup ? `<div class="rule-activity-tools" data-key="context:${escapeHTML(rule.id)}">${catchup}${recent}${dispatch}${handling}</div>` : '';
@@ -1160,16 +1203,18 @@ export function renderRuleRows(rules, targets, { connected, deleteConnected = co
     const saving = busy?.has(`rule-timer:${rule.id}`);
     const label = deleting ? '删除中' : held ? officialHost ? '历史归属待核对' : '等待人工解除' : unsupported ? '不支持' : !known ? '状态未确认' : !enabled ? '规则已停止' : scheduled && !on ? '定时未运行' : on ? '定时开启' : '仅手动';
     const canSwitch = officialHost && known && ready && !held && !unsupported && !deleting;
-    const hint = saving ? '正在保存' : canSwitch ? scheduled ? (on ? '暂停定时检测' : enabled ? '规则仍启用；定时设置已保留但尚未运行。点击关闭已保存定时。' : '规则已停止；定时设置仍保留。点击关闭已保存定时。') : enabled ? '启用定时检测' : '规则已停止；点击启用定时检测并启动规则。' : label;
+    const hint = saving ? '正在保存' : canSwitch ? scheduled ? (on ? '停止定时检测' : enabled ? '规则仍启用；定时设置已保留但尚未运行。点击关闭已保存定时。' : '规则已停止；定时设置仍保留。点击关闭已保存定时。') : enabled ? '启用定时检测' : '规则已停止；点击启用定时检测并启动规则。' : label;
     const blockedBy = deleting ? '规则已退出运行，后台正在取消任务并清理关联记录。' : held ? '目标或依赖凭证受独立质量暂停保护，检测已停止' : !rulesCurrent ? '规则状态未确认，请刷新' : loginHold ? statusLabels[rule.status] : !ready ? '目录状态未确认，请刷新' : rule.timer_wait_reason || '';
     const id = escapeHTML(rule.id), selected = scopeRule === rule.id;
     const models = config.models || [];
     const scope = escapeHTML(ruleScopeDescription(rule, targets));
     const action = {
-      observe_only: '仅记录', disable_credential: rule.auto_restore ? '暂停对象 · 整轮通过后恢复' : '暂停对象',
-      delete_credential: '删除对象', pause_credential: '独立质量暂停',
+      observe_only: '仅记录', disable_credential: rule.auto_restore ? 'CPA 停用 · 整轮通过后恢复' : 'CPA 停用',
+      delete_credential: '从 CPA 删除', pause_credential: '独立质量暂停',
     }[rule.action] || '设置未确认';
-    const upstream = configuredUpstreamActions(rule.upstream_error_actions);
+    const kinds = ruleObjectTypes(rule);
+    const upstream = configuredUpstreamActions(effectiveUpstreamActions(rule.upstream_error_actions, kinds,
+      kinds.includes('oauth') || !rule.legacy_provider_observation));
     const title = escapeHTML(rule.name || rule.id);
     return `<article class="quality-rule${selected ? ' selected' : ''}" data-key="rule:${id}">
       <header class="quality-rule-head">
@@ -1180,10 +1225,11 @@ export function renderRuleRows(rules, targets, { connected, deleteConnected = co
         <div class="quality-rule-scope"><dt>范围</dt><dd title="${scope}">${scope}</dd></div>
         <div><dt>模型</dt><dd class="quality-rule-models" title="${escapeHTML(models.join('、'))}">${models.length ? `<code>${escapeHTML(models[0])}</code>` : '未指定'}${models.length > 1 ? `<small>等 ${models.length} 个</small>` : ''}</dd></div>
         ${operationFact('答错时', action)}
-        ${upstream.length ? `<div><dt>上游错误</dt><dd title="${escapeHTML(upstream.map(([condition, handling]) => condition + ' · ' + handling).join('，'))}">${upstream.length} 项处置策略</dd></div>` : ''}
+        ${upstream.length ? `<div><dt>上游错误</dt><dd title="${escapeHTML(upstream.map(([condition, handling]) => condition + ' · ' + handling).join('，'))}">${escapeHTML([...new Set(upstream.map(([,handling]) => handling))].join(' / '))}（${upstream.length} 项）</dd></div>` : ''}
+        ${on ? operationFact('调度时区', scheduleZone(rule)) : ''}
         ${on ? operationFact('下次执行', ruleTime(rule.next_run_local || rule.next_run || rule.next_run_at)) : ''}
         ${!deleting && enabled && rule.retry_at ? operationFact('下次检查', ruleTime(rule.retry_at)) : ''}
-        ${rule.last_scope_dispatch?.at ? operationFact('最近核对', ruleTime(rule.last_scope_dispatch.at)) : ''}
+        ${(rule.last_scope_dispatch?.checked_at || rule.last_scope_dispatch?.at) ? operationFact('最近核对', ruleTime(rule.last_scope_dispatch.checked_at || rule.last_scope_dispatch.at)) : ''}
       </dl>
       ${blockedBy ? `<p class="quality-rule-warning">${escapeHTML(blockedBy)}</p>` : ''}
       <footer class="quality-rule-actions">
@@ -1278,7 +1324,7 @@ export function renderTargetRows(targets) {
     const reasons = target.reasons ?? target.unavailable_reasons;
     const officialHost = officialQualityUnavailable(target);
     const flags = [
-      target.manual_disabled === true ? tag(target.credential_handling === 'disabled' ? '规则暂停' : '人工禁用', 'bad') : target.manual_disabled === false ? '' : tag('人工禁用状态未知'),
+      target.manual_disabled === true ? tag(target.credential_handling === 'disabled' ? '规则在 CPA 停用' : '人工禁用', 'bad') : target.manual_disabled === false ? '' : tag('人工禁用状态未知'),
       target.quality_paused === true ? tag('质量暂停 · 整个凭证', 'warn') : target.quality_paused === false ? '' : tag('质量暂停状态未知'),
     ].filter(Boolean);
     const clearStates = [

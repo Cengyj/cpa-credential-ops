@@ -740,36 +740,43 @@ func (s *Service) InspectAccounts(id string) ([]Account, error) {
 		return nil, err
 	}
 	for _, key := range ids {
-		if err := s.inspectSelectedAccount(key); err != nil {
+		if _, err := s.inspectSelectedAccount(key); err != nil {
 			return nil, err
 		}
 	}
 	return s.accountList(id)
 }
 
-func (s *Service) inspectSelectedAccount(id string) error {
+func (s *Service) inspectSelectedAccount(id string) (string, error) {
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
 	if err := s.accountReady(); err != nil {
-		return err
+		return "", err
 	}
 	a, ok := s.accounts[id]
 	if !ok {
-		return errors.New("not_found")
+		return "", errors.New("not_found")
 	}
-	return s.inspectAccountLocked(a, false)
+	return s.runAccountInspectionLocked(a, false)
 }
 
 func (s *Service) inspectAccountLocked(a storedAccount, automatic bool) error {
+	_, err := s.runAccountInspectionLocked(a, automatic)
+	return err
+}
+
+// A failed SDK read can be recorded on the account while inspection of other
+// accounts continues. A local error prevents publishing this observation.
+func (s *Service) runAccountInspectionLocked(a storedAccount, automatic bool) (string, error) {
 	current, ok := s.accounts[a.View.ID]
 	if !ok {
-		return errors.New("not_found")
+		return "", errors.New("not_found")
 	}
 	if current.View.Revision != a.View.Revision {
-		return errors.New("conflict")
+		return "", errors.New("conflict")
 	}
 	if !a.BindingRetryAt.IsZero() {
-		return nil
+		return "cpa_credential_unavailable", nil
 	}
 	now := s.opts.Now()
 	a.View.LastCheckedAt = now.Format(time.RFC3339)
@@ -777,6 +784,7 @@ func (s *Service) inspectAccountLocked(a storedAccount, automatic bool) error {
 	if s.accountSettings.InspectionEnabled {
 		a.View.NextCheckAt = now.Add(time.Duration(s.accountSettings.IntervalMinutes) * time.Minute).Format(time.RFC3339)
 	}
+	var readFailure string
 	eligible := false
 	if a.View.AuthID == "" {
 		a.View.HealthStatus = "not_linked"
@@ -788,18 +796,19 @@ func (s *Service) inspectAccountLocked(a storedAccount, automatic bool) error {
 		health, err := s.opts.Manager.LoginHealth(a.View.AuthID)
 		s.accountMu.Lock()
 		if e := s.accountReady(); e != nil {
-			return e
+			return "", e
 		}
 		current, ok := s.accounts[a.View.ID]
 		if !ok {
-			return errors.New("not_found")
+			return "", errors.New("not_found")
 		}
 		if current.View.Revision != a.View.Revision {
-			return errors.New("conflict")
+			return "", errors.New("conflict")
 		}
 		if err != nil && SafeCode(err) != "not_found" {
+			readFailure = SafeCode(err)
 			a.View.HealthStatus = "unknown"
-			a.View.HealthReason = SafeCode(err)
+			a.View.HealthReason = readFailure
 		} else {
 			a.View.HealthStatus = health.Status
 			a.View.HealthReason = health.Reason
@@ -819,7 +828,7 @@ func (s *Service) inspectAccountLocked(a storedAccount, automatic bool) error {
 	}
 	a.View.Revision++
 	if err := s.saveAccountLocked(a); err != nil {
-		return err
+		return "", err
 	}
 	if automatic && s.accountAutomation.Load() && a.View.AutoRelogin && !a.View.AttentionRequired && eligible && a.Evidence != "" && a.ConsumedEvidence != a.Evidence && !now.Before(a.NextAttempt) && !s.accountBusyLocked(a) {
 		previous := a.View.LastJobID
@@ -842,10 +851,10 @@ func (s *Service) inspectAccountLocked(a storedAccount, automatic bool) error {
 			if !retry {
 				a.View.AttentionRequired = true
 			}
-			return s.saveAccountLocked(a)
+			return readFailure, s.saveAccountLocked(a)
 		}
 	}
-	return nil
+	return readFailure, nil
 }
 func (s *Service) maintainAccounts() {
 	s.accountMu.Lock()

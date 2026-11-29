@@ -94,6 +94,9 @@ func (en *Engine) PrepareCredentialLogin(ctx context.Context, request Credential
 	}
 	en.mu.Lock()
 	defer en.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return reply, err
+	}
 	if err := en.mutableLocked(); err != nil {
 		return reply, err
 	}
@@ -134,6 +137,7 @@ func (en *Engine) PrepareCredentialLogin(ctx context.Context, request Credential
 	if prev != nil && prev.PreparationID == request.PreparationID && prev.ExpectedIdentity != request.ExpectedIdentity {
 		return reply, loginPreparationError{"identity_conflict", errors.New("conflict: credential login binding changed")}
 	}
+	var acquired *credentialLoginHold
 	if prev == nil || prev.PreparationID != request.PreparationID || prev.State == "failed" {
 		if prev != nil && prev.State != "failed" && prev.State != "completed" && !(prev.State == "identity_conflict" && prev.ExpectedIdentity != "" && prev.ExpectedIdentity == request.ExpectedIdentity) {
 			return reply, loginPreparationError{"login_commit_pending", errors.New("blocked: previous credential write requires verification")}
@@ -166,22 +170,41 @@ func (en *Engine) PrepareCredentialLogin(ctx context.Context, request Credential
 		if err := en.commitLocked(c); err != nil {
 			return reply, err
 		}
+		acquired = c.loginHold
 	} else if prev.State != "preparing" || !prev.live {
 		return reply, loginPreparationError{"already_consumed", errors.New("conflict: preparation already consumed")}
 	}
+	hold := en.loginHolds[request.AuthID]
+	if err := en.waitCredentialLoginLocked(ctx, hold); err != nil {
+		// Only this call knows that its reservation never admitted an SDK write.
+		// Another caller, including a rejected replay, cannot finish that reservation.
+		if acquired != nil && en.loginHolds[request.AuthID] == acquired && en.mutableLocked() == nil {
+			if finishErr := en.finishCredentialLoginLocked(request.AuthID, request.PreparationID, "", "aborted"); finishErr != nil {
+				return reply, errors.Join(err, finishErr)
+			}
+		}
+		return reply, err
+	}
+	reply.Ready = true
+	return reply, nil
+}
+
+func (en *Engine) waitCredentialLoginLocked(ctx context.Context, hold *credentialLoginHold) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			return reply, err
+			return err
 		}
 		if err := en.mutableLocked(); err != nil {
-			return reply, err
+			return err
 		}
 		if en.ctx.Err() != nil {
-			return reply, errors.New("plugin stopping")
+			return errors.New("plugin stopping")
 		}
-		if _, busy := en.busyAuth[request.AuthID]; !busy {
-			reply.Ready = true
-			return reply, nil
+		if en.loginHolds[hold.AuthID] != hold {
+			return loginPreparationError{"already_consumed", errors.New("conflict: preparation already consumed")}
+		}
+		if _, busy := en.busyAuth[hold.AuthID]; !busy {
+			return nil
 		}
 		if en.queueChanged == nil {
 			en.notifyWorkersLocked()
@@ -223,6 +246,10 @@ func (en *Engine) FinishCredentialLogin(authID, commitID, identity, outcome stri
 	if err := en.mutableLocked(); err != nil {
 		return err
 	}
+	return en.finishCredentialLoginLocked(authID, commitID, identity, outcome)
+}
+
+func (en *Engine) finishCredentialLoginLocked(authID, commitID, identity, outcome string) error {
 	old := en.loginHolds[authID]
 	if old == nil || old.PreparationID != commitID || old.State != "preparing" && old.State != "verifying" {
 		return nil

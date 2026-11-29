@@ -110,6 +110,7 @@ func (s *Service) lookupJobCommand(key string) (jobCommandReceipt, error) {
 	switch {
 	case record.Retired:
 		result.Status, result.Code = "expired", "command_result_expired"
+		result.JobID = record.JobID
 	case record.JobID != "":
 		// Legacy completed reservations already contain a job ID. Non-job
 		// commands can also have an id field, so corroborate the actual job.

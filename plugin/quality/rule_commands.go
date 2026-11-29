@@ -20,17 +20,18 @@ const ruleCommandBucketsKey = "rule_command_buckets_v1"
 // Completed run commands describe admission. Individual model results remain
 // on the referenced runs. Receipts do not retain the rule or its prompts.
 type ruleCommandReceipt struct {
-	CreatedAt *time.Time            `json:"created_at,omitempty"`
-	StartedAt *time.Time            `json:"started_at,omitempty"`
-	UpdatedAt *time.Time            `json:"updated_at,omitempty"`
-	Key       string                `json:"idempotency_key"`
-	Kind      string                `json:"kind"`
-	State     string                `json:"state"`
-	RuleID    string                `json:"rule_id,omitempty"`
-	Revision  uint64                `json:"revision,omitempty"`
-	Result    *ruleDispatch         `json:"result,omitempty"`
-	Error     *queryFailure         `json:"error,omitempty"`
-	Deletion  *ruleDeletionProgress `json:"deletion,omitempty"`
+	ResultsCleared bool                  `json:"results_cleared,omitempty"`
+	CreatedAt      *time.Time            `json:"created_at,omitempty"`
+	StartedAt      *time.Time            `json:"started_at,omitempty"`
+	UpdatedAt      *time.Time            `json:"updated_at,omitempty"`
+	Key            string                `json:"idempotency_key"`
+	Kind           string                `json:"kind"`
+	State          string                `json:"state"`
+	RuleID         string                `json:"rule_id,omitempty"`
+	Revision       uint64                `json:"revision,omitempty"`
+	Result         *ruleDispatch         `json:"result,omitempty"`
+	Error          *queryFailure         `json:"error,omitempty"`
+	Deletion       *ruleDeletionProgress `json:"deletion,omitempty"`
 }
 
 type ruleCommandRecord struct {

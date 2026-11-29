@@ -122,7 +122,7 @@ func (en *Engine) observeMissingEntriesLocked(ctx context.Context, targets []Tar
 		next := *d
 		next.State, next.UpdatedAt = "entry_missing", en.now()
 		update.dispositions = append(update.dispositions, &next)
-		en.cancelManagedRuns(update, id, "")
+		en.expireCredentialEvidenceLocked(update, id)
 		update.audits = append(update.audits, en.audit("credential_entry_missing", d.RuleID, d.RunID, d.ActionID,
 			"CPA confirmed the previous entry locator is absent; history retained without granting a new entry recovery authority"))
 	}
@@ -282,24 +282,32 @@ func (en *Engine) recoverDisabledSources() error {
 		}
 		run := en.runs[old.RunID]
 		next := *old
+		var source *Run
+		var condition string
 		if run != nil && !run.HandlingEvidenceExpired && run.ID == old.RunID && run.Source == "scheduled_probe" && run.ActionStatus == "credential_suspended" &&
 			run.Config.AuthID == old.AuthID && run.Config.RuleID == old.RuleID && run.Config.RuleRevision == old.RuleRevision &&
 			(run.Config.ManagedProbe == nil || sameCredential(*run.Config.ManagedProbe, old.Snapshot)) &&
 			(run.CredentialAction == "" || run.CredentialAction == disableCredential) {
 			switch {
 			case (run.Status == "skipped" || run.Status == "completed") && run.Config.CatalogMissingModel != "" && run.Config.UpstreamErrorActions["model_unsupported"] == disableCredential:
-				next.CatalogMissingModel = run.Config.CatalogMissingModel
-			case run.Status == "completed" && run.UpstreamCondition != "":
-				next.UpstreamCondition = run.UpstreamCondition
-			case run.Status == "completed" && len(run.Samples) > 0:
-				last := &run.Samples[len(run.Samples)-1]
-				if upstreamAction(&run.Config, last) == disableCredential {
-					next.UpstreamCondition = last.UpstreamCondition
-				}
+				source, condition = run, "model_unsupported"
+			case run.Status == "completed":
+				source, condition = run, confirmedRecoveryCondition(run)
 			}
 		}
-		if errorPolicyDisabled(&next).Code == "" && recovery[old.AuthID] != nil {
-			next.UpstreamCondition = confirmedRecoveryCondition(recovery[old.AuthID])
+		if condition == "" && recovery[old.AuthID] != nil {
+			source = recovery[old.AuthID]
+			condition = confirmedRecoveryCondition(source)
+			next.AnswerOwnerRuleID = answerOwner(old)
+		}
+		if condition == "" {
+			continue
+		}
+		en.setErrorSource(&next, source, condition)
+		next.UpdatedAt = old.UpdatedAt
+		next.ErrorSource.CreatedAt = source.CreatedAt
+		if source.CompletedAt != nil {
+			next.ErrorSource.CreatedAt = *source.CompletedAt
 		}
 		if errorPolicyDisabled(&next).Code != "" {
 			updates := changes()
@@ -313,12 +321,12 @@ func (en *Engine) recoverDisabledSources() error {
 }
 
 func confirmedRecoveryCondition(run *Run) string {
-	if run.UpstreamCondition != "" && credentialMutation(run.Config.UpstreamErrorActions[run.UpstreamCondition]) {
+	if run.UpstreamCondition != "" && run.Config.UpstreamErrorActions[run.UpstreamCondition] == disableCredential {
 		return run.UpstreamCondition
 	}
 	if len(run.Samples) > 0 {
 		last := &run.Samples[len(run.Samples)-1]
-		if upstreamAction(&run.Config, last) != "" {
+		if upstreamAction(&run.Config, last) == disableCredential {
 			return last.UpstreamCondition
 		}
 	}

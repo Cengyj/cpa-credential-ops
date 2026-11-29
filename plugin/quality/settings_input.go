@@ -102,7 +102,6 @@ func mergeQualityInput(saved, prior, input Config) Config {
 	saved.MaxModels = hostSetting(saved.MaxModels, prior.MaxModels, input.MaxModels)
 	saved.MaxOutputTokens = hostSetting(saved.MaxOutputTokens, prior.MaxOutputTokens, input.MaxOutputTokens)
 	saved.MaxResponseBytes = hostSetting(saved.MaxResponseBytes, prior.MaxResponseBytes, input.MaxResponseBytes)
-	saved.DailyTokens = hostSetting(saved.DailyTokens, prior.DailyTokens, input.DailyTokens)
 	saved.RetentionDays = hostSetting(saved.RetentionDays, prior.RetentionDays, input.RetentionDays)
 	saved.MaxStorageBytes = hostSetting(saved.MaxStorageBytes, prior.MaxStorageBytes, input.MaxStorageBytes)
 	return saved

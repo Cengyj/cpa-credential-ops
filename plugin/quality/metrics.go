@@ -60,14 +60,14 @@ func (en *Engine) metrics(summary bool) (map[string]any, error) {
 			unlocatedPruned.Add(&unlocatedPruned, big.NewInt(int64(r.PrunedSamples-len(r.PrunedSlots))))
 		}
 		for _, s := range r.Controls {
-			if s.Usage != nil {
-				controlTokens += s.Usage.Total
+			if s.Usage != nil && s.Usage.Total >= 0 {
+				controlTokens = addTokens(controlTokens, s.Usage.Total)
 			} else {
 				controlUnknown++
 			}
 			if r.Config.Judge.Mode == "llm" {
-				if s.JudgeUsage != nil {
-					judgeTokens += s.JudgeUsage.Total
+				if s.JudgeUsage != nil && s.JudgeUsage.Total >= 0 {
+					judgeTokens = addTokens(judgeTokens, s.JudgeUsage.Total)
 				} else {
 					judgeUnknown++
 				}
@@ -75,8 +75,8 @@ func (en *Engine) metrics(summary bool) (map[string]any, error) {
 		}
 		for _, s := range r.Samples {
 			if r.Config.Judge.Mode == "llm" {
-				if s.JudgeUsage != nil {
-					judgeTokens += s.JudgeUsage.Total
+				if s.JudgeUsage != nil && s.JudgeUsage.Total >= 0 {
+					judgeTokens = addTokens(judgeTokens, s.JudgeUsage.Total)
 				} else {
 					judgeUnknown++
 				}
@@ -102,8 +102,8 @@ func (en *Engine) metrics(summary bool) (map[string]any, error) {
 			default:
 				unknown++
 			}
-			if s.Usage != nil {
-				knownTokens += s.Usage.Total
+			if s.Usage != nil && s.Usage.Total >= 0 {
+				knownTokens = addTokens(knownTokens, s.Usage.Total)
 			} else {
 				unknownUsage++
 			}
@@ -120,7 +120,7 @@ func (en *Engine) metrics(summary bool) (map[string]any, error) {
 	budget := en.budget
 	result := map[string]any{
 		"correct": correct, "incorrect": incorrect, "unknown": unknown, "planned": metricCount(&planned), "covered": covered,
-		"quality_pass_rate": rate, "coverage": coverage, "known_tokens": knownTokens + judgeTokens + controlTokens,
+		"quality_pass_rate": rate, "coverage": coverage, "known_tokens": addTokens(addTokens(knownTokens, judgeTokens), controlTokens),
 		"unknown_usage": unknownUsage, "dropped_usage_events": en.dropped.Load(), "unlocated_pruned_samples": metricCount(&unlocatedPruned),
 	}
 	if summary {
@@ -146,7 +146,7 @@ func (en *Engine) metrics(summary bool) (map[string]any, error) {
 			bucket["failed"]++
 		}
 		if event.TokensKnown && event.Tokens >= 0 {
-			bucket["known_tokens"] += event.Tokens
+			bucket["known_tokens"] = addTokens(bucket["known_tokens"], event.Tokens)
 		} else {
 			bucket["unknown_usage"]++
 		}

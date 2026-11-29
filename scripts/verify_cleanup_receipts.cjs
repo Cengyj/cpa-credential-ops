@@ -79,6 +79,7 @@ async function main() {
           const running = run('active-manual', '', 'running');
           running.config.idempotency_key = 'synthetic-active-receipt';
           runs.set(running.id, running);
+          runs.set('protected-manual', run('protected-manual', ''));
           await page.addInitScript(([storage, value]) => {
             if (window === window.top) sessionStorage.setItem(storage, value);
           }, [receiptStorage, running.config.idempotency_key]);
@@ -162,9 +163,11 @@ async function main() {
             assert.equal(body, null);
             if (control.rejectClear) return route.fulfill({ status: 409, json: { error: { code: 'conflict', message: '记录清理被拒绝' } } });
             const manual = [...runs.values()].filter(r => r.source === 'manual_test');
-            const finished = manual.filter(r => r.status === 'completed');
+            const protectedCount = manual.filter(r => r.id === 'protected-manual').length;
+            const finished = manual.filter(r => r.status === 'completed' && r.id !== 'protected-manual');
             for (const record of finished) runs.delete(record.id);
             receipt = { deleted: finished.length, kept: manual.length - finished.length };
+            if (protectedCount) receipt.kept_for_handling = protectedCount;
             if (control.afterClear) runs.set('new-terminal', run('new-terminal', ''));
           } else if (p === '/runs') runs.delete(body.id);
           else throw Error('Unexpected fixture write ' + p);
@@ -223,7 +226,7 @@ async function main() {
       await page.click('[data-rule-batch=finished-batch]');
       await page.click('#ops-history-clear');
       const description = await page.locator('#action-description').innerText();
-      assert.match(description, /所有规则.+已确认的暂停继续生效/);
+      assert.match(description, /所有规则.+已确认的 CPA 停用继续生效/);
       await confirm();
       const cleared = await snapshot();
       assert.deepEqual(cleared.activity, []);
@@ -373,7 +376,7 @@ async function main() {
       await page.click('#history-clear-all');
       await confirm();
       const end = await snapshot();
-      assert.deepEqual(end.history, ['active-manual']);
+      assert.deepEqual(end.history.sort(), ['active-manual', 'protected-manual']);
       assert(!end.selected);
       assert(await page.locator('[data-delete-run=active-manual]').isDisabled());
       assert(await page.locator('#history-pagination').isHidden());
@@ -383,7 +386,7 @@ async function main() {
       assert.equal(await page.locator('#run-submit').getAttribute('aria-busy'), 'true');
       assert.match(await page.locator('#manual-config-summary').textContent(), /测试中/);
       assert.match(end.notice, /\b13\b/);
-      assert.match(end.notice, /\b1\b/);
+      assert.match(end.notice, /1 条任务仍在进行。保留 1 条处置所需的记录/);
       assert.deepEqual(writes, [{ p: '/runs/history', body: null }]);
       await screenshot('retained');
       return { end };
@@ -452,7 +455,7 @@ async function main() {
     assert(conflict.rejected.dialog && /conflict/.test(conflict.rejected.error) && conflict.remaining.includes('first'));
     assert.equal(report.scenarios.other_selection.end.selected, '任务 other-manual');
     const scheduled = ['first', 'second', 'in-progress', 'protected'];
-    assert.deepEqual(report.scenarios.manual_bulk_pages.remaining.sort(), [...scheduled, 'active-manual'].sort());
+    assert.deepEqual(report.scenarios.manual_bulk_pages.remaining.sort(), [...scheduled, 'active-manual', 'protected-manual'].sort());
     assert.deepEqual(report.scenarios.manual_bulk_refused_or_lost.remaining.sort(), [...scheduled, 'new-terminal'].sort());
     assert.deepEqual(report.scenarios.manual_bulk_empty.remaining.sort(), [...scheduled].sort());
     console.log('Manual and rule history cleanup passed, including six archived pauses, separate retention counts, and uncertain receipts.');

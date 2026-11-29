@@ -85,13 +85,14 @@ async function main() {
         await page.waitForSelector('body.connected');
         await page.click('[data-page=operations]');
         await page.waitForSelector('#rule-new:enabled');
+        await page.waitForLoadState('networkidle');
         const save = () => page.click('#rule-form button[type=submit]');
         const create = async () => {
           await page.click('#rule-new');
           await page.fill('#rule-name', 'Concurrent draft');
           await page.check('#rule-timer');
         };
-        const tick = async (milliseconds = 5100) => {
+        const tick = async (milliseconds = 15100) => {
           const read = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/targets'));
           await page.clock.fastForward(milliseconds);
           await (await read).finished();

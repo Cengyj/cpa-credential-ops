@@ -193,7 +193,7 @@ components:
 
 # Design System: Model Quality
 
-## Current service UI — 14.1.2
+## Current service UI — 14.2.8
 
 The historical token table above remains the visual foundation. The current interface preserves the three business workspaces. The redundant upper-right background-task button and its badge are removed; task deep links and existing workspace history remain available. Task pages use compact rows with explicit execution results, filters, stable cursor navigation and links to original records. Refreshes retain useful content and identify stale reads. Counts appear inside the task list; hidden workspaces do not poll for a decorative badge.
 
@@ -374,7 +374,7 @@ Keep the requested horizontal flow below the options as one neutral band rather 
 
 The quality rule editor (UI 12.18) uses the same single column at every width. The rule name is its editable title, with credential scope immediately below. A full-width graphite strip separates selected models from ID entry and shortcuts; its lower edge holds the shared reasoning level and sample count. Grading and scheduling are two unboxed settings rows. Reference answers expand below the grading row in place. Keep the five-field server-time Cron label intact, with one input and one scheduling switch. Estimate calls only when confirming a batch execution. The sticky footer contains cancel, save and a status only when the draft has changed. Focus validation errors in context and preserve conditional and historical fields, keyboard navigation and draft-discard protection.
 
-Long rules and global budget settings stay inline. They use normal page flow with a sticky save footer where applicable. Closing a dirty draft requires an explicit discard decision; stale async responses cannot overwrite a newer editor. Connection and short confirmations use native modal dialogs with labeled headings, separated actions, bounded scrolling, Escape and focus restoration. Evidence and preview use wider dialogs when reading requires it. The native dialog supplies background non-interactivity; no framework modal implementation is added.
+The rule editor keeps its save controls in the dialog footer. Closing a dirty draft requires an explicit discard decision; stale async responses cannot overwrite a newer editor. Connection and short confirmations use native modal dialogs with labeled headings, separated actions, bounded scrolling, Escape and focus restoration. Evidence and preview use wider dialogs when reading requires it. The native dialog supplies background non-interactivity; no framework modal implementation is added.
 
 Historical release presentation keeps exact ownership, identity, version, scope and remaining restrictions together; official-host release remains unavailable. Conflict and uncertain outcomes expose refresh/reconciliation and disable unsupported repeat confirmation. Release leaves dependent rules stopped and never promises general availability. The HTML/SVG preview retains empty sandbox, inert state, strict CSP and blocked scripts/network/forms/navigation.
 

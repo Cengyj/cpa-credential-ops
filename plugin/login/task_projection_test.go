@@ -83,6 +83,16 @@ func TestAccountTaskProjectionPreservesSecurityPartialSuccessAndUnknown(t *testi
 	if !row.NeedsAttention || row.Stage != "waiting_user_input" || !strings.Contains(row.Summary, "等待确认候选凭证") {
 		t.Fatal("manual candidate confirmation was hidden as background execution")
 	}
+	record.View = Job{ID: "cancelled", Status: "cancelled"}
+	row = jobTask(record)
+	if row.Active || row.Progress.Cancelled != 1 || row.Progress.Failed != 0 || row.Progress.Unknown != 0 {
+		t.Fatal("confirmed cancellation was counted as an execution failure")
+	}
+	record.View.SecurityStatus = "uncertain"
+	row = jobTask(record)
+	if row.Progress.Unknown != 1 || row.Progress.Cancelled != 0 || !row.NeedsAttention {
+		t.Fatal("cancellation masked an unresolved security operation")
+	}
 }
 
 func TestAccountTaskIndexRebuildLeavesOriginalJobBytesUntouched(t *testing.T) {
@@ -134,12 +144,13 @@ func TestDiscoveredBatchDetailsPaginateOnlySafeOutcomeFields(t *testing.T) {
 	v := batchReceipt{Kind: "conversion", Status: "completed", Total: 205, Completed: 205}
 	enabled := true
 	for i := 0; i < 205; i++ {
-		v.Items = append(v.Items, conversionOutcome{Index: i, Status: "uploaded", Filename: "private@example.invalid.json", AuthID: "private-auth", CommitRef: "private-receipt", Enabled: &enabled})
+		v.Items = append(v.Items, batchOutcome{Index: i, Status: "uploaded", Filename: "private@example.invalid.json", AuthID: "private-auth", CommitRef: "private-receipt", Enabled: &enabled})
 	}
 	v.Items[101].Status = "failed"
 	v.Items[101].Code = "private raw diagnostic"
 	v.Items[102].Status = "existing"
 	v.Items[102].Code = "conversion_previously_uploaded"
+	v.Items[103].Status, v.Items[103].Code = "failed", "cancelled"
 	if err := j.acceptAccountBatch(id, "fixture-fingerprint", v); err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +175,9 @@ func TestDiscoveredBatchDetailsPaginateOnlySafeOutcomeFields(t *testing.T) {
 	}
 	if detail.OutcomeUnknown || detail.Progress.Unknown != 0 || page.Items[2].Status != "existing" || page.Items[2].Code != "conversion_previously_uploaded" {
 		t.Fatal("confirmed existing conversion was presented as unknown")
+	}
+	if detail.Progress.Failed != 1 || detail.Progress.Cancelled != 1 || page.Items[3].Status != "cancelled" {
+		t.Fatal("confirmed per-item cancellation was presented as an execution failure")
 	}
 	if strings.Contains(string(response.Body), "private") {
 		t.Fatal("detail exposed credential locator, original command, commit reference or raw diagnostic")

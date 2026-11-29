@@ -12,7 +12,6 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	log "github.com/sirupsen/logrus"
-	bolt "go.etcd.io/bbolt"
 )
 
 // The SDK can omit files during reload. Only the file-specific CPA 404
@@ -182,11 +181,11 @@ func (en *Engine) checkFinishedRounds(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	removed := make(map[string]*CredentialDisposition)
+	removed := make(map[string]bool)
 	for _, d := range confirmed {
 		_, busy := en.busyAuth[d.AuthID]
 		if !busy && en.managed[d.AuthID] == d && en.localPause(RunConfig{AuthID: d.AuthID}) == "" {
-			removed[d.AuthID] = d
+			removed[d.AuthID] = true
 		}
 	}
 	for _, r := range en.runs {
@@ -199,19 +198,12 @@ func (en *Engine) checkFinishedRounds(ctx context.Context) error {
 	if len(removed) == 0 {
 		return nil
 	}
-	err = en.store.Write(func(tx *bolt.Tx) error {
-		for id := range removed {
-			if err := deleteQualityTaskRow(tx, "meta", dispositionPrefix+id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		for id := range removed {
-			delete(en.managed, id)
-		}
-		en.directory.revision.Add(1)
+	// A future file can reuse its exact old locator and snapshot. Clearing
+	// ownership and retiring its evidence must survive restart together.
+	update := changes()
+	update.removedDispositions = removed
+	for id := range removed {
+		en.expireCredentialEvidenceLocked(update, id)
 	}
-	return err
+	return en.commitLocked(update)
 }

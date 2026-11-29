@@ -14,7 +14,7 @@ Credential Ops is an independent native plugin project for the official CLIProxy
 
 ## Install or upgrade
 
-Current workspace source is **0.33.0 / UI 14.1.2**. The local CPA 8.1.4 acceptance target uses port **8318** and Linux amd64. Its current build is the recorded `83995b3` fork. See [current implementation and verification](docs/OPTIMIZATION_2026_11_28_CN.md); the published download instructions below refer to the existing release and do not announce a new GitHub release.
+Current workspace source is **0.34.8 / UI 14.2.8**. Manual tests and quality rules record calls and token usage by UTC day without a plugin-imposed daily quota. Per-request output limits and upstream account quotas still apply. The local acceptance target is the Linux amd64 build of CPA 8.1.4 at `83995b3`, on port **8318**. [Workspace changelog](docs/CHANGELOG_CN.md)
 
 Version **0.29.37** ships for **Linux amd64 (x86_64)** and requires glibc **2.34** or later. It includes UI **13.6.35**, the account management page, embedded Go/Sobek login runtime **2.2.1**, manual model tests, and scheduled credential checks for official CPA **8.0.76**.
 

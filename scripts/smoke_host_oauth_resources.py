@@ -110,7 +110,7 @@ def check_resources(get, expected):
 
 
 @contextmanager
-def isolated_native_host(root, library):
+def isolated_native_host(root, library, *, host=HOST, platform=None):
     """Start an offline CPA on a scratch volume and expose its GET client."""
     name = 'mq-qa-assets-' + uuid.uuid4().hex[:12]
     key = secrets.token_urlsafe(32)
@@ -144,8 +144,9 @@ def isolated_native_host(root, library):
             'model-quality': {'enabled': True, 'data_dir': '/probe/data', 'scheduling_enabled': False}}},
     }
     write_json(root / 'config.yaml', config)
-    docker('run', '-d', '--pull=never', '--network', 'none', '--name', name, '--mount',
-           f'type=bind,source={root},target=/probe', HOST, './CLIProxyAPI', '--config',
+    platform_args = ['--platform', platform] if platform else []
+    docker('run', '-d', '--pull=never', '--network', 'none', *platform_args, '--name', name, '--mount',
+           f'type=bind,source={root},target=/probe', host, './CLIProxyAPI', '--config',
            '/probe/config.yaml', '--standalone', '--local-model')
     try:
         yield name, get

@@ -122,6 +122,17 @@ func TestRuleRunCommandDisconnectRetryCleanupAndRestart(t *testing.T) {
 	if _, err := en.clearRuleHistory(); err != nil {
 		t.Fatal(err)
 	}
+	cleared := inspect()
+	if !cleared.ResultsCleared || cleared.State != "completed" || cleared.Result.Count != 2 || cleared.Result.BatchID != "" || cleared.Result.RunID != "" {
+		t.Fatal("cleared history exposed obsolete dispatch results", cleared)
+	}
+	row, err := en.TaskProvider().Detail("rule_command:run-1")
+	if err != nil || len(row.RelatedRefs) != 0 || !strings.Contains(row.Summary, "检测记录已清理") {
+		t.Fatal("command projection still links to a removed run", row, err)
+	}
+	if retried := en.Handle(context.Background(), request); retried.StatusCode != 202 || !strings.Contains(string(retried.Body), `"results_cleared":true`) || len(en.runs) != 0 {
+		t.Fatal("dispatch replay after history clear", string(retried.Body))
+	}
 	if err := en.DeleteRule(context.Background(), rule.ID, rule.Revision); err != nil {
 		t.Fatal(err)
 	}

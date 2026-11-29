@@ -12,17 +12,18 @@ import (
 
 // changeSet publishes a state transition only after all of its records are durable.
 type changeSet struct {
-	ruleCommand  *ruleCommandRecord
-	hostInput    *Config
-	settings     *Config
-	disposition  *CredentialDisposition
-	dispositions []*CredentialDisposition
-	timers       map[string]bool
-	rules        map[string]*Rule
-	runs         map[string]*Run
-	audits       []Audit
-	intent       *Action
-	loginHold    *credentialLoginHold
+	ruleCommand         *ruleCommandRecord
+	hostInput           *Config
+	settings            *Config
+	disposition         *CredentialDisposition
+	dispositions        []*CredentialDisposition
+	removedDispositions map[string]bool
+	timers              map[string]bool
+	rules               map[string]*Rule
+	runs                map[string]*Run
+	audits              []Audit
+	intent              *Action
+	loginHold           *credentialLoginHold
 }
 
 func changes() *changeSet { return &changeSet{rules: map[string]*Rule{}, runs: map[string]*Run{}} }
@@ -52,7 +53,7 @@ func (en *Engine) commitLocked(c *changeSet) error {
 	}
 
 	en.cancelRevokedSchedulesLocked(c)
-	if c.ruleCommand == nil && len(c.rules) == 0 && len(c.runs) == 0 && len(c.audits) == 0 && c.settings == nil && c.timers == nil && c.intent == nil && c.loginHold == nil && c.disposition == nil && len(c.dispositions) == 0 {
+	if c.ruleCommand == nil && len(c.rules) == 0 && len(c.runs) == 0 && len(c.audits) == 0 && c.settings == nil && c.timers == nil && c.intent == nil && c.loginHold == nil && c.disposition == nil && len(c.dispositions) == 0 && len(c.removedDispositions) == 0 {
 		return nil
 	}
 	if c.disposition != nil {
@@ -76,6 +77,11 @@ func (en *Engine) commitLocked(c *changeSet) error {
 		}
 		for _, d := range c.dispositions {
 			if err := put(tx, "meta", dispositionPrefix+d.AuthID, d); err != nil {
+				return err
+			}
+		}
+		for id := range c.removedDispositions {
+			if err := deleteQualityTaskRow(tx, "meta", dispositionPrefix+id); err != nil {
 				return err
 			}
 		}
@@ -137,9 +143,12 @@ func (en *Engine) commitLocked(c *changeSet) error {
 		}
 		en.managed[d.AuthID] = d
 	}
+	for id := range c.removedDispositions {
+		delete(en.managed, id)
+	}
 	// Continuations keep their immutable rows. The next unpinned query must
 	// reflect a locally observed enable, new ownership or credential login.
-	directoryChanged := len(c.dispositions) != 0 || c.loginHold != nil
+	directoryChanged := len(c.dispositions) != 0 || len(c.removedDispositions) != 0 || c.loginHold != nil
 	for id, r := range c.rules {
 		if old := en.rules[id]; old != nil {
 			directoryChanged = directoryChanged || old.ActionID != r.ActionID || old.BlockedAuthID != r.BlockedAuthID || old.ActionID != "" && old.AuthID != r.AuthID
@@ -153,6 +162,9 @@ func (en *Engine) commitLocked(c *changeSet) error {
 		en.directory.revision.Add(1)
 	}
 	for id, r := range c.runs {
+		if cmd := c.ruleCommand; cmd != nil && cmd.Kind == "run" && cmd.State == "completed" && cmd.Result != nil && (cmd.Result.RunID == id || cmd.Result.BatchID != "" && cmd.Result.BatchID == r.Config.ScopeBatchID) {
+			r.dispatchCommand = cmd.Key
+		}
 		if old := en.runs[id]; old != nil {
 			if old.Status == "queued" && r.CompletedAt != nil {
 				en.finishRuleChildLocked(r.Config)
@@ -278,12 +290,24 @@ func pausedTarget(c RunConfig, targets []Target) string {
 	}
 	return ""
 }
+
+// Older stores can retain an independent pause after losing its owner rule.
+func retainedPauseDisposition(d *CredentialDisposition) bool {
+	return activeDisposition(d) && d.Operation == "pause_credential"
+}
+
 func (en *Engine) localPause(c RunConfig) string {
+	ids := dependencies(c)
+	for _, id := range ids {
+		if retainedPauseDisposition(en.managed[id]) {
+			return id
+		}
+	}
 	for _, r := range en.rules {
-		if r.ActionID != "" && usesCredential(c, r.AuthID) {
+		if r.ActionID != "" && contains(ids, r.AuthID) {
 			return r.AuthID
 		}
-		if !en.Capabilities().QualityPause && r.BlockedAuthID != "" && usesCredential(c, r.BlockedAuthID) {
+		if r.BlockedAuthID != "" && contains(ids, r.BlockedAuthID) && !en.Capabilities().QualityPause {
 			return r.BlockedAuthID
 		}
 	}

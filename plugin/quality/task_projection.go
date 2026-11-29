@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -65,7 +66,10 @@ func runTask(r *Run) *taskquery.Summary {
 		case "completed", "succeeded":
 			row.Progress.Succeeded++
 			row.Progress.Completed++
-		case "failed", "error", "cancelled", "interrupted":
+		case "cancelled":
+			row.Progress.Cancelled++
+			row.Progress.Completed++
+		case "failed", "error", "interrupted":
 			row.Progress.Failed++
 			row.Progress.Completed++
 		case "queued", "running":
@@ -93,12 +97,31 @@ func runTask(r *Run) *taskquery.Summary {
 	row.Progress.Unknown += r.PrunedSamples
 	row.Progress.Completed += r.PrunedSamples
 	row.Quality.Unknown += r.PrunedSamples
-	row.OutcomeUnknown = r.Status == "interrupted" || strings.Contains(r.ActionStatus, "unknown") || strings.Contains(r.ActionStatus, "verification")
-	row.NeedsAttention = row.Progress.Failed > 0 || row.OutcomeUnknown || r.Status == "failed" || r.BlockReason != "" || row.Quality.Incorrect > 0
-	if row.Active {
+	interrupted := r.Status == "interrupted"
+	unsubmitted := interrupted && r.InterruptedBeforeDispatch
+	row.OutcomeUnknown = interrupted && !unsubmitted || r.ActionStatus == "credential_action_uncertain" || strings.Contains(r.ActionStatus, "unknown") || strings.Contains(r.ActionStatus, "verification")
+	row.NeedsAttention = interrupted || row.Progress.Failed > 0 || row.OutcomeUnknown || r.ActionStatus == "credential_action_attention" || r.Status == "failed" || r.BlockReason != "" || row.Quality.Incorrect > 0
+	if unsubmitted {
+		row.Summary = interruptedBeforeDispatchMessage
+	} else if row.Active {
 		row.Summary = fmt.Sprintf("后台执行，已结束 %d 项", row.Progress.Completed)
 	} else {
 		row.Summary = fmt.Sprintf("已结束，%d 项执行成功，%d 项失败，%d 项未知", row.Progress.Succeeded, row.Progress.Failed, row.Progress.Unknown)
+		if row.Progress.Cancelled > 0 {
+			row.Summary += fmt.Sprintf("，%d 项已取消", row.Progress.Cancelled)
+		}
+	}
+	if r.ActionStatus == policyCheckPending || pendingCredentialAction(r.ActionStatus) != "" {
+		row.Active, row.Status, row.Stage, row.CompletedAt = true, "running", r.ActionStatus, nil
+		if r.ActionStatus == policyCheckPending {
+			row.Summary = "样本执行已结束，正在核对处置条件"
+		} else {
+			row.Summary = "样本执行已结束，正在等待 CPA 确认处置结果"
+		}
+	}
+	if r.ActionStatus == policyCheckInterrupted {
+		row.Stage, row.NeedsAttention = policyCheckInterrupted, true
+		row.Summary = "样本执行已结束，处置核对已中断"
 	}
 	if r.Status == "skipped" {
 		row.Summary = "已跳过；未发起模型调用"
@@ -131,7 +154,9 @@ func commandTask(r *ruleCommandRecord) *taskquery.Summary {
 	}
 	if r.Result != nil {
 		row.Summary = fmt.Sprintf("已派发 %d 项检测，跳过 %d 项；派发结束不代表检测结束", r.Result.Count, r.Result.Skipped)
-		if r.Result.RunID != "" {
+		if r.ResultsCleared {
+			row.Summary = fmt.Sprintf("已派发 %d 项检测，跳过 %d 项。检测记录已清理", r.Result.Count, r.Result.Skipped)
+		} else if r.Result.RunID != "" {
 			row.RelatedRefs = []string{"quality_run:" + r.Result.RunID}
 		}
 	}
@@ -142,11 +167,15 @@ func dispositionTask(d *CredentialDisposition) *taskquery.Summary {
 	if d.ActionID == "" {
 		return nil
 	}
-	row := &taskquery.Summary{Ref: "quality_action:" + d.ActionID, ID: d.ActionID, Domain: "quality", Kind: "credential_action", Object: taskquery.Object{ID: d.AuthID, Label: "凭证处置"}, Source: "", Status: d.State, Stage: d.State, CreatedAt: taskTime(d.CreatedAt), UpdatedAt: taskTime(d.UpdatedAt), Disposition: d.Operation, AllowedActions: []string{"view"}, DetailPath: "/tasks/detail?ref=" + url.QueryEscape("quality_action:"+d.ActionID), Href: "#operations", Summary: "凭证处置记录；当前状态与原检测结论分开核对"}
-	row.OutcomeUnknown = strings.Contains(d.State, "unknown") || strings.Contains(d.State, "verification") || strings.Contains(d.State, "pending")
+	// Each member has a stable detail link even when its siblings are replaced.
+	ref := "quality_action:" + d.ActionID
+	if d.Snapshot.ProviderMechanism == "group_disabled" {
+		ref += ":" + fingerprint(d.AuthID)
+	}
+	row := &taskquery.Summary{Ref: ref, ID: d.ActionID, Domain: "quality", Kind: "credential_action", Object: taskquery.Object{ID: d.AuthID, Label: "凭证处置"}, Source: "", Status: d.State, Stage: d.State, CreatedAt: taskTime(d.CreatedAt), UpdatedAt: taskTime(d.UpdatedAt), Disposition: d.Operation, AllowedActions: []string{"view"}, DetailPath: "/tasks/detail?ref=" + url.QueryEscape(ref), Href: "#operations", Summary: "凭证处置记录；当前状态与原检测结论分开核对"}
+	row.OutcomeUnknown = strings.Contains(d.State, "unknown") || strings.Contains(d.State, "verification") || d.State == "attention"
 	row.Active = pendingCredentialAction(d.State) != ""
-	row.NeedsAttention = row.OutcomeUnknown || d.State == "attention" || d.State == "precondition_failed"
-	row.OutcomeUnknown = row.OutcomeUnknown || d.State == "attention"
+	row.NeedsAttention = row.OutcomeUnknown || d.State == "precondition_failed"
 	if d.RunID != "" {
 		row.ParentRef = "quality_run:" + d.RunID
 	}
@@ -220,89 +249,127 @@ func prepareQualityTaskIndex(tx *bolt.Tx) error {
 // TaskProvider reads summaries in bbolt read transactions, outside the engine
 // mutex and without SDK/network calls or loading answer bodies.
 func (en *Engine) TaskProvider() taskquery.Provider {
+	present := func(row taskquery.Summary) taskquery.Summary {
+		if row.Active && (en.taskFault.Load() || en.ctx != nil && en.ctx.Err() != nil) {
+			row.Status = "awaiting_verification"
+			row.Stage = row.Status
+			row.Active = false
+			row.OutcomeUnknown = true
+			row.NeedsAttention = true
+			row.Summary = "存储写入未确认；恢复后按原任务核对"
+		}
+		return row
+	}
+	// Resolve the optional parent against the same snapshot as the action.
+	// Cleared evidence can remain privately archived for reconciliation.
+	resolveParent := func(tx *bolt.Tx, row *taskquery.Summary) error {
+		id, ok := strings.CutPrefix(row.ParentRef, "quality_run:")
+		if !ok {
+			return nil
+		}
+		_, err := taskquery.ReadIndex(tx, "runs", id, row.ParentRef)
+		if errors.Is(err, taskquery.ErrNotFound) {
+			row.ParentRef = ""
+			return nil
+		}
+		return err
+	}
 	read := func(emit func(taskquery.Summary) error) error {
-		faulted := en.taskFault.Load() || en.ctx != nil && en.ctx.Err() != nil
 		return en.store.db.View(func(tx *bolt.Tx) error {
 			return taskquery.ScanIndex(tx, func(row taskquery.Summary) error {
-				if faulted && row.Active {
-					row.Status = "awaiting_verification"
-					row.Stage = row.Status
-					row.Active = false
-					row.OutcomeUnknown = true
-					row.NeedsAttention = true
-					row.Summary = "存储写入未确认；恢复后按原任务核对"
+				if err := resolveParent(tx, &row); err != nil {
+					return err
 				}
-				return emit(row)
+				return emit(present(row))
 			})
 		})
 	}
 	return taskquery.Provider{Name: "quality", Scan: read, Detail: func(ref string) (taskquery.Summary, error) {
-		if !strings.HasPrefix(ref, "quality_run:") && !strings.HasPrefix(ref, "rule_command:") && !strings.HasPrefix(ref, "quality_action:") {
+		kind, id, _ := strings.Cut(ref, ":")
+		if id == "" || kind != "quality_run" && kind != "rule_command" && kind != "quality_action" {
 			return taskquery.Summary{}, taskquery.ErrNotFound
 		}
-		lookup, err := en.ruleCommandTaskRef(ref)
-		if err != nil {
-			return taskquery.Summary{}, err
-		}
-		var result taskquery.Summary
-		err = read(func(row taskquery.Summary) error {
-			if row.Ref == lookup {
-				result = row
+		var row taskquery.Summary
+		err := en.store.db.View(func(tx *bolt.Tx) error {
+			var err error
+			switch kind {
+			case "quality_run":
+				row, err = taskquery.ReadIndex(tx, "runs", id, ref)
+			case "rule_command":
+				primary, errLookup := ruleCommandTaskKey(tx, id)
+				if errLookup != nil {
+					return errLookup
+				}
+				row, err = taskquery.ReadIndex(tx, ruleCommandsBucket, primary, "rule_command:"+primary)
+				if err == nil && primary != id {
+					row.Ref, row.ID = ref, id
+					row.DetailPath = "/rules/commands?idempotency_key=" + url.QueryEscape(id)
+					row.Href = "#operations?command=" + url.QueryEscape(id)
+				}
+			case "quality_action":
+				// Credential dispositions are stored by credential, not by action ID.
+				row, err = actionTaskDetail(tx, ref, id)
 			}
-			return nil
+			if err == nil {
+				err = resolveParent(tx, &row)
+			}
+			return err
 		})
-		if err != nil {
-			return result, err
-		}
-		if result.Ref == "" {
-			return result, taskquery.ErrNotFound
-		}
-		if lookup != ref {
-			key := strings.TrimPrefix(ref, "rule_command:")
-			result.Ref, result.ID = ref, key
-			result.DetailPath, result.Href = "/rules/commands?idempotency_key="+url.QueryEscape(key), "#operations?command="+url.QueryEscape(key)
-		}
-		return result, nil
+		return present(row), err
 	}}
 }
 
-// Aliases share the original task projection. A requested alias keeps its own
-// stable reference in details without adding another task to list queries.
-func (en *Engine) ruleCommandTaskRef(ref string) (string, error) {
-	if !strings.HasPrefix(ref, "rule_command:") {
-		return ref, nil
-	}
-	lookup := ref
-	err := en.store.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(ruleCommandsBucket))
-		if b == nil {
-			return nil
+// The historical bare group link identifies the action rather than a
+// particular member. Member links must never resolve to a sibling.
+func actionTaskDetail(tx *bolt.Tx, ref, id string) (taskquery.Summary, error) {
+	var exact, member taskquery.Summary
+	err := taskquery.ScanSourceIndex(tx, "meta", dispositionPrefix, func(row taskquery.Summary) error {
+		if row.Ref == ref {
+			exact = row
+		} else if row.Kind == "credential_action" && row.ID == id && strings.HasPrefix(row.Ref, ref+":") && (member.Ref == "" || row.Object.ID < member.Object.ID) {
+			member = row
 		}
-		raw := b.Get([]byte(strings.TrimPrefix(ref, "rule_command:")))
-		if raw == nil {
-			return nil
-		}
-		var cmd ruleCommandRecord
-		if err := json.Unmarshal(raw, &cmd); err != nil {
-			return err
-		}
-		if cmd.Key != strings.TrimPrefix(ref, "rule_command:") {
-			return fmt.Errorf("invalid rule command identity")
-		}
-		if cmd.AliasOf == "" {
-			return nil
-		}
-		var primary ruleCommandRecord
-		if err := json.Unmarshal(b.Get([]byte(cmd.AliasOf)), &primary); err != nil {
-			return err
-		}
-		if err := validateRuleDeleteAlias(&cmd, &primary); err != nil {
-			return err
-		}
-		lookup = "rule_command:" + primary.Key
 		return nil
 	})
-	return lookup, err
+	if err != nil {
+		return taskquery.Summary{}, err
+	}
+	if exact.Ref != "" {
+		return exact, nil
+	}
+	if member.Ref == "" {
+		return taskquery.Summary{}, taskquery.ErrNotFound
+	}
+	member.Ref, member.DetailPath = ref, "/tasks/detail?ref="+url.QueryEscape(ref)
+	member.Summary = "历史供应商组处置。此链接显示仍保留该动作记录的成员。"
+	return member, nil
+}
+
+// Aliases share the original task projection. Validate both records and read
+// that projection in the same snapshot as deletion or terminal cleanup.
+func ruleCommandTaskKey(tx *bolt.Tx, key string) (string, error) {
+	b := tx.Bucket([]byte(ruleCommandsBucket))
+	if b == nil || b.Get([]byte(key)) == nil {
+		return "", taskquery.ErrNotFound
+	}
+	var cmd ruleCommandRecord
+	if err := json.Unmarshal(b.Get([]byte(key)), &cmd); err != nil {
+		return "", err
+	}
+	if cmd.Key != key {
+		return "", fmt.Errorf("invalid rule command identity")
+	}
+	if cmd.AliasOf == "" {
+		return key, nil
+	}
+	var primary ruleCommandRecord
+	if err := json.Unmarshal(b.Get([]byte(cmd.AliasOf)), &primary); err != nil {
+		return "", err
+	}
+	if err := validateRuleDeleteAlias(&cmd, &primary); err != nil {
+		return "", err
+	}
+	return primary.Key, nil
 }
 
 func deleteQualityTaskRow(tx *bolt.Tx, bucket, key string) error {

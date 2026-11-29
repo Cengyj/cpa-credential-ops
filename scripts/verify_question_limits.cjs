@@ -36,7 +36,7 @@ async function main() {
       if (Buffer.byteLength(body.prompt) > 16384 || Buffer.byteLength(body.review_standard || '') > 4096) {
         return route.fulfill({ status: 400, json: { error: { message: 'custom input exceeds fixture byte limit' } } });
       }
-      if (api === 'rules') return route.fulfill({ json: { id: 'limit-rule' } });
+      if (api === 'rules') return route.fulfill({ json: { ...body, id: 'limit-rule', revision: 1 } });
       run = { id: 'limit-' + writes.length, status: 'completed', source: 'manual_test', config: body, samples: [] };
       return route.fulfill({ status: 202, json: { run_id: run.id } });
     });
@@ -96,9 +96,17 @@ async function main() {
     }
     await ui.locator('[data-page=operations]').click();
     await field('rule-new').click();
-    await field('rule-name').fill('Synthetic byte limit');
     await field('rule-question').selectOption('custom');
     const save = ui.locator('#rule-form button[type=submit]');
+    await field('rule-name').fill('规'.repeat(43));
+    await field('rule-name-error').filter({hasText:'至少删减 1 字节'}).waitFor();
+    await save.click();
+    assert(await field('rule-name').evaluate(node => document.activeElement === node && !node.validity.valid));
+    assert.equal(writes.filter(write => write.api === 'rules').length, 0);
+    const ruleName = '规'.repeat(42) + 'AB';
+    await field('rule-name').fill(ruleName);
+    assert(await field('rule-name').evaluate(node => node.validity.valid));
+    await field('rule-name-error').waitFor({state:'detached'});
     await limits('rule-prompt', save);
     await save.click();
     await ui.locator('#rule-form button[type=submit]:not([aria-busy=true])').waitFor();
@@ -119,7 +127,7 @@ async function main() {
     const report = { version, checks, invalidRuns, invalidRules, invalidStandards, promptFocusedAfterSave, standardFocusedAfterSave,
       acceptedManualBytes: validManual.map(body => Buffer.byteLength(body.prompt)),
       acceptedRuleBytes: Buffer.byteLength(storedRule.prompt), ruleTextPreserved: storedRule.prompt === prompt,
-      acceptedStandardBytes: Buffer.byteLength(storedRule.review_standard), pageErrors: errors };
+      acceptedStandardBytes: Buffer.byteLength(storedRule.review_standard), acceptedNameBytes: Buffer.byteLength(storedRule.name), pageErrors: errors };
     if (output) fs.writeFileSync(path.join(output, 'question-limits.json'), JSON.stringify(report, null, 2) + '\n');
     assert.deepEqual([invalidRuns, invalidRules, invalidStandards], [0, 0, 0]);
     assert(promptFocusedAfterSave && standardFocusedAfterSave);
@@ -134,6 +142,7 @@ async function main() {
     assert.deepEqual(validManual.map(body => [body.question_id, body.prompt]), [['custom', nearLimit], ['custom', 'x'.repeat(16384)]]);
     assert.equal(storedRule.prompt, prompt);
     assert.equal(storedRule.review_standard, standard);
+    assert.equal(storedRule.name, ruleName);
     assert.deepEqual(errors, []);
     console.log('Custom question UTF-8 limits, exact payloads, focus and embedded layouts passed.');
   } finally {

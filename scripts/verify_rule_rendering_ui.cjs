@@ -102,7 +102,8 @@ async function main() {
           await page.evaluate(() => document.querySelector('#refresh').click());
           await page.locator('[data-rule-run="rule-500"]:disabled').waitFor();
           control.failTargets = false;
-          await page.evaluate(() => document.querySelector('#refresh').click());
+          // Wait for the preceding refresh to release its single-flight guard.
+          await page.locator('#refresh:enabled').evaluate(button => button.click());
           await page.locator('[data-rule-run="rule-500"]:enabled').waitFor();
           assert.equal(await page.locator('[data-rule-timer="rule-997"]').innerText(), '规则已停止');
           const recoveredFocus = await page.evaluate(() => ({ preserved: document.activeElement === window.ruleReadingNode,

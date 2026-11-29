@@ -89,13 +89,23 @@ func TestFailedLocalBarrierRequiresExplicitOfflineCompletion(t *testing.T) {
 	if err != nil || !detail.Account.SecurityPending || detail.SecurityRecovery == nil || !detail.SecurityRecovery.CanComplete || detail.Credentials.TOTPSecret == securityFixtureSeed {
 		t.Fatal("restart silently completed the local barrier")
 	}
-	if _, err = s.CompleteAccountSecurity(a.ID, detail.Account.Revision, job.ID); err != nil {
+	pending, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(pending, before) {
+		t.Fatal("restart changed unresolved evidence")
+	}
+	result, err := s.CompleteAccountSecurity(a.ID, detail.Account.Revision, job.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Status != "interrupted" || !result.TOTPReset || result.DevicesLoggedOut || result.CredentialEnabled {
+		t.Fatal("local completion claimed an unfinished logout or reauthorization")
+	}
 	detail, err = s.AccountDetail(a.ID)
-	after, _ := os.ReadFile(path)
-	if err != nil || detail.Account.SecurityPending || detail.Credentials.TOTPSecret != securityFixtureSeed || detail.Credentials.TOTPFactorID != "new-factor" || runs.Load() != 1 || !bytes.Equal(before, after) {
-		t.Fatal("offline completion lost binding, rewrote historical evidence or started runtime")
+	if err != nil || detail.Account.SecurityPending || detail.Credentials.TOTPSecret != securityFixtureSeed || detail.Credentials.TOTPFactorID != "new-factor" || runs.Load() != 1 {
+		t.Fatal("offline completion lost binding or started runtime")
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("durably resolved security task retained its temporary seed file")
 	}
 }
 

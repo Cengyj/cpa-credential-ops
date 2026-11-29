@@ -50,6 +50,8 @@ async function main() {
           if (p === '/rules/commands') {
             if (control.failCommand) return route.fulfill({ status: 503, json: { error: 'synthetic storage unavailable' } });
             const id = u.searchParams.get('idempotency_key');
+            if (id === control.cleared) return route.fulfill({ json: { idempotency_key: id, kind: 'run', rule_id: 'a', revision: 3,
+              state: 'completed', results_cleared: true, result: { count: 2, skipped: 0 } } });
             if (id === control.consumed) return route.fulfill({ json: { idempotency_key: id, kind: 'run', state: 'consumed' } });
             return commands.has(id) ? route.fulfill({ json: command(id) }) : route.fulfill({ status: 404, json: { code: 'command_not_accepted', error: 'not accepted' } });
           }
@@ -199,7 +201,10 @@ async function main() {
     });
     await scenario('authoritative rule removal clears open owned detail while keeping other history', async ({ page, finish, writes }) => {
       await page.click('[data-rule-select=a]'); await page.locator('#operations-history [data-run=owned]').click(); await page.locator('#quality-detail[open] #quality-detail-content').filter({ hasText: 'owned' }).waitFor();
-      finish(); await page.evaluate(() => document.querySelector('#refresh').click());
+      finish(); await page.evaluate(() => new Promise(resolve => {
+        document.querySelector('#quality-detail').addEventListener('close', resolve, { once:true });
+        document.querySelector('#refresh').click();
+      }));
       await page.locator('#quality-detail').waitFor({ state: 'hidden' });
       assert.equal(await page.locator('#quality-detail-content').innerText(), '');
       await page.locator('#operations-history [data-run=unrelated]').waitFor();
@@ -222,6 +227,17 @@ async function main() {
       await page.click('[data-rule-edit=a]');
       assert.match(await page.locator('#rule-scope-detail').innerText(), /仅本规则.*已授权自动恢复.*不探测任意停用对象/);
       await page.keyboard.press('Escape');
+    });
+    await scenario('a cleaned dispatch deep link shows the receipt without reopening a missing run or batch', async ({ page, control, origin, writes }) => {
+      control.cleared = 'cleared-dispatch';
+      const reads = [];
+      page.on('request', req => { const u = new URL(req.url()); if (u.pathname.endsWith('/runs/detail') || u.searchParams.has('scope_batch_id')) reads.push(u.pathname); });
+      await page.goto(origin + '/#operations?command=' + control.cleared);
+      await page.locator('#rule-command-note').filter({hasText:'检测记录已清理'}).waitFor();
+      assert(await page.locator('#ops-dispatch-receipt').isHidden());
+      assert(await page.locator('#quality-detail').isHidden());
+      assert.deepEqual(reads, []);
+      assert.equal(writes.length, 0);
     });
     await scenario('consumed former rule command clears the local reference without recreating a business task', async ({ page, control, writes }) => {
       control.consumed = 'removed-rule-command';

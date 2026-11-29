@@ -103,6 +103,46 @@ func TestCallbackCommitPreservesExactPolicyNumbers(t *testing.T) {
 	}
 }
 
+func TestCreateOnlyLoginRequiresDestinationStillAbsentAfterPreparation(t *testing.T) {
+	for _, competitor := range []string{"same-file", "same-principal-another-file"} {
+		t.Run(competitor, func(t *testing.T) {
+			host := newRawHostFixture()
+			original := append(json.RawMessage(nil), host.raw...)
+			visible := true
+			m, err := New(filepath.Join(t.TempDir(), "login"), func(method string, in, out any) error {
+				if method == "host.auth.list" && !visible {
+					return json.Unmarshal([]byte(`{"files":[]}`), out)
+				}
+				return host.call(method, in, out)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m.Close() })
+			candidate, ok := m.GetByID(host.entry.ID)
+			if !ok {
+				t.Fatal("missing fixture candidate")
+			}
+			candidate.Metadata["refresh_token"] = "fixture-new"
+			visible = false
+			result, err := m.CommitLoginCandidate(t.Context(), LoginCommitRequest{
+				CommitID: "fixture-create", Candidate: candidate, EnableCredential: true,
+				Prepare: func(context.Context, string, string) error {
+					visible = true
+					if competitor != "same-file" {
+						host.entry.ID, host.entry.Name = "other.json", "other.json"
+					}
+					host.entry.Disabled, host.entry.Status = true, "disabled"
+					return nil
+				},
+			})
+			if err == nil || result.State != "aborted" || host.saves != 0 || !host.entry.Disabled || string(host.raw) != string(original) {
+				t.Fatalf("create-only policy changed or SDK save started: state=%s err=%v saves=%d disabled=%t", result.State, err, host.saves, host.entry.Disabled)
+			}
+		})
+	}
+}
+
 func TestCallbackCommitPreservesStatusOnlyDisabled(t *testing.T) {
 	h := newRawHostFixture()
 	h.entry.Status = "disabled"

@@ -9,7 +9,17 @@ import (
 	"time"
 )
 
-type controlAnswerHost struct{ *manualOnlyHost }
+type controlAnswerHost struct {
+	*manualOnlyHost
+	failInventoryAfter int
+}
+
+func (h *controlAnswerHost) Targets(ctx context.Context) ([]Target, error) {
+	if h.failInventoryAfter > 0 && h.executeCalls >= h.failInventoryAfter {
+		return nil, errors.New("synthetic inventory outage")
+	}
+	return h.manualOnlyHost.Targets(ctx)
+}
 
 func (h *controlAnswerHost) Execute(_ context.Context, e Execution) Sample {
 	h.executeCalls++
@@ -18,7 +28,7 @@ func (h *controlAnswerHost) Execute(_ context.Context, e Execution) Sample {
 
 func TestPartialCountPruningKeepsControlsForUnreachedSubjects(t *testing.T) {
 	en, base, _ := manualOnlyFixture(t)
-	host := &controlAnswerHost{base}
+	host := &controlAnswerHost{manualOnlyHost: base}
 	en.host = host
 	cfg := lifeConfig()
 	cfg.Models, cfg.Samples = []string{"a", "b"}, 2
@@ -40,14 +50,15 @@ func TestPartialCountPruningKeepsControlsForUnreachedSubjects(t *testing.T) {
 		}
 		return got
 	}
-	en.cfg.DailyTokens = int64(6 * cfg.Parameters.MaxTokens) // All four controls and both model-a subjects can finish.
+	// Lose the directory before the seventh call, after all controls and both model-a subjects.
+	host.failInventoryAfter = 6
 	partial := runRound()
-	if partial.Error != "token_budget_exhausted" || len(partial.Controls) != 4 || len(partial.Samples) != 2 {
+	if partial.Status != "failed" || partial.Error != "unavailable: credential status cannot be verified" || len(partial.Controls) != 4 || len(partial.Samples) != 2 || host.executeCalls != 6 {
 		t.Fatalf("unexpected partial round: %s, %d controls, %d subjects", partial.Error, len(partial.Controls), len(partial.Samples))
 	}
 	tomorrow := en.now().Add(24 * time.Hour)
 	en.now = func() time.Time { return tomorrow }
-	en.cfg.DailyTokens = int64(8 * cfg.Parameters.MaxTokens)
+	host.failInventoryAfter = 0
 	complete := runRound()
 	if len(complete.Samples) != 4 || complete.Status != "completed" {
 		t.Fatal("expected a complete second round", complete.Status, len(complete.Samples))

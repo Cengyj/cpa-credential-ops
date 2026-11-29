@@ -129,7 +129,10 @@ async function main() {
         }
         results[name] = await interact({ page, tasks, reads, posts, cancels, control, configure, reopen });
         assert.deepEqual(errors, []);
-      } finally { await context.close(); }
+      } finally {
+        await context.unrouteAll({ behavior: 'ignoreErrors' });
+        await context.close();
+      }
     }
     const selected = page => page.locator('#run-frozen-data .run-identifier').textContent({ timeout: 1500 }).catch(() => '');
     const submit = page => page.locator('#run-submit');

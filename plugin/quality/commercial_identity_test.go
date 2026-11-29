@@ -66,12 +66,18 @@ func TestCommercialAcknowledgmentRequiresCurrentFileResolution(t *testing.T) {
 					f.entries["one"] = entry
 				}
 				err = f.engine.acknowledgeHandling(context.Background(), rule.ID, "one", old.ActionID)
-				wantResolved := scenario == "confirmed-removal" || scenario == "confirmed-enable"
+				wantResolved := state == "attention" && (scenario == "confirmed-removal" || scenario == "confirmed-enable")
 				if (err == nil) != wantResolved || activeDisposition(f.engine.managed["one"]) == wantResolved {
 					t.Fatalf("acknowledgment accepted unverified resolution or rejected verified resolution: state=%s err=%v", f.engine.managed["one"].State, err)
 				}
 				if f.probes != beforeProbes || len(f.patches) != beforeWrites || f.deletes != 0 || !f.engine.rules[rule.ID].Enabled {
 					t.Fatal("local acknowledgment called upstream, wrote CPA, or stopped the rule")
+				}
+				if state == "disabled" && (scenario == "confirmed-removal" || scenario == "confirmed-enable") {
+					if _, err := f.engine.visibleTargets(t.Context()); err != nil || activeDisposition(f.engine.managed["one"]) ||
+						f.probes != beforeProbes || len(f.patches) != beforeWrites {
+						t.Fatal("normal observation failed to reconcile the confirmed ordinary action", err)
+					}
 				}
 			})
 		}
@@ -102,6 +108,9 @@ func TestCommercialGroupAcknowledgmentRequiresCompleteCurrentMembership(t *testi
 	for _, scenario := range []string{"complete", "omitted-member", "member-added", "added-member-omitted", "rotated-enabled", "rotated-disabled", "confirmed-removal", "unverified-removal"} {
 		t.Run(scenario, func(t *testing.T) {
 			en, base, rule := retainedProviderGroup(t)
+			for _, d := range en.managed {
+				d.State = "attention"
+			}
 			for id, snapshot := range base.snapshots {
 				snapshot.Disabled = false
 				base.snapshots[id] = snapshot
@@ -170,10 +179,11 @@ func TestCommercialFileAcknowledgmentIsIndependentOfProviderConfig(t *testing.T)
 	for _, code := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
 		f := managementTestFixture(t)
 		rule := f.rule(t, disableCredential, false, true)
-		f.answers["a"] = "5"
+		f.answers["a"], f.statusFailure = "5", true
 		if _, err := f.round(t, rule); err != nil {
 			t.Fatal(err)
 		}
+		f.verifyManagement(t)
 		before := f.probes
 		entry := f.entries["one"]
 		entry.Disabled, entry.Status = false, "active"

@@ -24,7 +24,7 @@ func TestAccountBatchStoreCannotLoseRestartProtection(t *testing.T) {
 				}
 				const id = "protected-command"
 				view := batchReceipt{Kind: "conversion", Status: "reconciliation_required", Total: 1, Completed: 1,
-					Items: []conversionOutcome{{Status: "uncertain", CommitRef: "fixture-write"}}}
+					Items: []batchOutcome{{Status: "uncertain", CommitRef: "fixture-write"}}}
 				if err := j.acceptAccountBatch(id, "fixture-fingerprint", view); err != nil {
 					t.Fatal(err)
 				}

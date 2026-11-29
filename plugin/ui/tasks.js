@@ -1,27 +1,40 @@
 import { escapeHTML, patchView } from './markup.js';
 import { isDiscarded } from './client.js';
 import { elapsedLabel } from './run-state.js';
-import { statusLabels } from './view.js';
+import { retainedPauseLabel, statusLabels } from './view.js';
 
-/** @typedef {{ref:string,id:string,domain:string,kind:string,status:string,stage?:string,summary:string,object?:{id:string,label:string},source?:string,created_at?:string,started_at?:string,updated_at?:string,elapsed_ms?:number,progress?:{completed:number,total?:number,succeeded:number,failed:number,unknown:number},needs_attention?:boolean,outcome_unknown?:boolean,allowed_actions?:string[],href?:string,parent_ref?:string,related_refs?:string[]}} TaskSummary */
+/** @typedef {{ref:string,id:string,domain:string,kind:string,status:string,stage?:string,disposition?:string,summary:string,object?:{id:string,label:string},source?:string,created_at?:string,started_at?:string,updated_at?:string,elapsed_ms?:number,progress?:{completed:number,total?:number,succeeded:number,failed:number,unknown:number,cancelled?:number},needs_attention?:boolean,outcome_unknown?:boolean,allowed_actions?:string[],href?:string,parent_ref?:string,related_refs?:string[]}} TaskSummary */
 /** @typedef {{items:TaskSummary[],next_cursor?:string,has_more:boolean,counts:{active:number,attention:number,total:number},partial?:boolean}} TaskPage */
 
 const kinds = { manual_test: '手动测试', scheduled_probe: '质量检测', rule_dispatch: '规则派发', rule_delete: '删除规则', login: '登录 / 授权',
   security: '账号安全操作', inspection: '账号巡检', conversion: '凭证转换 / 上传', credential_action: '凭证处置' };
-const statuses = { queued: '排队中', pending: '待执行', preflight: '核对条件', running: '执行中', cancelling: '停止中',
+const statuses = { queued: '排队中', pending: '待执行', preflight: '核对条件', running: '执行中', cancelling: '取消中',
   cancel_requested: '已请求取消', completed: '已结束', succeeded: '执行成功', committed: '已保存到 CPA',
   failed: '执行失败', interrupted: '执行已中断', cancelled: '已取消', blocked: '执行受阻', skipped: '未执行',
   waiting_browser: '等待人工授权', waiting_user_input: '等待补充输入', awaiting_commit: '等待保存确认',
   commit_unknown: '保存结果待核对', security_uncertain: '安全变更待核对', saved_not_adopted: '保存结果待核对',
-  disable_pending: '正在停用凭证', delete_pending: '正在移除凭证', restore_pending: '正在恢复凭证',
+  policy_check_pending: '正在核对处置条件', policy_check_interrupted: '处置核对已中断',
+  disable_pending: '正在由 CPA 停用凭证', delete_pending: '正在移除凭证', restore_pending: '正在恢复凭证',
   interaction_required: '需要人工处理', partial: '部分完成', accepted: '已受理', consumed: '历史回执' };
+const credentialStates = { disabled: '已记录 CPA 停用', deleted: '已记录 CPA 删除', restored: '已记录 CPA 恢复启用',
+  acknowledged: '已人工核对处置', externally_enabled: '已核实 CPA 当前启用', entry_missing: '原条目已不在 CPA 目录中',
+  precondition_failed: '处置条件已变化，写入已中止', attention: '处置结果待核对' };
 const dispositionLabels = { ...statusLabels, ...statuses, disable_credential: '停用凭证', delete_credential: '移除凭证',
   restore_credential: '恢复凭证', pause_credential: '独立质量暂停', provider_observation: '仅观察', credential_handling: '正在处置凭证' };
 const batchStatuses = { uploaded: '已上传', existing: '已存在（已核实）', committed: '已保存', succeeded: '执行成功', failed: '失败',
   uncertain: '结果待核对', commit_unknown: '保存待核对', skipped: '已跳过', cancelled: '已取消', pending: '待执行', running: '执行中' };
 const stamp = value => { const at = Date.parse(value || ''); return Number.isFinite(at) ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : ''; };
 const label = task => kinds[task.kind] || (task.domain === 'accounts' ? '账号任务' : '质量任务');
-const stateLabel = task => task.outcome_unknown ? '结果待核对' : statuses[task.status] || '状态待核对';
+const objectLabel = task => (task.kind === 'credential_action' && task.object?.id) || task.object?.label;
+function stateLabel(task) {
+  if (task.kind === 'credential_action') {
+    if (task.outcome_unknown) return '处置结果待核对';
+    if (task.disposition === 'pause_credential' && task.status === 'disabled') return retainedPauseLabel;
+    if (Object.hasOwn(credentialStates, task.status)) return credentialStates[task.status];
+  }
+  if (task.outcome_unknown) return '结果待核对';
+  return Object.hasOwn(statuses, task.status) ? statuses[task.status] : '状态待核对';
+}
 const sourceLabel = source => ({ manual: '手动提交', scheduled: '定时执行' })[source] || '';
 const detailPath = (ref, offset = 0) => `/tasks/detail?ref=${encodeURIComponent(ref)}` +
   (ref.startsWith('account_batch:') ? `&result_offset=${offset}&result_limit=30` : '');
@@ -48,21 +61,22 @@ function progressText(task) {
   if (!p) return '';
   return [Number.isSafeInteger(p.total) && p.total > 0 ? `已结束 ${p.completed || 0} / ${p.total}`
     : p.completed > 0 ? `已结束 ${p.completed} 项` : '', p.failed > 0 && `失败 ${p.failed}`,
-    p.unknown > 0 && `未知 ${p.unknown}`].filter(Boolean).join(' · ');
+    p.cancelled > 0 && `已取消 ${p.cancelled}`, p.unknown > 0 && `未知 ${p.unknown}`].filter(Boolean).join(' · ');
 }
 
 function taskRow(task) {
   const facts = [label(task), sourceLabel(task.source), stamp(task.created_at)].filter(Boolean);
   const progress = progressText(task);
   return `<article class="task-row" data-key="${escapeHTML(task.ref)}">
-    <div class="task-row-heading"><a class="task-title" href="#tasks/${encodeURIComponent(task.ref)}">${escapeHTML(task.object?.label || label(task))}</a>
+    <div class="task-row-heading"><a class="task-title" href="#tasks/${encodeURIComponent(task.ref)}">${escapeHTML(objectLabel(task) || label(task))}</a>
       <span class="task-state${task.needs_attention ? ' attention' : ''}">${escapeHTML(stateLabel(task))}</span></div>
     <p class="task-row-summary">${escapeHTML(task.summary || '结果尚未记录')}${progress ? `<span>${escapeHTML(progress)}</span>` : ''}</p>
     <div class="task-row-meta">${facts.map(fact => `<span>${escapeHTML(fact)}</span>`).join('')}${Number.isFinite(task.elapsed_ms) ? `<span>已用 ${elapsedLabel(task.elapsed_ms)}</span>` : ''}</div>
   </article>`;
 }
 
-function batchResults(page) {
+function batchResults(task) {
+  const page = task.result_page;
   if (!page || !Array.isArray(page.items)) return '';
   if (![page.offset,page.limit,page.total].every(Number.isSafeInteger) || page.offset < 0 || page.limit < 1 || page.total < 0 ||
       page.items.length > page.limit || page.items.some(item => !Number.isSafeInteger(item.index) || item.index < 0) ||
@@ -70,25 +84,29 @@ function batchResults(page) {
     return '<p class="field-note error-note" data-key="batch">逐项结果分页无效，请刷新核对。</p>';
   }
   if (!page.total) return '<section class="task-batch-results" data-key="batch"><h4>逐项结果</h4><p class="field-note">尚无逐项结果记录；上方显示当前可确认的汇总。</p></section>';
-  return `<section class="task-batch-results" data-key="batch"><h4>逐项结果</h4><div class="table-scroll"><table aria-label="批次逐项结果"><thead><tr><th scope="col">序号</th><th scope="col">执行结果</th><th scope="col">已知启用状态</th><th scope="col">诊断</th></tr></thead><tbody>${page.items.map(item =>
-    `<tr data-key="item:${item.index}"><th scope="row">${item.index + 1}</th><td>${escapeHTML(batchStatuses[item.status] || '状态待核对')}</td><td>${typeof item.enabled === 'boolean' ? item.enabled ? '已启用' : '未启用' : '未记录'}</td><td><code>${escapeHTML(item.code || '—')}</code></td></tr>`).join('')}</tbody></table></div>
+  const showEnabled = task.kind !== 'inspection';
+  const rows = page.items.map(item => {
+    const enabled = typeof item.enabled === 'boolean' ? item.enabled ? '已启用' : '未启用' : '未记录';
+    return `<tr data-key="item:${item.index}"><th scope="row">${item.index + 1}</th><td>${escapeHTML(batchStatuses[item.status] || '状态待核对')}</td>${showEnabled ? `<td>${enabled}</td>` : ''}<td><code>${escapeHTML(item.code || '—')}</code></td></tr>`;
+  });
+  return `<section class="task-batch-results" data-key="batch"><h4>逐项结果</h4><div class="table-scroll"><table aria-label="批次逐项结果"><thead><tr><th scope="col">序号</th><th scope="col">执行结果</th>${showEnabled ? '<th scope="col">已知启用状态</th>' : ''}<th scope="col">诊断</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <nav class="tasks-pager" aria-label="批次结果分页"><span>第 ${page.offset + 1}–${page.offset + page.items.length} 项 / ${page.total}</span><button type="button" class="subtle small" data-task-result-offset="${Math.max(0, page.offset - page.limit)}" ${page.offset === 0 ? 'disabled' : ''}>上一页结果</button><button type="button" class="subtle small" data-task-result-offset="${page.next_offset || 0}" ${!page.has_more ? 'disabled' : ''}>下一页结果</button></nav></section>`;
 }
 
 function taskDetail(task) {
   const href = taskDetailHref(task);
   const facts = [['任务类型', label(task)], ['执行状态', stateLabel(task)], ['触发方式', sourceLabel(task.source)],
-    ['对象', task.object?.label], ['创建时间', stamp(task.created_at)], ['开始时间', stamp(task.started_at)],
+    ['对象', objectLabel(task)], ['创建时间', stamp(task.created_at)], ['开始时间', stamp(task.started_at)],
     ['最后更新', stamp(task.updated_at)], ['结束时间', stamp(task.completed_at)], ['已用时间', elapsedLabel(task.elapsed_ms)], ['执行进度', progressText(task)],
     ['答案判定', task.quality ? `答对 ${task.quality.correct || 0} · 答错 ${task.quality.incorrect || 0} · 未判定 ${task.quality.unknown || 0}` : ''],
-    ['处置状态', task.disposition ? dispositionLabels[task.disposition] || '处置状态待核对' : '']];
-  return `<div class="task-detail-heading" data-key="heading"><h3>${escapeHTML(task.object?.label || label(task))}</h3><span class="task-state${task.needs_attention ? ' attention' : ''}">${escapeHTML(stateLabel(task))}</span></div>
+    [task.kind === 'credential_action' ? '处置动作' : '处置状态', task.disposition ? dispositionLabels[task.disposition] || '处置状态待核对' : '']];
+  return `<div class="task-detail-heading" data-key="heading"><h3>${escapeHTML(objectLabel(task) || label(task))}</h3><span class="task-state${task.needs_attention ? ' attention' : ''}">${escapeHTML(stateLabel(task))}</span></div>
     <p class="task-detail-summary" data-key="summary">${escapeHTML(task.summary || '结果尚未记录')}</p>
     ${task.outcome_unknown ? '<p class="notice error" data-key="unknown">外部操作结果尚未确认。请查看原任务核对，勿重新提交同一操作。</p>' : ''}
     <dl class="task-detail-facts" data-key="facts">${facts.filter(([,value]) => value).map(([name,value]) => `<div><dt>${escapeHTML(name)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>
     ${task.blocked_reason ? `<p class="field-note" data-key="blocked">${escapeHTML(task.blocked_reason)}</p>` : ''}
     <div class="button-row task-detail-actions" data-key="actions">${href ? `<a class="button-link primary" href="${escapeHTML(href)}">查看原任务与结果</a>` : ''}${task.parent_ref ? `<a class="button-link subtle" href="#tasks/${encodeURIComponent(task.parent_ref)}">查看关联任务</a>` : ''}</div>
-    ${batchResults(task.result_page)}
+    ${batchResults(task)}
     ${task.related_refs?.length ? `<details class="task-related" data-key="related"><summary>关联的执行记录 · ${task.related_refs.length}</summary><ul>${task.related_refs.map((ref,index) => `<li><a href="#tasks/${encodeURIComponent(ref)}">查看执行记录 ${index + 1}</a></li>`).join('')}</ul></details>` : ''}
     <details class="task-reference" data-key="reference"><summary>任务标识与诊断</summary><dl><dt>持久引用</dt><dd><code>${escapeHTML(task.ref)}</code></dd>${task.stage ? `<dt>记录阶段</dt><dd><code>${escapeHTML(task.stage)}</code></dd>` : ''}</dl></details>`;
 }

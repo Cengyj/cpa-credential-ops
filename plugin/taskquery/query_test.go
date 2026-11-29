@@ -130,3 +130,19 @@ func BenchmarkBoundedTaskMerge10000(b *testing.B) {
 		}
 	}
 }
+
+func TestPresentOmitsElapsedWhenClockMovesBackwards(t *testing.T) {
+	end := time.Unix(500, 0)
+	created := end.Add(time.Microsecond)
+	for _, row := range []Summary{
+		{CreatedAt: &created, CompletedAt: &end},
+		{CreatedAt: &created, Active: true},
+	} {
+		if Present(row, end).ElapsedMS != nil {
+			t.Fatal("an earlier end time must not appear as a measured zero")
+		}
+	}
+	if got := Present(Summary{CreatedAt: &end, CompletedAt: &end}, end).ElapsedMS; got == nil || *got != 0 {
+		t.Fatal("an observed zero duration should remain visible")
+	}
+}

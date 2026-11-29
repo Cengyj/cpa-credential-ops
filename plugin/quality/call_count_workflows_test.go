@@ -11,9 +11,12 @@ import (
 	"github.com/MoeForge/moego/json"
 )
 
+// These historical totals already exceed the retired one-million-token default.
+const priorWorkflowTokens = 1_250_000
+
 func seedWorkflowCallCount(t *testing.T, en *Engine, calls int) {
 	t.Helper()
-	en.budget = Budget{Day: en.now().UTC().Format("2006-01-02"), Calls: calls, ReservedTokens: int64(calls * 64), KnownTokens: int64(calls)}
+	en.budget = Budget{Day: en.now().UTC().Format("2006-01-02"), Calls: calls, ReservedTokens: priorWorkflowTokens + int64(calls*64), KnownTokens: priorWorkflowTokens + int64(calls)}
 	for _, key := range []string{"budget", "budget:" + en.budget.Day} {
 		if err := en.store.Put("meta", key, en.budget); err != nil {
 			t.Fatal(err)
@@ -23,7 +26,7 @@ func seedWorkflowCallCount(t *testing.T, en *Engine, calls int) {
 
 func checkWorkflowCallCount(t *testing.T, en *Engine, calls, reserved, known int) {
 	t.Helper()
-	want := Budget{Day: en.now().UTC().Format("2006-01-02"), Calls: calls, ReservedTokens: int64(reserved), KnownTokens: int64(known)}
+	want := Budget{Day: en.now().UTC().Format("2006-01-02"), Calls: calls, ReservedTokens: priorWorkflowTokens + int64(reserved), KnownTokens: priorWorkflowTokens + int64(known)}
 	for _, key := range []string{"budget", "budget:" + want.Day} {
 		var got Budget
 		if err := en.store.Get("meta", key, &got); err != nil || got != want {

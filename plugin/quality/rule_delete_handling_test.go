@@ -96,6 +96,105 @@ func TestDeleteRuleClearsEndedUnknownWriteWithoutReplaying(t *testing.T) {
 	}
 }
 
+func TestDeletingSeparateAnswerOwnerDoesNotTransferRecovery(t *testing.T) {
+	f := managementTestFixture(t)
+	en := f.engine
+	origin := f.rule(t, disableCredential, true, true)
+	owner := f.rule(t, disableCredential, true, true)
+	f.answers["a"] = "5"
+	rows, err := f.round(t, owner)
+	if err != nil || len(rows) != 1 || rows[0].ActionStatus != "credential_suspended" {
+		t.Fatal("fixture did not suspend the credential", err)
+	}
+	// Imported dispositions can bind origin and answer ownership separately.
+	marker := *en.managed["one"]
+	marker.RuleID, marker.RuleRevision = origin.ID, origin.Revision
+	c := changes()
+	c.disposition = &marker
+	if err := en.commitLocked(c); err != nil {
+		t.Fatal(err)
+	}
+	f.answers["a"] = "4"
+	if before, err := f.round(t, origin); err != nil || len(before) != 0 || !canRecoverDisabled(owner, &marker) {
+		t.Fatal("origin already had recovery rights before deletion", err)
+	}
+	if err := en.DeleteRule(t.Context(), owner.ID, owner.Revision); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.round(t, origin)
+	if err != nil || len(after) != 0 || len(f.patches) != 1 || !f.entries["one"].Disabled {
+		t.Fatalf("deleting the answer owner granted the origin a restore: runs=%d writes=%d err=%v", len(after), len(f.patches), err)
+	}
+	if err := en.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(en.cfg, f.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	got := reopened.managed["one"]
+	if got == nil || got.RuleID != origin.ID || got.AnswerOwnerRuleID != "" || answerOwner(got) != "" || got.RunID != "" || got.ActionID != marker.ActionID {
+		t.Fatal("restart changed the remaining origin or restored answer ownership")
+	}
+	receipt, err := reopened.dispatchRule(t.Context(), origin.ID, origin.Revision, false)
+	if err != nil || receipt.Count != 0 || receipt.RecoveryCount != 0 || receipt.OutOfScope != 1 {
+		t.Fatal("restart readmitted the disabled credential", receipt, err)
+	}
+}
+
+func TestSharedDispositionDeletionPreservesIndependentErrorAndLegacyOwnership(t *testing.T) {
+	en, _, origin := scopeFixture(t)
+	c := changes()
+	answer, source := cloneRule(origin), cloneRule(origin)
+	answer.ID, source.ID = "other-answer-rule", "error-rule"
+	c.rules[answer.ID], c.rules[source.ID] = answer, source
+	proof := &CredentialErrorSource{RuleID: source.ID, RuleRevision: source.Revision, AuthID: "one", Condition: "unauthorized"}
+	shared := &CredentialDisposition{AuthID: "one", RuleID: origin.ID, AnswerOwnerRuleID: answer.ID, Operation: disableCredential, State: "disabled", ActionID: "split", ErrorSource: proof, UpstreamCondition: proof.Condition}
+	unowned := cloneValue(shared)
+	unowned.AuthID, unowned.AnswerOwnerRuleID, unowned.ActionID = "two", "", "error-only"
+	unowned.ErrorSource.AuthID = unowned.AuthID
+	legacy := &CredentialDisposition{AuthID: "legacy", RuleID: origin.ID, State: "disabled", ActionID: "old-answer", Models: origin.Models}
+	separate := &CredentialDisposition{AuthID: "separate", RuleID: source.ID, AnswerOwnerRuleID: origin.ID, State: "disabled", ActionID: "separate-answer", Models: origin.Models}
+	c.dispositions = []*CredentialDisposition{shared, unowned, legacy, separate}
+	if err := en.commitLocked(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.DeleteRule(t.Context(), answer.ID, answer.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.loadDispositions(); err != nil {
+		t.Fatal(err)
+	}
+	remaining := en.managed["one"]
+	if remaining == nil || remaining.ErrorSource == nil || remaining.ErrorSource.RuleID != source.ID || errorPolicyDisabled(remaining).Code == "" || answerOwner(remaining) != "" {
+		t.Fatal("deleting the answer owner lost the independent error source")
+	}
+	if err := en.DeleteRule(t.Context(), source.ID, source.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.loadDispositions(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		d := en.managed[id]
+		if d == nil || d.RuleID != origin.ID || d.ErrorSource != nil || errorPolicyDisabled(d).Code != "" || answerOwner(d) != "" {
+			t.Errorf("removing the error source granted recovery to the surviving origin for %s", id)
+		}
+	}
+	plan := cloneRule(origin)
+	plan.Action, plan.AutoRestore = disableCredential, true
+	for _, id := range []string{"legacy", "separate"} {
+		d := en.managed[id]
+		if d == nil || d.RuleID != origin.ID || answerOwner(d) != origin.ID || !canRecoverDisabled(plan, d) {
+			t.Errorf("surviving answer owner lost recovery for %s", id)
+		}
+	}
+	if err := en.DeleteRule(t.Context(), origin.ID, origin.Revision); err != nil || len(en.managed) != 0 {
+		t.Fatal("last owner removal left an ordinary disposition", err)
+	}
+}
+
 func TestDeleteRuleClearsConfirmedProviderGroupTogether(t *testing.T) {
 	en, base, owner := scopeFixture(t)
 	h := &groupPolicyFixture{Host: base, snapshots: map[string]CredentialSnapshot{}}

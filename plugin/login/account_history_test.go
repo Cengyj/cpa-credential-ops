@@ -7,12 +7,139 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/cliproxyapi-plugins/model-quality/login/account"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	bolt "go.etcd.io/bbolt"
 )
+
+func TestRestoredHistoryWithoutPrincipalSkipsHostCredentialReads(t *testing.T) {
+	opts := offlineOptions(t)
+	host := newFakeHost()
+	var reads atomic.Int64
+	opts.Call = func(method string, in, out any) error {
+		if method == "host.auth.list" {
+			reads.Add(1)
+		}
+		return host.call(method, in, out)
+	}
+	s := offlineService(t, opts)
+	s.mu.Lock()
+	for i := range 201 {
+		v := historyJob(fmt.Sprintf("old-%03d", i), "", uint64(i+1), s.opts.Now())
+		v.View.TargetAuthID = "synthetic-target"
+		s.jobs[v.View.ID] = &session{record: v}
+	}
+	s.mu.Unlock()
+	before := reads.Load()
+	rows, more, err := s.JobsPage("", 200)
+	if err != nil || !more || len(rows) != 200 {
+		t.Fatal("incomplete history page")
+	}
+	if n := reads.Load() - before; n != 0 {
+		t.Fatalf("made %d unusable SDK credential-list reads", n)
+	}
+	for _, row := range rows {
+		if row.Email != "" {
+			t.Fatal("historical identity was guessed")
+		}
+	}
+}
+
+func TestHistoryPageSharesDirectoryAndAllowsConcurrentDeletion(t *testing.T) {
+	opts := offlineOptions(t)
+	host := newFakeHost()
+	const target = "shared-history.json"
+	const email = "offline@example.test"
+	host.entries[target] = account.Entry{ID: target, Name: target, Index: target, Provider: "codex", Status: "active"}
+	host.files[target] = map[string]any{"type": "codex", "email": email, "access_token": offlineBundle(t, time.Now(), "history").TokenData.AccessToken}
+	var armed atomic.Bool
+	var lists, files atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	opts.Call = func(method string, in, out any) error {
+		if armed.Load() {
+			switch method {
+			case "host.auth.list":
+				if lists.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+			case "host.auth.get":
+				files.Add(1)
+			}
+		}
+		return host.call(method, in, out)
+	}
+	s := offlineService(t, opts)
+	binding, err := s.opts.Manager.LoginSnapshot(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	now := s.opts.Now()
+	err = s.journal.db.Update(func(tx *bolt.Tx) error {
+		for i := range 200 {
+			job := historyJob(fmt.Sprintf("old-%03d", i), "", uint64(i+1), now)
+			job.View.TargetAuthID, job.AdoptedPrincipal = target, binding.Principal
+			if i == 0 {
+				job.AdoptedPrincipal = "replaced"
+			}
+			s.jobs[job.View.ID] = &session{record: job}
+			if err := putGob(tx, "jobs", job.View.ID, job); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	type result struct {
+		rows []Job
+		err  error
+	}
+	listed := make(chan result, 1)
+	go func() {
+		rows, _, err := s.JobsPage("", 200)
+		listed <- result{rows, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("history did not reach the directory checkpoint")
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- s.DeleteJob("old-199", 1) }()
+	select {
+	case err = <-deleted:
+		close(release)
+	case <-time.After(2 * time.Second):
+		close(release)
+		err = <-deleted
+		t.Error("a read-only directory lookup blocked history deletion")
+	}
+	page := <-listed
+	if err != nil || page.err != nil || len(page.rows) != 199 {
+		t.Errorf("late list restored a deleted job: count=%d, delete=%v, list=%v", len(page.rows), err, page.err)
+	}
+	for _, row := range page.rows {
+		if row.ID == "old-199" || row.ID == "old-000" && row.Email != "" || row.ID != "old-000" && row.Email != email {
+			t.Error("list returned a removed row or an unverified identity")
+			break
+		}
+	}
+	if lists.Load() != 1 || files.Load() != 1 {
+		t.Errorf("200 jobs with one binding issued %d directory and %d credential reads", lists.Load(), files.Load())
+	}
+	t.Logf("200 historical jobs; %d directory, %d file reads; %d rows returned after concurrent deletion", lists.Load(), files.Load(), len(page.rows))
+}
 
 func historyJob(id, accountID string, sequence uint64, created time.Time) storedJob {
 	return storedJob{

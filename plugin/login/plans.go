@@ -55,19 +55,27 @@ func (s *Service) accountPlanType(a storedAccount) string {
 // Known local, candidate and current bound plans each veto an excluded upload;
 // unknown is considered only when none of those sources contains a known plan.
 func (s *Service) checkUploadPlans(candidate *auth.Auth, expected auth.LoginSnapshot, prior []string) error {
+	if configured, _ := s.uploadExcludedPlans.Load().([]string); len(configured) == 0 {
+		return nil
+	}
+	var bound []string
+	if expected.AuthID != "" {
+		current, _, plans, err := s.opts.Manager.LoginBinding(expected.AuthID)
+		if err != nil || current != expected {
+			return errors.New("policy_changed")
+		}
+		bound = plans
+	}
+	return s.checkObservedUploadPlans(candidate, prior, bound)
+}
+
+func (s *Service) checkObservedUploadPlans(candidate *auth.Auth, prior, bound []string) error {
 	configured, _ := s.uploadExcludedPlans.Load().([]string)
 	if len(configured) == 0 {
 		return nil
 	}
-	plans := append(append([]string{}, prior...), auth.LoginPlanTypes(candidate)...)
-	if expected.AuthID != "" {
-		current, ok := s.opts.Manager.GetByID(expected.AuthID)
-		principal, err := auth.LoginPrincipalFromAuth(current)
-		if !ok || err != nil || principal.Key() != expected.Principal {
-			return errors.New("policy_changed")
-		}
-		plans = append(plans, auth.LoginPlanTypes(current)...)
-	}
+	plans := append(append([]string{}, prior...), bound...)
+	plans = append(plans, auth.LoginPlanTypes(candidate)...)
 	known := map[string]bool{}
 	for _, value := range plans {
 		if plan, valid := auth.ParsePlan(value); valid && plan != "unknown" {

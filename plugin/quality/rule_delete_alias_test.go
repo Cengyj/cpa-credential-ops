@@ -105,6 +105,45 @@ func TestConcurrentRuleDeleteKeysRecoverLostReplyAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestSecondDeleteArrivingAfterCleanupRequiresExactOriginalRevision(t *testing.T) {
+	en, base, rule := scopeFixture(t, scopedTarget("one", "a", "b"))
+	if _, err := en.acceptRuleDelete(t.Context(), "first-window", rule.ID, rule.Revision); err != nil {
+		t.Fatal(err)
+	}
+	awaitRuleDeletion(t, en, "first-window")
+	for i, key := range []string{"late", "late-after-restart"} {
+		if i > 0 {
+			en.mu.Lock()
+			err := en.load()
+			en.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := en.acceptRuleDelete(t.Context(), key, rule.ID, rule.Revision); err != nil {
+			t.Fatal(err)
+		}
+		awaitRuleDeletion(t, en, key)
+		if _, err := en.acceptRuleDelete(t.Context(), key, rule.ID, rule.Revision+1); err == nil {
+			t.Fatal("accepted altered retry")
+		}
+	}
+	for _, invalid := range []struct {
+		id       string
+		revision uint64
+	}{{rule.ID, rule.Revision + 1}, {"unknown", rule.Revision}} {
+		if _, err := en.acceptRuleDelete(t.Context(), "wrong-delete", invalid.id, invalid.revision); err == nil {
+			t.Fatal("accepted unrelated deletion")
+		}
+		if _, err := en.ruleCommandStatus("wrong-delete"); err == nil {
+			t.Fatal("rejected deletion was recorded")
+		}
+	}
+	if en.rules[rule.ID] != nil || base.executeCalls != 0 {
+		t.Fatal("late deletion changed business state")
+	}
+}
+
 func TestDeleteAliasCorruptionCannotBecomeCompleted(t *testing.T) {
 	for _, scenario := range []string{"missing_primary", "different_rule", "different_revision", "different_hash", "alias_chain", "completed_primary"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -234,7 +273,7 @@ awaitRead:
 	}
 	deadline.Stop()
 	tick.Stop()
-	err := en.cleanupRuleLocked(rule.ID)
+	err := en.cleanupRuleLocked(rule.ID, nil)
 	en.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)

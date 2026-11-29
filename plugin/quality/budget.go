@@ -10,14 +10,25 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-var errTokenBudgetExhausted = errors.New("token_budget_exhausted")
+// Token counts include upstream-reported values. Keep statistics representable
+// even when additional calls arrive after a counter reaches its maximum.
+func addTokens(total, tokens int64) int64 {
+	if total > math.MaxInt64-tokens {
+		return math.MaxInt64
+	}
+	return total + tokens
+}
 
-// reserve binds accounting to the UTC admission date, including calls that finish after midnight.
+// reserve records the requested output allowance before dispatch. Late usage
+// belongs to this UTC day even when the request finishes after midnight.
 func (en *Engine) reserve(maxTokens int) (string, error) {
 	en.mu.Lock()
 	defer en.mu.Unlock()
 	if err := en.mutableLocked(); err != nil {
 		return "", err
+	}
+	if maxTokens < 1 {
+		return "", fmt.Errorf("invalid_request: output allowance must be positive")
 	}
 	day := en.now().UTC().Format("2006-01-02")
 	next := en.budget
@@ -28,17 +39,15 @@ func (en *Engine) reserve(maxTokens int) (string, error) {
 			return "", fmt.Errorf("read daily budget: %w", err)
 		}
 	}
-	used := max(next.ReservedTokens, next.KnownTokens)
-	if maxTokens < 1 || used > en.cfg.DailyTokens || int64(maxTokens) > en.cfg.DailyTokens-used {
-		return "", errTokenBudgetExhausted
-	}
 	// Long rounds can reach the configured storage threshold after acceptance.
 	// Leave completed samples and final bookkeeping writable at that point.
 	if err := en.storageAdmission(); err != nil {
 		return "", err
 	}
-	next.Calls++
-	next.ReservedTokens += int64(maxTokens)
+	if next.Calls < math.MaxInt {
+		next.Calls++
+	}
+	next.ReservedTokens = addTokens(next.ReservedTokens, int64(maxTokens))
 	err := en.store.Write(func(tx *bolt.Tx) error {
 		// Preserve the legacy active record when the first rollover upgrades an existing store.
 		if en.budget.Day != "" && en.budget.Day != day {
@@ -77,13 +86,11 @@ func (en *Engine) account(day string, usage *Usage) error {
 		}
 	}
 	if usage == nil || usage.Total < 0 {
-		next.UnknownUsage++
-	} else {
-		if usage.Total > math.MaxInt64-next.KnownTokens {
-			next.KnownTokens = math.MaxInt64
-		} else {
-			next.KnownTokens += usage.Total
+		if next.UnknownUsage < math.MaxInt {
+			next.UnknownUsage++
 		}
+	} else {
+		next.KnownTokens = addTokens(next.KnownTokens, usage.Total)
 	}
 	err := en.store.Write(func(tx *bolt.Tx) error {
 		if err := put(tx, "meta", "budget:"+day, next); err != nil {

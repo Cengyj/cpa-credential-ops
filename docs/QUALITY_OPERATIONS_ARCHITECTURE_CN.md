@@ -26,7 +26,7 @@ flowchart TD
     API --> E["质量引擎 Engine"]
     E --> R["规则与对象范围"]
     R --> Q["有界队列与凭证互斥"]
-    Q --> X["执行、预算与判题"]
+    Q --> X["执行、用量与判题"]
     X --> P["答错策略与上游错误策略"]
     P --> M["快照核对与处置适配"]
     E <--> DB[("插件 quality.db")]
@@ -64,7 +64,7 @@ flowchart TD
 | `provider_disposition.go`、`provider_mutation.go` | 整组完整性、组归属、配置条件写入与确认 | `providerRoundVerdict`、`providerWriteSnapshots`、`setProviderDisabled` |
 | `upstream_error.go`、`catalog_action.go`、`error_policy_disabled.go` | 上游错误分类、目录缺项动作、当前状态同步与有效错误来源排除 | `managedUpstreamCondition`、`reconcileCurrentTargetsLocked`、`observeMissingEntriesLocked`、`errorPolicyDisabled` |
 | `transitions.go`、`snapshots.go` | 执行复查、取消、原子提交本地状态、快照 | `checkExecution`、`commitLocked` |
-| `store.go`、`budget.go` | bbolt、迁移、调用和 token 预算 | `Store`、`reserve`、`account` |
+| `store.go`、`budget.go` | bbolt、迁移、按日记录调用和 token 用量 | `Store`、`reserve`、`account` |
 | `queries.go`、`metrics.go`、`result_limit.go`、`removed_credentials.go` | 历史投影、统计、保留和清理、已移除凭证核对 | `queryRules`、`metrics`、`clearRuleHistory`、`checkFinishedRounds` |
 | `reconcile.go` | 历史独立暂停对账、保留与存储准入 | `Reconcile`；官方不具备独立暂停时不会执行该对账 |
 | `plugin/ui/app.js`、`view.js`、`client.js`、`index.html` | 编辑、范围选择、刷新、结果展示、浏览器管理请求 | `editRule`、`loadOperations`、`providerRouteReady` |
@@ -141,7 +141,7 @@ Codex 路由通过单条密钥的 `excluded-models` 通配项控制启停，恢�
 5. 动态读取目录，在范围与恢复判断前同步当前 CPA 启用状态。确认外部启用时结束旧普通阻断、取消旧任务、重置相关旧计数；按本次对象类型和范围展开。同一次到期扫描可共享目录读取；新对象在下一次匹配轮次加入，不追加到已冻结批次。
 6. 在一个 bbolt 事务中保存下一次定时时间、批次与各对象的新冻结计划，再进入有界队列。中断前已经受理的任务按原回执中断。新进程依据已提交的时间及回执识别已处理周期。补检受理时追加 `rule_timer_catchup` 审计。
 7. worker 一次性预留主体、判题和对照的全部凭证依赖。冲突任务继续排队，不占用 worker 等待凭证锁。
-8. 执行前及每份样本前复查规则版本、取消、身份和限制。先持久记录预算预留，再发送请求。
+8. 执行前及每份样本前复查规则版本、取消、身份和限制。逐次持久登记调用次数和请求的输出 token 上限，收到用量后记入原准入日。
 9. 解析完整性、质量判定与上游错误。完整轮次结束，或符合错误处置条件提前结束时，进入规则决策。
 10. 写入前再次检查当前规则、快照、证据与单条 Codex 路由的绑定。先持久保存操作意图，再调用 CPA，最后保存确认结果或待核对状态。
 
@@ -175,7 +175,7 @@ Codex 路由通过单条密钥的 `excluded-models` 通配项控制启停，恢�
 | worker、队列入口 | 2、32 |
 | 模型与样本 | 默认最多 8 个模型。每模型样本数默认为 1，手动与规则任务均可指定更多份。 |
 | 输出与响应限制 | 配置最大输出 4096 token、响应默认 262144 字节；单次请求实际输出限额见冻结参数 |
-| 每日预算 | 默认 1,000,000 token，按 UTC 日期记账。手动、立即执行、定时、补检与恢复复检使用同一套记账；主体、对照及独立判题的调用次数仅用于统计。 |
+| 每日调用与用量 | 0.34.8 起取消插件每日 token 额度。手动、立即执行、定时、补检和恢复复检按 UTC 准入日统计主体、对照及独立判题的调用次数、输出 token 上限累计值、已知用量和用量未知次数。 |
 | 历史与存储 | 通用保留 30 天、存储准入阈值 128 MiB；新规则另默认每对象保留 100 条结果 |
 
 答错仅检测与上游错误预选停用属于独立策略组合，不构成逻辑冲突。UI 与直接 API 的创建默认值不同，应明确展示来源，不因文档任务擅自改动。
@@ -270,7 +270,7 @@ A 答错停用后，B 的全部范围可检测；B 对新明确错误配置停�
 
 没有对来源不明的历史停止进行批量恢复。仅有“当前停止”或旧停用记录不足以证明没有后续人工停止，因此本轮保留这些规则的原配置，用户可按当前需求明确启用。
 
-队列持久化、提交回执、幂等键、规则版本、主体/对照/判题依赖互斥、预算、取消和执行复查继续有效。重启将旧未结束任务记为中断；未知写入进入隔离，不重发调用或管理写入。
+队列持久化、提交回执、幂等键、规则版本、主体/对照/判题依赖互斥、用量登记、取消和执行复查继续有效。重启将旧未结束任务记为中断；未知写入进入隔离，不重发调用或管理写入。
 
 ### 9.5 条目连续性的实现与公开接口限制
 

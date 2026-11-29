@@ -20,6 +20,16 @@ test('execution time and missing progress are never fabricated', async () => {
   assert.match(cancelled.stage, /可能仍在结束/);
 });
 
+test('cancelled samples count as ended and do not increase execution failures', async () => {
+  const { runExecutionFacts } = await import('../../plugin/ui/run-state.js');
+  const facts = runExecutionFacts({ status: 'cancelled', samples: [
+    { execution_status: 'completed' }, { execution_status: 'cancelled', error: 'context canceled' },
+  ] });
+  assert.equal(facts.completed, 2);
+  assert.deepEqual(facts.counts, { succeeded: 1, failed: 0, unknown: 0, cancelled: 1, pending: 0 });
+  assert.match(facts.summary, /1 项取得回答.*1 项取消/);
+});
+
 test('task deep links preserve opaque references and restrict original navigation', async () => {
   const { parseWorkspaceRoute, taskDetailHref } = await import('../../plugin/ui/tasks.js');
   assert.equal(parseWorkspaceRoute('#tasks/quality_run%3Aoriginal').ref, 'quality_run:original');

@@ -280,7 +280,7 @@ func TestQueuedRecoveryChecksErrorPolicyAgain(t *testing.T) {
 }
 
 func TestHistoricalSourceRecoveryRequiresLinkedEvidence(t *testing.T) {
-	for _, mode := range []string{"original", "sample", "catalog", "unknown", "other_rule", "attention", "interrupted", "changed_snapshot", "older_recheck", "missing_owner", "deleting_owner", "expired"} {
+	for _, mode := range []string{"original", "sample", "catalog", "recovery", "unknown", "other_rule", "attention", "interrupted", "changed_snapshot", "older_recheck", "missing_owner", "deleting_owner", "expired"} {
 		t.Run(mode, func(t *testing.T) {
 			f := managementTestFixture(t)
 			f.engine.rules["owner"] = &Rule{ID: "owner", Revision: 7}
@@ -318,13 +318,15 @@ func TestHistoricalSourceRecoveryRequiresLinkedEvidence(t *testing.T) {
 				f.engine.rules["owner"].DeletionCommandID = "deleting"
 			case "expired":
 				run.HandlingEvidenceExpired = true
-			case "changed_snapshot", "older_recheck":
+			case "recovery", "changed_snapshot", "older_recheck":
 				run.ID, run.ActionStatus = "historical-recheck", "credential_kept_disabled"
 				snapshot.Disabled = true
 				if mode == "changed_snapshot" {
 					snapshot.UpdatedAt = at.Add(time.Minute)
-				} else {
+				} else if mode == "older_recheck" {
 					run.CreatedAt = at.Add(-time.Second)
+				} else {
+					wantCondition = "unauthorized"
 				}
 			}
 			c := changes()
@@ -339,6 +341,12 @@ func TestHistoricalSourceRecoveryRequiresLinkedEvidence(t *testing.T) {
 			if got.UpstreamCondition != wantCondition || got.CatalogMissingModel != wantModel || got.ActionID != d.ActionID ||
 				len(f.patches)+f.deletes+f.probes+f.nativeCalls != 0 {
 				t.Fatal("migration misclassified a disposition or called CPA", got)
+			}
+			if wantCondition != "" || wantModel != "" {
+				if got.ErrorSource == nil || got.ErrorSource.RuleID != d.RuleID || got.ErrorSource.RunID != run.ID ||
+					!got.ErrorSource.CreatedAt.Equal(run.CreatedAt) || (answerOwner(got) == d.RuleID) != (mode == "recovery") {
+					t.Fatal("legacy migration lost the linked evidence or answer ownership", got)
+				}
 			}
 		})
 	}

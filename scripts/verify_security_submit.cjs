@@ -83,7 +83,10 @@ async function run() {
     for (const name of ['submit', 'logout', 'reauthorize']) assert(await get(name).isDisabled());
     await get('form').evaluate(el => el.requestSubmit()); await settle(); assert.equal(writes.length, 6);
     await get('cancel').click();
-    await open(); const malformed = await receive();
+    await open(); // A different authorized draft lets this case exercise malformed acceptance
+    // independently of the unresolved command slot for the previous draft.
+    await get('logout').check();
+    const malformed = await receive();
     await malformed.route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":' });
     await get('error').waitFor(); await dialog.locator('#account-security-cancel:enabled').waitFor();
     assert.match(await get('error').innerText(), /提交结果尚未确认/);

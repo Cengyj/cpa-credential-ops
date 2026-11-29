@@ -139,7 +139,7 @@ async function main() {
     await el('[name=rule-action][value=delete_credential]').check();
     await visible('#rule-handling-note','删除该条 Codex 路由');
     await el('[name=rule-action][value=disable_credential]').check();
-    await visible('#rule-handling-note','暂停该条 Codex 路由');
+    await visible('#rule-handling-note','停用该条 Codex 路由');
     await el('[name=rule-action][value=observe_only]').check();
     await visible('#rule-handling-note','仅记录检测结果');
     assert.doesNotMatch(await el('#rule-dialog').innerText(),/模型默认/);

@@ -97,6 +97,12 @@ func prepareQualityStore(tx *bolt.Tx) error {
 		if version != "1" {
 			return fmt.Errorf("unsupported plugin store schema")
 		}
+		// Schema 1 stores pause ownership in rules and its evidence in runs.
+		for _, name := range []string{"rules", "runs"} {
+			if tx.Bucket([]byte(name)) == nil {
+				return fmt.Errorf("incomplete legacy quality store: missing %s", name)
+			}
+		}
 	}
 	for _, name := range buckets {
 		if _, err := tx.CreateBucketIfNotExists([]byte(name)); err != nil {
@@ -149,8 +155,12 @@ func (s *Store) Get(bucket, key string, v any) error {
 	})
 }
 func (s *Store) All(bucket string, fn func([]byte) error) error {
+	return s.each(bucket, func(_, raw []byte) error { return fn(raw) })
+}
+
+func (s *Store) each(bucket string, fn func(key, raw []byte) error) error {
 	err := s.db.View(func(tx *bolt.Tx) error {
-		return tx.Bucket([]byte(bucket)).ForEach(func(k, v []byte) error { return fn(v) })
+		return tx.Bucket([]byte(bucket)).ForEach(fn)
 	})
 	if err != nil {
 		return fmt.Errorf("unavailable: read plugin state: %w", err)
@@ -160,8 +170,10 @@ func (s *Store) All(bucket string, fn func([]byte) error) error {
 
 // Prune only terminal history; actions and rule ownership are never expired.
 func (s *Store) Prune(before time.Time, keep map[string]bool, cutoffs map[string]time.Time) error {
-	_, err := s.prune(historyRetention{before: before, keepRuns: keep, cutoffs: cutoffs}, nil)
-	return err
+	return s.Write(func(tx *bolt.Tx) error {
+		_, err := pruneHistory(tx, historyRetention{before: before, keepRuns: keep, cutoffs: cutoffs}, nil)
+		return err
+	})
 }
 
 type historyRetention struct {
@@ -173,72 +185,66 @@ type historyRetention struct {
 
 // The engine holds its mutex for this transaction. Its committed runs carry
 // the same completion timestamps as the stored rows, including after reload.
-func (s *Store) prune(policy historyRetention, loaded map[string]*Run) ([]string, error) {
+func pruneHistory(tx *bolt.Tx, policy historyRetention, loaded map[string]*Run) ([]string, error) {
 	var deletedRuns []string
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		for _, bucket := range []string{"runs", "usage", "audit"} {
-			b := tx.Bucket([]byte(bucket))
-			c := b.Cursor()
-			var expired []string
-			for k, v := c.First(); k != nil; k, v = c.Next() {
-				if bucket == "runs" && policy.keepRuns[string(k)] {
+	for _, bucket := range []string{"runs", "usage", "audit"} {
+		b := tx.Bucket([]byte(bucket))
+		c := b.Cursor()
+		var expired []string
+		for k, v := c.First(); k != nil; k, v = c.Next() {
+			if bucket == "runs" && policy.keepRuns[string(k)] {
+				continue
+			}
+			cutoff := policy.before
+			if bucket == "runs" {
+				if custom, ok := policy.cutoffs[string(k)]; ok {
+					cutoff = custom
+				}
+			}
+			var ts time.Time
+			switch bucket {
+			case "runs":
+				r := loaded[string(k)]
+				if r == nil {
+					r = new(Run)
+					if err := decode(v, r); err != nil {
+						return nil, err
+					}
+				}
+				if r.CompletedAt != nil {
+					ts = *r.CompletedAt
+				}
+			case "usage":
+				var r UsageEvent
+				if e := json.Unmarshal(v, &r); e != nil {
+					return nil, e
+				}
+				ts = r.Time
+			case "audit":
+				var r Audit
+				if e := json.Unmarshal(v, &r); e != nil {
+					return nil, e
+				}
+				if policy.keepActions[r.ActionID] {
 					continue
 				}
-				cutoff := policy.before
-				if bucket == "runs" {
-					if custom, ok := policy.cutoffs[string(k)]; ok {
-						cutoff = custom
-					}
-				}
-				var ts time.Time
-				switch bucket {
-				case "runs":
-					r := loaded[string(k)]
-					if r == nil {
-						r = new(Run)
-						if err := decode(v, r); err != nil {
-							return err
-						}
-					}
-					if r.CompletedAt != nil {
-						ts = *r.CompletedAt
-					}
-				case "usage":
-					var r UsageEvent
-					if e := json.Unmarshal(v, &r); e != nil {
-						return e
-					}
-					ts = r.Time
-				case "audit":
-					var r Audit
-					if e := json.Unmarshal(v, &r); e != nil {
-						return e
-					}
-					if policy.keepActions[r.ActionID] {
-						continue
-					}
-					ts = r.Time
-					if custom, ok := policy.cutoffs[r.RunID]; ok {
-						cutoff = custom
-					}
-				}
-				if !ts.IsZero() && ts.Before(cutoff) {
-					expired = append(expired, string(k))
+				ts = r.Time
+				if custom, ok := policy.cutoffs[r.RunID]; ok {
+					cutoff = custom
 				}
 			}
-			for _, key := range expired {
-				if err := deleteQualityTaskRow(tx, bucket, key); err != nil {
-					return err
-				}
-			}
-			if bucket == "runs" {
-				deletedRuns = expired
+			if !ts.IsZero() && ts.Before(cutoff) {
+				expired = append(expired, string(k))
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		for _, key := range expired {
+			if err := deleteQualityTaskRow(tx, bucket, key); err != nil {
+				return nil, err
+			}
+		}
+		if bucket == "runs" {
+			deletedRuns = expired
+		}
 	}
 	return deletedRuns, nil
 }
