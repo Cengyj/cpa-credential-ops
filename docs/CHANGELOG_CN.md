@@ -1,5 +1,11 @@
 # 版本变更
 
+## 0.35.1 / UI 15.2.0 / Runtime 2.3.0
+
+- 「鹈鹕骑自行车（HTML）」第 2 版要求模型用 CSS 或 SVG 动画表现车轮转动和双脚踩踏。回答卡片和放大窗口保留作品的样式、动画目标与运动路径，可独立重播。历史回看使用保存的原文。脚本和外部网络继续受隔离限制，超过 1 MiB 的原文仍可查看和复制。[绘图题与预览](SUB2API_QUESTION_TEST_CN.md)
+- 账号列表区分未连接、读取中、已连接但没有账号等状态。连接按钮在加载和切换工作区时保持位置，空列表提供使用 CPA 现有凭证测试的入口。
+- 在 CPA 管理页调整窗口大小时，新建和编辑质量规则的表单内容可单独滚动，「取消」和「保存规则」保持可见。
+
 ## 0.35.0 / UI 15.0.0 / Runtime 2.3.0
 
 2026-11-29 已发布[完整 Linux amd64 标准安装包](https://github.com/Cengyj/cpa-credential-ops/releases/tag/v0.35.0)，商店 ID 为 `credential-ops`。源码提交 `d274d1d` 的[GitHub 编译、官方安装器及加载/重启验证](https://github.com/Cengyj/cpa-credential-ops/actions/runs/46248210317)全部通过。

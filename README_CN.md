@@ -2,7 +2,7 @@
 
 Credential Ops 是官方 CLIProxyAPI 的独立原生插件，通过公开 SDK 提供账号登录、凭证管理、智商测试与定时质量运维。[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) · [English](README.md) · [版本下载](https://github.com/Cengyj/cpa-credential-ops/releases)
 
-当前源码：**插件 0.35.0 / UI 15.2.0 / Go＋Sobek 2.3.0**。
+当前版本为 **插件 0.35.1 / UI 15.2.0 / Go＋Sobek 2.3.0**。
 
 ## 统一命名
 
@@ -18,7 +18,7 @@ Credential Ops 是官方 CLIProxyAPI 的独立原生插件，通过公开 SDK �
 https://raw.githubusercontent.com/Cengyj/cpa-credential-ops/main/registry.json
 ```
 
-手动安装时，从[版本页面](https://github.com/Cengyj/cpa-credential-ops/releases)下载 `credential-ops_0.35.0_linux_amd64.zip` 和 `checksums.txt`。校验后停止 CPA，将 ZIP 中唯一的 `credential-ops.so` 放入 `plugins.dir`，启用 `plugins.configs.credential-ops`，设置独立可写的绝对 `data_dir`，再启动 CPA。无需额外安装 Node、浏览器或登录 helper。[完整安装说明](docs/INSTALL_CN.md)
+手动安装时，从[版本页面](https://github.com/Cengyj/cpa-credential-ops/releases)下载 `credential-ops_0.35.1_linux_amd64.zip` 和 `checksums.txt`。校验后停止 CPA，将 ZIP 中唯一的 `credential-ops.so` 放入 `plugins.dir`，启用 `plugins.configs.credential-ops`，设置独立可写的绝对 `data_dir`，再启动 CPA。无需额外安装 Node、浏览器或登录 helper。[完整安装说明](docs/INSTALL_CN.md)
 
 0.35.0 启用新插件 ID，**不注册旧 `model-quality` 别名，也不读取旧浏览器键**。旧实例首次切换应停服备份完整私有目录，将旧库移出所有插件扫描目录，再配置新 ID；不自动删除、合并或迁移旧数据。已有独立质量暂停归属及不确定操作回执仍保留限制。[命名规范与首次切换](docs/NAMING_CN.md)
 
@@ -27,7 +27,7 @@ https://raw.githubusercontent.com/Cengyj/cpa-credential-ops/main/registry.json
 ## 功能
 
 - 账号管理：密码与 TOTP 登录、凭证转换、显式重置 2FA 和退出设备操作。
-- 智商测试：冻结题目、多样本、原始回答、历史、导出及隔离作品预览。
+- 智商测试支持冻结题目、多样本、原始回答、历史及导出。回答卡片和放大窗口可重播 HTML 或 SVG 原文中的 CSS 与 SVG 动画。[绘图题与作品预览](docs/SUB2API_QUESTION_TEST_CN.md)
 - 质量运维：OAuth 凭证与 Codex API Key 路由范围、可选定时、独立答错和上游错误策略。
 - 后台记录：任务历史、幂等回执、并发限制和未知写入不重放。
 - 用量统计：按 UTC 日累计调用与 token，不设置插件每日额度；请求输出上限和上游账号配额各自生效。
