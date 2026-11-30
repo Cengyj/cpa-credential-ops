@@ -6,7 +6,7 @@ Credential Ops is a native plugin for the official CLIProxyAPI server. It provid
 
 ## Current version and naming
 
-The CPA store release is Credential Ops **0.35.2**, with UI **15.2.1** and the embedded Go/Sobek login runtime **2.3.0**. The display name is **Credential Ops** and the native plugin ID is **credential-ops**. Library names, configuration, management/resource paths, browser storage, and package names use this identity. Go modules use the actual repository path.
+The CPA store release is Credential Ops **0.35.3**, with UI **15.2.2** and the embedded Go/Sobek login runtime **2.3.0**. The display name is **Credential Ops** and the native plugin ID is **credential-ops**. Library names, configuration, management/resource paths, browser storage, and package names use this identity. Go modules use the actual repository path.
 
 Release packages target **Linux amd64 (x86_64), glibc 2.34+**. The full package includes the account manager and embedded login runtime. GitHub builds test against unchanged official CPA **8.0.76** source. The separately recorded local CPA 8.1.4 fork is a different acceptance baseline.
 
@@ -14,7 +14,7 @@ Release packages target **Linux amd64 (x86_64), glibc 2.34+**. The full package 
 
 Enable CPA's plugin system, add `https://raw.githubusercontent.com/Cengyj/cpa-credential-ops/main/registry.json` to **Third-party plugin sources**, save, and refresh the plugin store. Select **Credential Ops** and install the release matching your platform. Restart CPA if prompted.
 
-For a manual install, download `credential-ops_0.35.2_linux_amd64.zip` and `checksums.txt` from the release, verify the checksum, and extract `credential-ops.so` into the configured `plugins.dir` while CPA is stopped. Enable `plugins.configs.credential-ops`, set an absolute writable `data_dir`, and start CPA. The ZIP contains one native library; no separate Node or browser runtime is required. [Installation instructions](docs/INSTALL_CN.md)
+For a manual install, download `credential-ops_0.35.3_linux_amd64.zip` and `checksums.txt` from the release, verify the checksum, and extract `credential-ops.so` into the configured `plugins.dir` while CPA is stopped. Enable `plugins.configs.credential-ops`, set an absolute writable `data_dir`, and start CPA. The ZIP contains one native library; no separate Node or browser runtime is required. [Installation instructions](docs/INSTALL_CN.md)
 
 Version 0.35.0 introduced the current plugin ID. It does not register the former `model-quality` ID or read its browser keys. Installations using the former ID require an explicit cutover: back up the full private data directory, move the old library outside every plugin scan directory, and configure the new ID. Existing data is never deleted or implicitly merged. Historical pause ownership and uncertain-operation records remain protected. [Naming and cutover](docs/NAMING_CN.md)
 
