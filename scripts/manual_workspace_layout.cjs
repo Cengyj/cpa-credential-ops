@@ -13,12 +13,17 @@ module.exports = async function checkManualWorkspace(workspace) {
     });
     const samples = [...node.querySelectorAll('.question-test-results .sample')].filter(visible).map(sample => ({...rect(sample),footer:sample.querySelector('.sample-footer') ? rect(sample.querySelector('.sample-footer')) : null}));
     const emptyTitle = visibleRect(node.querySelector('#run-empty h3'));
-    return {panels,samples,emptyTitle,viewport:innerWidth,documentWidth:document.documentElement.scrollWidth};
+    const workspace = rect(node);
+    const availableHeight = innerHeight - workspace.top - scrollY;
+    return {panels,samples,emptyTitle,workspace,availableHeight,viewport:innerWidth,documentWidth:document.documentElement.scrollWidth};
   });
   assert(geometry.documentWidth <= geometry.viewport + 1, 'Manual workspace must fit horizontally');
   assert(geometry.panels.length >= 1);
   if (geometry.panels.length === 2) {
     const [setup,answers] = geometry.panels;
+    if (geometry.availableHeight >= 768) {
+      assert(geometry.workspace.height >= Math.min(840, geometry.availableHeight - 24), 'Tall desktop viewports should expand the whole testing workspace');
+    }
     assert(Math.abs(setup.top-answers.top)<1, 'Manual panels must start together');
     assert(Math.abs(setup.header.bottom-answers.header.bottom)<1, 'Manual heading dividers must align');
     assert(Math.abs(setup.bottom-answers.bottom)<1, 'Both panels must share a bottom edge in the desktop workspace');
@@ -28,6 +33,9 @@ module.exports = async function checkManualWorkspace(workspace) {
       const readingCenter = (answers.content.top + answers.content.bottom) / 2;
       assert(Math.abs(promptCenter-readingCenter)<55, 'The empty answer prompt must stay near the center of the reading area');
     }
+  }
+  if (geometry.availableHeight >= 320) {
+    assert(geometry.workspace.height <= geometry.availableHeight - 8, 'The workspace and its action bars must fit the available viewport');
   }
   for (const panel of geometry.panels) {
     assert(panel.content.height >= 160, 'Each manual panel needs useful reading space');

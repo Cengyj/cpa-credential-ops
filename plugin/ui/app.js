@@ -1,5 +1,5 @@
 import { CommandReceipts, commandFinished, commandSlot, commandStatus, creationSlot, notAccepted, receiptLine, unknownReceipt } from './commands.js';
-import { patchView, hydrateInlinePreviews } from './markup.js';
+import { patchView, hydrateInlinePreviews, applyPreviewDimensions } from './markup.js';
 import { BrowserAuthorization, WorkspaceAdmission, readDirectory } from './workspace.js';
 import { ManagementClient, isDiscarded } from './client.js';
 import { createTaskCenter, parseWorkspaceRoute } from './tasks.js';
@@ -808,9 +808,9 @@ function scheduleWorkspaceLayout() {
     const workspace = document.querySelector(manual ? '.manual-workbench' : '.quality-workspace');
     // Measure the document offset so scrolling never changes the panel height.
     const top = workspace.getBoundingClientRect().top + window.scrollY;
-    const compactManual = manual && window.innerWidth < 960;
-    const minimum = manual ? (compactManual ? 380 : 520) : 460;
-    const bottomSpace = compactManual ? 16 : manual ? 32 : 24;
+    // Leave room for both action bars and a scrollable form or answer on short screens.
+    const minimum = manual ? 288 : 460;
+    const bottomSpace = manual ? 16 : 24;
     workspace.style.setProperty(manual ? '--manual-panel-height' : '--quality-panel-height', `${Math.max(minimum, Math.floor(window.innerHeight - top - bottomSpace))}px`);
   });
 }
@@ -3377,6 +3377,7 @@ async function dispatchClick(event) {
     if (preview) {
       const features = {};
       const documentHTML = safePreview(sample.output || '', features);
+      applyPreviewDimensions($('safe-preview'), features);
       $('preview-replay').hidden = !features.animated;
       $('preview-note').textContent = features.hasScript
         ? '作品含 JavaScript。预览可播放 CSS 和 SVG 动画，依赖脚本的部分请查看原文。'

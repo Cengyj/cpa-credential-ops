@@ -189,6 +189,8 @@ dialog .button-row.end { margin-top: 22px; padding-top: 18px; border-top: 1px so
 #quality-detail[open] { display: flex; flex-direction: column; }
 #quality-detail > .dialog-heading, .quality-detail-footer { flex: none; margin: 0; padding: 10px 24px; background: var(--record-surface); }
 #quality-detail > .dialog-heading { border-bottom: 1px solid var(--border); }
+/* Keep the close control beside the title, clear of CPA's overlaid toolbar. */
+html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) #quality-detail > .dialog-heading { justify-content: flex-start; }
 #quality-detail-title { margin: 0; font-size: 15px; font-weight: 600; }
 .quality-detail-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 20px 24px; }
 #quality-detail-message:not(:empty) { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
@@ -255,6 +257,10 @@ dialog .button-row.end { margin-top: 22px; padding-top: 18px; border-top: 1px so
   #quality-detail::backdrop { background: rgb(0 0 0 / 22%); backdrop-filter: none; }
   .quality-detail-scroll { flex: 1 1 auto; }
 }
+@media (max-width: 768px) {
+  /* The mobile shell overlays controls in both upper corners. */
+  html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) #quality-detail > .dialog-heading { padding-block-start: 72px; }
+}
 @media (max-width: 520px) {
   #quality-detail { max-height: calc(100dvh - 20px); }
   #quality-detail > .dialog-heading, .quality-detail-scroll, .quality-detail-footer { padding-inline: 14px; }
@@ -312,7 +318,11 @@ dialog .button-row.end { margin-top: 22px; padding-top: 18px; border-top: 1px so
 .answer-reader-dialog details > summary { padding-block: 11px; font-size: 12px; }
 #preview-dialog.answer-reader-dialog { width: min(1000px,calc(100% - 24px)); }
 #preview-dialog.answer-reader-dialog > p { order: 1; margin: 0; padding: 8px var(--reader-inset); font-size: 11px; }
-#preview-dialog #safe-preview { border: 0; border-radius: 0; flex: 1 1 0; min-height: 0; height: 0; }
+#preview-dialog .preview-viewport { flex: 1; min-height: 0; container-type: size; background: var(--bg); }
+#preview-dialog #safe-preview {
+  height: 100%; margin-inline: auto; border: 0; border-radius: 0;
+  max-width: max(180px, calc((100cqh - var(--preview-room)) * var(--preview-ratio)));
+}
 @media (max-width: 600px) {
   .answer-reader-dialog { padding-bottom: 16px; }
   .answer-reader-dialog #evidence-content { padding-bottom: 0; }
@@ -356,11 +366,12 @@ dialog .button-row.end { margin-top: 22px; padding-top: 18px; border-top: 1px so
 
 
 /* The setup and reading panes share a frame on desktop and a single active view on mobile. */
+.workspace:has(#page-manual:not(.hidden)) { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 .manual-workbench {
   --answer-inset: clamp(16px, 2.5vw, 28px);
   --setup-inset: clamp(16px, 1.7vw, 24px);
   display: grid; grid-template-columns: minmax(0,1fr); min-width: 0;
-  height: var(--manual-panel-height, max(520px, calc(100dvh - 200px)));
+  height: var(--manual-panel-height, max(288px, calc(100dvh - 200px)));
 }
 .manual-pane-switch { display: none; }
 #manual-setup {
@@ -509,13 +520,28 @@ dialog .button-row.end { margin-top: 22px; padding-top: 18px; border-top: 1px so
 #manual-results .answer-status:is([data-verdict="incorrect"],[data-verdict="failed"]) { color: var(--answer-missed); }
 #manual-results .answer-slot-state { font-size: 12px; color: var(--muted); }
 #manual-results .answer-body { min-width: 0; padding: 12px 0 18px; }
-#manual-results .answer-preview { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; min-height: 240px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+#manual-results .answer-preview-stage {
+  --preview-ratio: 1.333333;
+  --preview-room: 0px;
+  --preview-scale: .8;
+  --preview-inset: calc(var(--preview-room) * var(--preview-scale));
+  /* Leave space in the workbench for the question, answer heading and action bars. */
+  --preview-height: clamp(240px, calc(var(--manual-panel-height, 80dvh) - 22rem), 510px);
+  position: relative; width: min(100%, calc((var(--preview-height) - var(--preview-inset)) * var(--preview-ratio)));
+  margin-inline: auto; padding-bottom: var(--preview-inset); overflow: clip;
+  border: 1px solid var(--border); border-radius: 8px; background: #fff;
+}
+#manual-results .answer-preview-stage::before { content: ''; display: block; aspect-ratio: var(--preview-ratio); }
+#manual-results .answer-preview-stage:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Scale the whole document together, including its authored text and padding. */
+#manual-results .answer-preview {
+  position: absolute; inset: 0 auto auto 0; display: block; border: 0;
+  width: calc(100% / var(--preview-scale)); height: calc(100% / var(--preview-scale));
+  transform: scale(var(--preview-scale)); transform-origin: top left;
+}
 #manual-results .answer-source { margin-top: 8px; border: 0; }
 #manual-results .answer-source > summary { width: fit-content; min-height: 36px; padding: 8px 0; color: var(--muted); font-size: 12px; }
 #manual-results .answer-source[open] > summary { color: var(--ink); }
-@media (max-height: 600px) {
-  #manual-results .answer-preview { min-height: 200px; max-height: 75dvh; }
-}
 #manual-results .answer-body .answer-text {
   min-height: 0; max-height: min(25rem,48vh); padding: 0; color: var(--ink);
   scrollbar-gutter: auto; border-radius: 3px;
@@ -1107,7 +1133,7 @@ body:has(#rule-dialog[open]) { overflow: hidden; }
 @media (min-width: 960px) {
   #page-manual:not([data-reading-expanded="true"]) .manual-workbench {
     grid-template-columns: clamp(312px, 32%, 440px) minmax(0,1fr);
-    height: min(720px, var(--manual-panel-height, max(520px, calc(100dvh - 200px))));
+    max-height: 900px;
     border: 1px solid var(--border); border-radius: var(--radius-card); overflow: hidden;
   }
   #page-manual:not([data-reading-expanded="true"]) .manual-workbench > .card { border: 0; border-radius: 0; box-shadow: none; }
@@ -1895,7 +1921,7 @@ html:has(#account-security-dialog[open]) { overflow: hidden; }
 }
 /* Use the same form and result nodes at both widths so switching never loses a draft. */
 @media (max-width: 959px) {
-  .manual-workbench { height: var(--manual-panel-height, max(380px, calc(100dvh - 290px))); }
+  .manual-workbench { height: var(--manual-panel-height, max(288px, calc(100dvh - 290px))); }
   .manual-pane-switch { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 2px; max-width: 420px; margin-bottom: 14px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
   .manual-pane-switch button { min-width: 0; min-height: 44px; padding: 6px 4px; border-radius: 5px; color: var(--muted); }
   .manual-pane-switch button[aria-pressed="true"] { color: var(--ink); background: var(--bg); border-color: var(--control-border); }
@@ -2374,7 +2400,12 @@ html:has(.account-workspace-dialog[open]) { overflow: hidden; }
 #manual-results #history-return, #manual-results #run-frozen {
   color: var(--muted); font-size: 12px; font-weight: 450;
 }
-#manual-results #history-return { margin: -4px 0 10px -5px; }
+#manual-results #history-return { grid-column: 1 / -1; justify-self: start; margin: -4px 0 0 -5px; }
+@container answers (min-width: 540px) {
+  .run-overview:has(> #history-return:not([hidden])) { grid-template-columns: minmax(0,1fr) auto auto; }
+  #manual-results #history-return { grid-column: 2; grid-row: 1; margin: -1px 0 0; }
+  #history-return:not([hidden]) ~ #run-meta { grid-column: 1; grid-row: 1; }
+}
 #manual-results #run-frozen { gap: 5px; min-height: 32px; margin-block-start: -1px; }
 #manual-results #run-frozen-data {
   padding: 16px 18px;
@@ -2454,6 +2485,7 @@ html:has(.account-workspace-dialog[open]) { overflow: hidden; }
     .run-overview .answer-question { grid-column: 1; }
     .run-overview #run-meta > :not(.answer-question) { grid-column: 1/-1; }
     .run-overview:has(.answer-question) #run-frozen { grid-column: 2; grid-row: 1; }
+    .run-overview:has(.answer-question) #history-return:not([hidden]) ~ :is(#run-meta,#run-frozen) { grid-row: 2; }
     .run-overview:has(.answer-question) #run-frozen-data { margin-inline: -4px; }
   }
 }
@@ -2473,6 +2505,13 @@ html:has(.account-workspace-dialog[open]) { overflow: hidden; }
 .run-execution-summary strong { font-weight: 550; }
 .run-execution-summary[data-tone="warn"] strong { color: var(--warn); }
 .run-execution-summary > span { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (min-width: 960px) and (max-height: 700px) {
+  #manual-results:has(.answer-preview-stage) { padding-block-start: 10px; }
+  #manual-results:has(.answer-preview-stage) .run-overview { margin-bottom: 8px; }
+  #manual-results:has(.answer-preview-stage) .run-execution-summary { margin-top: 4px; }
+  #manual-results .answer-body:has(> .answer-preview-stage) { padding-block-start: 6px; }
+  #manual-results .answer-preview-stage { --preview-scale: .6; --preview-height: clamp(196px, calc(var(--manual-panel-height, 80dvh) - 18rem), 320px); }
+}
 .run-stage-note { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .run-config-dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; }
 .run-config-dialog[open] { display: flex; flex-direction: column; }

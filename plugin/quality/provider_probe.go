@@ -99,11 +99,11 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		s.Error = "未能核实所选 Codex 供应商路由。"
 		return
 	}
-	expected := r.snapshot()
+	expected := r.probeSnapshot()
 	if e.IdentityVersion != "" && e.IdentityVersion != expected.providerIdentityVersion() ||
 		e.ManagedProbe != nil && !sameSnapshot(expected, *e.ManagedProbe) || e.ManagedProbe == nil && expected.Disabled {
 		s.ExecutionStatus = "skipped"
-		s.Error = "供应商路由或配置快照已变化。"
+		s.Error = "所选供应商路由的身份或启停状态已变化。"
 		return
 	}
 	wire := r.probeModel(e.Model)
@@ -156,10 +156,15 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		s.Error = "未收到完整且在大小限额内的供应商响应。"
 		return
 	}
-	after, err := pinRoute(ctx, e.AuthID, expected.AuthIndex)
-	if err != nil || !sameSnapshot(after.snapshot(), expected) || after.etag != r.etag || after.probeModel(e.Model) != wire {
-		s.Evidence.ConditionsChanged = true
-		s.Error = "定向探测期间 CPA 配置或身份已变化。"
+	// The response belongs to the wire model actually requested. Recheck the
+	// selected route and its runtime state using the current CPA directory.
+	if err := h.confirmProviderProbeState(ctx, expected); err != nil {
+		if errors.Is(err, errProviderProbeStateChanged) {
+			s.Evidence.ConditionsChanged = true
+			s.Error = "定向探测期间所选路由的身份或启停状态已变化。"
+		} else {
+			s.Error = "定向探测后未能重新核实所选路由的身份和启停状态。"
+		}
 		return
 	}
 	s.Evidence.AuthID = e.AuthID

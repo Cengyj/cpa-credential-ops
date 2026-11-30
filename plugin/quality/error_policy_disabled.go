@@ -196,7 +196,7 @@ func (en *Engine) currentManualAccount(ctx context.Context, c RunConfig, targets
 			if snapshot.Disabled {
 				return "", errors.New("blocked: CPA current provider is disabled")
 			}
-			return snapshot.Fingerprint, nil
+			return snapshot.providerIdentityVersion(), nil
 		}
 		if h, ok := en.host.(interface {
 			verifyEnabledManualFile(context.Context, Target, *CredentialDisposition) (string, error)

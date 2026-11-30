@@ -135,12 +135,13 @@ func TestCodexDefaultModelsUseOnlyTheRegisteredNames(t *testing.T) {
 		}
 	}
 	group["models"] = []any{providerObject{"name": "replacement", "alias": "fixture-model"}}
-	if sample := f.host.Execute(ctx, execution); sample.ExecutionStatus != "skipped" || f.calls != 1 {
-		t.Fatal("a configuration edit between admission and execution used the old selection")
+	if sample := f.host.Execute(ctx, execution); sample.ExecutionStatus != "completed" || sample.ResponseModel != "replacement" ||
+		f.lastRequest["model"] != "replacement" || f.lastKey != "single-key-one" || f.calls != 2 {
+		t.Fatal("the same registered route did not use its current unique model mapping", sample.Error)
 	}
 	group["models"] = []any{providerObject{"name": "configured-wire", "alias": "different"}}
 	execution.IdentityVersion = ""
-	if sample := f.host.Execute(ctx, execution); sample.ExecutionStatus != "skipped" || f.calls != 1 {
+	if sample := f.host.Execute(ctx, execution); sample.ExecutionStatus != "skipped" || f.calls != 2 {
 		t.Fatal("explicit mappings were supplemented from default catalog names")
 	}
 	delete(group, "models")
@@ -150,7 +151,7 @@ func TestCodexDefaultModelsUseOnlyTheRegisteredNames(t *testing.T) {
 		t.Fatal("missing disabled route snapshot", err)
 	}
 	execution.ManagedProbe = &snapshot
-	if sample := f.host.Execute(ctx, execution); sample.ExecutionStatus != "skipped" || f.calls != 1 || f.writes != 0 {
+	if sample := f.host.Execute(ctx, execution); sample.ExecutionStatus != "skipped" || f.calls != 2 || f.writes != 0 {
 		t.Fatal("a disabled default-model route guessed an unregistered upstream mapping")
 	}
 }

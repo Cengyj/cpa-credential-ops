@@ -219,9 +219,9 @@ Codex 路由通过单条密钥的 `excluded-models` 通配项控制启停，恢�
 | C09 | 保留已确认且非空目录缺项整对象处理，不测其余模型，也不绕过目录调用缺失模型 | `firstMissingModel`、`queueCatalogRun`、`catalog_action.go` |
 | C10 | 保存验证只为答错自动处置要求标准答案；错误策略支持可探测的自定义、视觉及人工评审题 | `validateManagedRule`、`executeManaged`、`probeRequest`；`TestErrorOnlyQuestionsExecuteWithoutStandardAnswers`、`TestAnswerHandlingStillRequiresSupportedAutomaticJudgment` |
 | C11 | B 的全部范围检测取得新错误时保存 `ErrorSource`，保留 A 的 `AnswerOwnerRuleID`，已停用不重复写 CPA，全部规则退出恢复 | `credential_entry_lifecycle_test.go`、`TestCrossRuleProviderErrorExcludesWholeGroupWithoutTakingRecoveryOwnership` |
-| C12 | 长期条目比较与本轮完整快照比较分开；同定位条目的跨轮内容变化不清除答错归属 | `sameCredentialEntry`、`projectOwnedTarget`、`sameSnapshot`；`TestAnswerOwnershipUsesCurrentEntryContentEachRound`、`TestOwnedRecoveryRejectsMutationInsideRoundButKeepsOwnership` |
+| C12 | 跨轮通过条目定位确认答错归属。供应商定向探测核对路由身份与启停状态，配置写入还核对目标内容 | `sameCredentialEntry`、`projectOwnedTarget`、`sameSnapshot`、`sameRetainedSnapshot`、`TestQueuedProviderRuleUsesRouteStateForAnswersAndCurrentConfigForWrites` |
 | C13 | 已核实 AuthID/auth_index 并非所有供应商编辑都稳定；没有猜测映射。当前实现保护无法关联的旧记录，不能承诺所有密钥轮换均自动延续恢复权 | 见 9.5；CPA `Auth.EnsureIndex`、`StableIDGenerator.Next` 与插件 `provider_directory.go` |
-| C14 | 手动测试冻结当前账号/供应商快照，已启用后不要求旧账号摘要、邮箱或旧内容匹配；执行中内容变化仍阻止旧任务 | `currentManualAccountLocked`、`verifyEnabledManualFile`、`verifyManualSubjectLocked`；`TestManualReenabledEntryUsesCurrentAccount` |
+| C14 | 手动测试使用提交时核实的账号或供应商。重新启用后使用当前账号快照。供应商排队或执行期间，路由身份或启停状态变化会阻止旧任务采用结果 | `currentManualAccount`、`verifyEnabledManualFile`、`verifyManualSubjectLocked`、`TestManualReenabledEntryUsesCurrentAccount` |
 
 ## 9. 当前状态、权限与证据边界
 
@@ -283,7 +283,8 @@ A 答错停用后，B 的全部范围可检测；B 对新明确错误配置停�
 | 供应商 auth_index | `sdk/cliproxy/auth/types.go` 的 `Auth.EnsureIndex` 可按提供方、URL、密钥及池设置派生；部分配置由管理端提供索引 | 所有配置编辑和删除重建都有永不变化的索引 |
 | `ProviderGroupID` | 插件按类型、组名、base URL 派生，供当前组归属与授权核实 | 仅凭组名、地址、列表位置就可证明成员连续 |
 | `sameCredentialEntry` | 比较 AuthID、auth_index、Name、Provider、ProviderMechanism、ProviderGroupID | 无操作事件时重建未观察到的条目生命周期 |
-| `Fingerprint`、`UpdatedAt`、`FileModifiedAt`、成员集合、ETag | 本轮内容、状态与并发条件检查；历史快照供追溯 | 时间/摘要变化必定发生过人工启用 |
+| 文件 `Fingerprint`、`UpdatedAt`、`FileModifiedAt` | 保存文件内容摘要与时间，供历史快照追溯 | 时间或摘要变化必定发生过人工启用 |
+| 供应商目标配置指纹、成员集合、ETag | 定向探测核对路由身份和启停。写前核对目标配置指纹与成员，并使用最近读取的强 ETag 保护条件写入 | 全局 ETag 变化必定来自本次探测的路由 |
 
 文件条目定位相同且可核实时，token、账号内容与轮次间时间变化不影响答错恢复归属。每轮从当前快照重新检测，在本轮写前核对全部内容。供应商定位保持不变的配置更新同样使用新轮次快照；组恢复还要求原授权模型计划和完整当前成员。
 

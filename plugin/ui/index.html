@@ -107,8 +107,8 @@
       </div>
       <div id="run-feedback" class="notice hidden" role="status" aria-live="polite"></div>
       <div id="run-content" class="hidden">
-        <button id="history-return" class="text-button small" type="button" aria-controls="manual-history" hidden><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4.5-5.5 5.5L8 15.5M3 10h13.5"/></svg>返回测试记录</button>
         <div class="run-overview">
+          <button id="history-return" class="text-button small" type="button" aria-controls="manual-history" hidden><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4.5-5.5 5.5L8 15.5M3 10h13.5"/></svg>返回测试记录</button>
           <div id="run-meta" class="run-meta" role="status" aria-live="polite"></div>
           <button id="run-frozen" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="run-config-dialog">本次配置 · 只读<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
@@ -645,13 +645,15 @@
         <div class="button-row"><button id="preview-replay" type="button" class="text-button small" hidden>重播动画</button><button class="icon-button" data-close="preview-dialog" aria-label="关闭">关闭</button></div>
       </div>
       <p id="preview-note">作品在隔离窗口中显示，可滚动查看。</p>
-      <iframe
-        id="safe-preview"
-        tabindex="0"
-        title="模型生成内容的隔离预览"
-        sandbox=""
-        referrerpolicy="no-referrer"
-      ></iframe>
+      <div class="preview-viewport">
+        <iframe
+          id="safe-preview"
+          tabindex="0"
+          title="模型生成内容的隔离预览"
+          sandbox=""
+          referrerpolicy="no-referrer"
+        ></iframe>
+      </div>
     </dialog>
-<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.1"}</script>
+<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.2"}</script>
 </body></html>

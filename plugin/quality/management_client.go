@@ -366,9 +366,11 @@ func sameSnapshot(a, b CredentialSnapshot) bool {
 	if a.ProviderMechanism == "" && b.ProviderMechanism == "" {
 		return sameFileEntry(a, b) && a.Disabled == b.Disabled
 	}
-	return sameRetainedSnapshot(a, b)
+	return a.ProviderMechanism != "" && a.ProviderGroupID != "" && len(a.ProviderMembers) > 0 &&
+		sameCredentialEntry(a, b) && slices.Equal(a.ProviderMembers, b.ProviderMembers) && a.Disabled == b.Disabled
 }
 
+// Dispositions and conditional provider writes also bind the original configuration content.
 func sameRetainedSnapshot(a, b CredentialSnapshot) bool {
 	if a.ProviderMechanism != "" || b.ProviderMechanism != "" {
 		return sameCredential(a, b) && a.Disabled == b.Disabled && a.ProviderMechanism == b.ProviderMechanism &&

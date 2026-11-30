@@ -90,7 +90,7 @@ func configuredTarget(entry pluginapi.HostAuthModels, route providerRoute) Targe
 		}
 	}
 	t.ProviderFamily = route.family
-	t.IdentityVersion = route.snapshot().providerIdentityVersion()
+	t.IdentityVersion = route.probeSnapshot().providerIdentityVersion()
 	if route.configModelsKnown {
 		t.providerProbeModels = make(map[string]bool)
 		for _, model := range route.models() {

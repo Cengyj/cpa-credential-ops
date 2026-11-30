@@ -139,7 +139,7 @@ func (en *Engine) providerWriteSnapshotMatches(ctx context.Context, h managedHos
 	snapshot, err := decisionReadLocked(en, ctx, run, r, func() (CredentialSnapshot, error) {
 		return h.CredentialSnapshot(ctx, current.AuthID, current.AuthIndex)
 	})
-	if err != nil || snapshot.Disabled != current.ManualDisabled || !sameSnapshot(snapshot, expected) {
+	if err != nil || snapshot.Disabled != current.ManualDisabled || !sameRetainedSnapshot(snapshot, expected) {
 		return false
 	}
 	if d := en.managed[snapshot.AuthID]; activeDisposition(d) {

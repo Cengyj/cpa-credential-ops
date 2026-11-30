@@ -30,6 +30,22 @@ const wheelSVG = `<svg viewBox="0 0 120 80" xmlns="http://www.w3.org/2000/svg">
 <animateTransform href="#wheel" attributeName="transform" type="rotate"
   from="0 60 40" to="360 60 40" dur="2s" repeatCount="indefinite"/>
 </svg>`;
+// A centered, authored HTML document with a heading and footer around a
+// responsive SVG. All shapes and text here are synthetic.
+const responsiveHTML = `<!doctype html><html><head><style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:clamp(12px,4vw,54px);background:#e5eef2;color:#163448;font:15px system-ui}
+main{width:min(100%,960px)}header,footer{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+header{padding-bottom:16px}h1{font-size:clamp(24px,4vw,42px);margin:0}footer{padding:14px 2px 0}
+svg{display:block;width:100%;height:auto;border:2px solid #163448;border-radius:14px;background:#263e56}
+</style></head><body><main><header><h1>Orbit of the planet</h1><span>Scale model</span></header>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 420"><title>Orbit</title>
+<rect x="6" y="6" width="688" height="408" rx="12" fill="#263e56" stroke="#a8d9ef" stroke-width="6"/>
+<ellipse cx="350" cy="210" rx="190" ry="108" fill="none" stroke="#7196b1" stroke-width="8"/>
+<g id="satellite"><rect x="250" y="150" width="26" height="26" fill="#f59350"/>
+<animateTransform attributeName="transform" type="rotate" from="0 350 210" to="360 350 210" dur="4s" repeatCount="indefinite"/></g>
+<circle cx="350" cy="210" r="70" fill="#9bd4cc"/></svg>
+<footer><span>Projection from above</span><span>Motion plate 03</span></footer></main></body></html>`;
 const wideHTML = `<!doctype html><html><head><style>
 html,body{margin:0;height:100%;overflow:hidden}body{font-family:system-ui}
 .artwork-grid{position:relative;display:grid;grid-template-columns:1000px 1200px;width:2200px;min-height:2600px;background:linear-gradient(#e2f3eb,#a1cfc0)}
@@ -52,6 +68,49 @@ async function frameFor(locator) {
   await locator.evaluate(node => { if (!node.getAttribute('srcdoc')) throw new Error('Preview was not hydrated'); });
   const frame = await (await locator.elementHandle()).contentFrame();
   assert(frame); await frame.locator('body').waitFor(); return frame;
+}
+
+// Rectangles inside an opaque iframe need to be transformed into screen
+// coordinates before comparing them to the surrounding scroll containers.
+async function artworkGeometry(locator, frame) {
+  const viewport = await locator.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const scaleX = box.width / node.offsetWidth, scaleY = box.height / node.offsetHeight;
+    const bounds = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    for (let el = node.parentElement; el; el = el.parentElement) {
+      const css = getComputedStyle(el), rect = el.getBoundingClientRect();
+      if (css.overflowX !== 'visible') { bounds.left = Math.max(bounds.left, rect.left + el.clientLeft); bounds.right = Math.min(bounds.right, rect.left + el.clientLeft + el.clientWidth); }
+      if (css.overflowY !== 'visible') { bounds.top = Math.max(bounds.top, rect.top + el.clientTop); bounds.bottom = Math.min(bounds.bottom, rect.top + el.clientTop + el.clientHeight); }
+    }
+    const left = box.left + node.clientLeft * scaleX, top = box.top + node.clientTop * scaleY;
+    const right = left + node.clientWidth * scaleX, bottom = top + node.clientHeight * scaleY;
+    return { bounds: { left: Math.max(bounds.left, left), top: Math.max(bounds.top, top), right: Math.min(bounds.right, right), bottom: Math.min(bounds.bottom, bottom) },
+      left, top, right, bottom, scaleX, scaleY };
+  });
+  const inner = await frame.evaluate(() => {
+    const rect = element => { const box = element.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; };
+    const svg = document.querySelector('main svg'), main = svg.closest('main');
+    return { header: rect(main.querySelector('header')), svg: rect(svg), footer: rect(main.querySelector('footer')), width: innerWidth, height: innerHeight,
+      overflowX: document.scrollingElement.scrollWidth - document.documentElement.clientWidth, xScroll: scrollX, yScroll: scrollY };
+  });
+  const map = rect => ({ left: viewport.left + rect.x * viewport.scaleX, top: viewport.top + rect.y * viewport.scaleY,
+    right: viewport.left + (rect.x + rect.width) * viewport.scaleX, bottom: viewport.top + (rect.y + rect.height) * viewport.scaleY });
+  return { viewport, inner, screen: Object.fromEntries(['header', 'svg', 'footer'].map(key => [key, map(inner[key])])) };
+}
+
+function checkArtworkFits(metrics, label) {
+  const { bounds } = metrics.viewport;
+  assert(Math.abs(bounds.left - metrics.viewport.left) <= 2 && Math.abs(bounds.top - metrics.viewport.top) <= 2 &&
+    Math.abs(bounds.right - metrics.viewport.right) <= 2 && Math.abs(bounds.bottom - metrics.viewport.bottom) <= 2,
+    label + ': artwork iframe extends beyond the visible result, ' + JSON.stringify(metrics.viewport));
+  assert.equal(metrics.inner.xScroll, 0, label + ' must start without horizontal scroll');
+  assert.equal(metrics.inner.yScroll, 0, label + ' must start without vertical scroll');
+  assert(metrics.inner.overflowX <= 2, label + ': document overflows horizontally');
+  for (const [part, area] of Object.entries(metrics.screen)) {
+    assert(area.right > area.left && area.bottom > area.top, label + ': missing ' + part);
+    assert(area.left >= bounds.left - 2 && area.right <= bounds.right + 2 && area.top >= bounds.top - 2 && area.bottom <= bounds.bottom + 2,
+      label + ': ' + part + ' is clipped, ' + JSON.stringify({ bounds, area }));
+  }
 }
 async function checkPedalMotion(frame) {
   await frame.locator('#pedal').waitFor();
@@ -200,6 +259,53 @@ async function main() {
     assert.deepEqual(posts[0].parameters, { stream: true }); assert.deepEqual(posts[0].judge, { mode: 'manual' }); assert(!Object.hasOwn(posts[0], 'prompt'));
     assert.match(await page.locator('#sample-list').innerText(), /等待结果/); assert.equal(await page.locator('#sample-list iframe').count(), 0); assert(await page.locator('#run-cancel').isVisible());
 
+    publish([sample(responsiveHTML)]);
+    await refresh();
+    const responsive = [];
+    for (const viewport of [{ width: 1649, height: 977 }, { width: 1440, height: 900 }, { width: 1100, height: 620 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      // The saved run URL opens at the top, independent of the previous
+      // dialog trigger's position in the outer scroll container.
+      if (responsive.length) {
+        await page.reload();
+        await page.waitForSelector('body.connected');
+      }
+      const inlineFrame = await frameFor(inline(0));
+      await inlineFrame.locator('main footer').waitFor();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.equal(await page.locator('#manual-results').evaluate(node => node.scrollTop), 0, 'Reading the result must start at the top');
+      const normal = await artworkGeometry(inline(0), inlineFrame);
+      await capture('responsive-inline-' + viewport.width);
+      checkArtworkFits(normal, 'inline at ' + viewport.width);
+      assert.equal(await inline(0).getAttribute('sandbox'), '');
+      assert.equal(await card(0).locator('.answer-text').textContent(), responsiveHTML);
+      assert(await card(0).locator('[data-replay-sample]').isVisible());
+      await card(0).locator('[data-preview-sample]').click();
+      const modal = page.locator('#safe-preview'), modalFrame = await frameFor(modal);
+      await modalFrame.locator('main footer').waitFor();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const expanded = await artworkGeometry(modal, modalFrame);
+      await capture('responsive-expanded-' + viewport.width);
+      checkArtworkFits(expanded, 'expanded at ' + viewport.width);
+      assert(expanded.screen.svg.right - expanded.screen.svg.left > normal.screen.svg.right - normal.screen.svg.left + 2, 'Opening the dialog must enlarge the artwork');
+      assert.equal(await modal.getAttribute('sandbox'), '');
+      await page.keyboard.press('Escape');
+      await page.locator('#preview-dialog').waitFor({ state: 'hidden' });
+      // History adds a return control above the same artwork.
+      await showHistory();
+      await page.locator(`[data-run="${run.id}"]`).click();
+      const historyFrame = await frameFor(inline(0));
+      await historyFrame.locator('main footer').waitFor();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.equal(await page.locator('#manual-results').evaluate(node => node.scrollTop), 0);
+      const fromHistory = await artworkGeometry(inline(0), historyFrame);
+      await capture('responsive-history-' + viewport.width);
+      checkArtworkFits(fromHistory, 'history at ' + viewport.width);
+      responsive.push({ viewport, normal, expanded, fromHistory });
+    }
+    results.push({ id: 'responsive-full-document-first-view', sizes: responsive });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // Completion reveals the drawing without opening a modal.
     publish([sample(wideHTML)]); await refresh(); let frame = await frameFor(inline(0)); await frame.locator('.local-use').first().waitFor();
     assert(await card(0).locator('[data-source-sample]').isVisible()); assert.equal(await card(0).locator('[data-source-sample]').getAttribute('open'), null);
@@ -209,7 +315,8 @@ async function main() {
     assert.equal(await frame.locator('svg').getAttribute('viewBox'), '0 0 1000 620'); assert.equal(await frame.locator('animateTransform').count(), 1);
     assert.equal(await frame.locator('.pulse').evaluate(node => getComputedStyle(node).animationName), 'fixture-pulse');
     assert.equal(await frame.locator('.artwork-frame').evaluate(node => getComputedStyle(node).overflow), 'hidden');
-    const desktopBounds = await inline(0).boundingBox(); assert(Math.abs(desktopBounds.width / desktopBounds.height - 4 / 3) < .04, 'The normal desktop artwork viewport should preserve its 4:3 canvas');
+    const contentSize = await geometry(frame);
+    assert(contentSize.width >= 2200 && contentSize.height >= 2600, 'The authored fixed canvas must keep its full scrollable dimensions');
     await capture('inline-complete-desktop'); const desktopScroll = await wheelToEnd(page, inline(0), frame); await capture('inline-desktop-bottom-right');
     results.push({ id: 'immediate-inline-local-svg', localUses, scroll: desktopScroll });
     await card(0).locator('[data-source-sample] > summary').click(); assert(await card(0).locator('.answer-text').isVisible());

@@ -28,6 +28,7 @@ type configAdapterFixture struct {
 	reject, redirect, echo             bool
 	lastRequest                        map[string]any
 	lastKey, answer, responseBody      string
+	afterRequest                       func()
 	host                               *NativeHost
 	base                               string
 }
@@ -50,6 +51,9 @@ func newConfigAdapterFixture(t *testing.T) *configAdapterFixture {
 		}
 		f.lastRequest = body
 		f.calls++
+		if f.afterRequest != nil {
+			f.afterRequest()
+		}
 		if f.redirect {
 			http.Redirect(w, r, trap.URL, http.StatusTemporaryRedirect)
 			return
@@ -282,9 +286,10 @@ func TestManualRegisteredProviderWithPersistedErrorSuspension(t *testing.T) {
 	group["priority"] = json.Number("7")
 	f.mu.Unlock()
 	en.execute(pending.ID)
-	stale, err := en.Run(pending.ID)
-	if err != nil || stale.Status != "blocked" || f.attempts != 0 || f.calls != 2 {
-		t.Fatal("changed in-flight provider configuration used an old frozen request", stale, err)
+	updated, err := en.Run(pending.ID)
+	if err != nil || updated.Status != "completed" || len(updated.Samples) != 1 || updated.Samples[0].Output != "4" ||
+		f.lastKey != "single-key-two" || f.attempts != 0 || f.calls != 3 {
+		t.Fatal("changing route priority invalidated a queued test of the same enabled key", updated, err)
 	}
 	current, err := en.Submit(ctx, config)
 	if err != nil {
@@ -292,7 +297,7 @@ func TestManualRegisteredProviderWithPersistedErrorSuspension(t *testing.T) {
 	}
 	en.execute(current.ID)
 	fresh, err := en.Run(current.ID)
-	if err != nil || fresh.Status != "completed" || f.attempts != 0 || f.calls != 3 {
+	if err != nil || fresh.Status != "completed" || f.attempts != 0 || f.calls != 4 {
 		t.Fatal("current Codex configuration did not execute without management writes", fresh, err)
 	}
 }

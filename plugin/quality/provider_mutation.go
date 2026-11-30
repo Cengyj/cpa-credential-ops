@@ -33,7 +33,7 @@ func (h *NativeHost) setProviderDisabled(ctx context.Context, expected Credentia
 		return CredentialSnapshot{}, fmt.Errorf("%w: %v", errProviderPrecondition, err)
 	}
 	before := r.snapshot()
-	if expected.Disabled == disabled || !sameSnapshot(expected, before) {
+	if expected.Disabled == disabled || !sameRetainedSnapshot(expected, before) {
 		return CredentialSnapshot{}, errProviderPrecondition
 	}
 	next := withoutWildcard(configStrings(r.effective("excluded-models")))
@@ -123,7 +123,7 @@ func (h *NativeHost) deleteProviderRoute(ctx context.Context, expected Credentia
 	h.Management.providerEdit.Lock()
 	defer h.Management.providerEdit.Unlock()
 	r, err := h.pinnedConfiguredRoute(ctx, expected.AuthID, expected.AuthIndex)
-	if err != nil || !sameSnapshot(expected, r.snapshot()) {
+	if err != nil || !sameRetainedSnapshot(expected, r.snapshot()) {
 		return errProviderPrecondition
 	}
 	groups := r.familyList

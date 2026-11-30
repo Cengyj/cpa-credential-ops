@@ -25,12 +25,14 @@ func (f Frozen) manualDisabledProbe() bool {
 }
 
 func sameManualProbeSnapshot(current, expected CredentialSnapshot) bool {
-	if !current.Disabled || !expected.Disabled || current.AuthIndex != expected.AuthIndex ||
-		current.ManualRouteFingerprint != expected.ManualRouteFingerprint || !sameCredentialEntry(current, expected) {
+	if !current.Disabled || !expected.Disabled {
 		return false
 	}
 	if expected.ProviderMechanism != "" {
 		return sameSnapshot(current, expected)
+	}
+	if current.ManualRouteFingerprint != expected.ManualRouteFingerprint || !sameCredentialEntry(current, expected) {
+		return false
 	}
 	if current.AccountFingerprint != "" || expected.AccountFingerprint != "" {
 		return current.AccountFingerprint == expected.AccountFingerprint

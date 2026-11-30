@@ -143,6 +143,15 @@ function rootAttributes(source, tag, identifiers) {
     .map(attribute => ` ${attribute.name}="${escapeHTML(attribute.value)}"`).join('');
 }
 
+// Only a single drawing supplies an intrinsic aspect ratio for the preview.
+function sceneAspectRatio(parsed) {
+  const drawings = parsed.querySelectorAll('svg[viewBox]:not(svg svg, header svg, footer svg, nav svg, button svg, [hidden], [hidden] svg)');
+  if (drawings.length !== 1) return null;
+  const box = drawings[0].getAttribute('viewBox').trim().split(/[\s,]+/).map(Number);
+  if (box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) return null;
+  return Math.max(0.25, Math.min(4, box[2] / box[3]));
+}
+
 export function safePreview(raw, features) {
   if (exceedsPreviewLimit(raw)) throw new Error('预览超过 1 MiB 上限。');
   const source = previewSource(raw)?.source || raw;
@@ -186,6 +195,8 @@ export function safePreview(raw, features) {
     if (['button', 'input', 'select', 'textarea'].includes(node.localName)) node.setAttribute('disabled', '');
   }
   if (features) {
+    features.sceneRatio = sceneAspectRatio(parsed);
+    features.hasCaption = !!parsed.querySelector('header, footer, h1, h2, figcaption, p');
     features.animated = !!parsed.querySelector('animate, animateTransform, animateMotion, animateColor, set') ||
       [...parsed.querySelectorAll('style')].some(style => /@(?:-webkit-)?keyframes\s/i.test(style.textContent));
   }
@@ -246,9 +257,20 @@ export function patchView(target, html) {
   patchChildren(target, template.content);
 }
 
+export function applyPreviewDimensions(element, features) {
+  if (features.sceneRatio) {
+    element.style.setProperty('--preview-ratio', String(features.sceneRatio));
+    element.style.setProperty('--preview-room', features.hasCaption ? '8rem' : '2rem');
+  } else {
+    element.style.removeProperty('--preview-ratio');
+    element.style.removeProperty('--preview-room');
+  }
+}
+
 const inlinePreviewDocuments = new WeakMap();
 export function hydrateInlinePreviews(container, run) {
   for (const frame of container.querySelectorAll('iframe[data-inline-preview]')) {
+    const stage = frame.parentElement;
     const sample = run.samples?.[Number(frame.dataset.inlinePreview) - (run.pruned_samples || 0)];
     const output = sample?.output || '';
     try {
@@ -256,15 +278,16 @@ export function hydrateInlinePreviews(container, run) {
       if (features?.output !== output) {
         features = { output };
         frame.srcdoc = safePreview(output, features);
+        applyPreviewDimensions(stage, features);
         inlinePreviewDocuments.set(frame, features);
       }
       const card = frame.closest('.sample');
       card.querySelector('[data-replay-sample]').hidden = !features.animated;
       card.querySelector('[data-part="script-note"]').hidden = !features.hasScript;
     } catch {
-      const source = frame.nextElementSibling;
+      const source = stage.nextElementSibling;
       if (source?.matches('[data-source-sample]')) source.open = true;
-      frame.replaceWith(Object.assign(document.createElement('p'), { className: 'field-note', textContent: '作品预览暂不可用，原文仍可查看和复制。' }));
+      stage.replaceWith(Object.assign(document.createElement('p'), { className: 'field-note', textContent: '作品预览暂不可用，原文仍可查看和复制。' }));
     }
   }
 }

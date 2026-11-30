@@ -22,6 +22,7 @@ import (
 )
 
 var errProviderPrecondition = errors.New("conflict: CPA provider configuration changed")
+var errProviderProbeStateChanged = errors.New("provider route identity or enabled state changed")
 var strongConfigTag = regexp.MustCompile(`^"[0-9a-fA-F]{64}"$`)
 
 const providerConfigPath = "/v8/management/config/api-keys"
@@ -327,7 +328,7 @@ func decodeProviderValue(raw []byte, out any) error {
 	return nil
 }
 
-func (h *NativeHost) providerDirectory(ctx context.Context) ([]providerRoute, error) {
+func (h *NativeHost) readConfiguredCodexRoutes(ctx context.Context) ([]providerRoute, error) {
 	if h.Management == nil || !h.Management.ready() {
 		return nil, fmt.Errorf("management_session_required: CPA provider directory unavailable")
 	}
@@ -336,10 +337,15 @@ func (h *NativeHost) providerDirectory(ctx context.Context) ([]providerRoute, er
 	if err != nil || !present {
 		return nil, err
 	}
-	out, err := configuredCodexRoutes(groups, tag)
-	if err != nil {
-		return nil, err
+	return configuredCodexRoutes(groups, tag)
+}
+
+func (h *NativeHost) providerDirectory(ctx context.Context) ([]providerRoute, error) {
+	out, err := h.readConfiguredCodexRoutes(ctx)
+	if err != nil || len(out) == 0 {
+		return out, err
 	}
+	tag := out[0].etag
 	var globalProxy string
 	var forcePrefix bool
 	needProxy, needPrefix := false, false
@@ -640,12 +646,21 @@ func withoutWildcard(patterns []string) []string {
 	return out
 }
 
+// A probe needs only the public route identity and enablement.
+func (r providerRoute) probeSnapshot() CredentialSnapshot {
+	mechanism := "excluded_models"
+	if r.unit == "group" {
+		mechanism = "group_disabled"
+	}
+	return CredentialSnapshot{AuthID: r.id, AuthIndex: r.index, Provider: r.executor, Name: r.name,
+		ProviderMechanism: mechanism, ProviderGroupID: r.groupID, ProviderMembers: slices.Clone(r.members), Disabled: r.disabled}
+}
+
 func (r providerRoute) snapshot() CredentialSnapshot {
+	s := r.probeSnapshot()
 	group := withoutProviderIndex(r.group)
 	delete(group, "keys")
-	mechanism := "group_disabled"
 	var content any
-	source := ""
 	if r.unit == "group" {
 		delete(group, "disabled")
 		keys := make([]providerObject, 0, len(r.keys))
@@ -660,27 +675,27 @@ func (r providerRoute) snapshot() CredentialSnapshot {
 		}
 		content = []any{group, keys, proxy}
 	} else {
-		mechanism = "excluded_models"
 		key := withoutProviderIndex(r.key)
 		// Preserve all effective exclusions other than the route-wide stop.
 		delete(key, "excluded-models")
 		content = []any{group, key, withoutWildcard(configStrings(r.effective("excluded-models"))), r.proxy}
 		switch value, ok := r.key["excluded-models"]; {
 		case !ok:
-			source = "inherited"
+			s.ProviderExclusionSource = "inherited"
 		case value == nil:
-			source = "null"
+			s.ProviderExclusionSource = "null"
 		default:
-			source = "explicit"
+			s.ProviderExclusionSource = "explicit"
 		}
 	}
-	return CredentialSnapshot{AuthID: r.id, AuthIndex: r.index, Provider: r.executor, Name: r.name,
-		ProviderMechanism: mechanism, ProviderGroupID: r.groupID, ProviderMembers: slices.Clone(r.members), ProviderETag: r.etag,
-		ProviderExclusionSource: source, Disabled: r.disabled, Fingerprint: fingerprint([]any{content, r.forcePrefix && r.prefix != ""})}
+	s.ProviderETag = r.etag
+	s.Fingerprint = fingerprint([]any{content, r.forcePrefix && r.prefix != ""})
+	return s
 }
 
 func (s CredentialSnapshot) providerIdentityVersion() string {
-	return fingerprint([2]string{s.ProviderGroupID, s.Fingerprint})
+	// The request binds a route and its enablement. Configuration content is retained for writes.
+	return fingerprint([]any{s.AuthID, s.AuthIndex, s.Name, s.Provider, s.ProviderGroupID, s.ProviderMechanism, s.ProviderMembers, s.Disabled})
 }
 
 func (h *NativeHost) pinnedConfiguredRoute(ctx context.Context, id, index string) (providerRoute, error) {
@@ -695,8 +710,25 @@ func (h *NativeHost) readPinnedConfiguredRoute(ctx context.Context, id, index st
 	if err != nil {
 		return providerRoute{}, err
 	}
+	r, err := findConfiguredCodexRoute(routes, id, index)
+	if errors.Is(err, errProviderProbeStateChanged) {
+		return providerRoute{}, rejectScope("blocked: provider route unavailable", "provider_route_unverified", "CPA 配置目录中找不到身份和索引一致的目标路由。")
+	}
+	if err != nil {
+		return providerRoute{}, err
+	}
+	if !strongConfigTag.MatchString(r.etag) {
+		return providerRoute{}, rejectScope("blocked: unknown provider revision", "provider_revision_unavailable", "CPA 未提供有效的配置 ETag。")
+	}
+	if err := h.confirmProviderRuntime(ctx, &r, true, manualDisabled); err != nil {
+		return providerRoute{}, err
+	}
+	return r, nil
+}
+
+func findConfiguredCodexRoute(routes []providerRoute, id, index string) (providerRoute, error) {
 	for _, r := range routes {
-		if r.family != "codex" || r.id != id || r.index != index {
+		if r.family != "codex" || r.id != id && r.index != index {
 			continue
 		}
 		if r.conflict {
@@ -705,18 +737,31 @@ func (h *NativeHost) readPinnedConfiguredRoute(ctx context.Context, id, index st
 		if r.missingIndex {
 			return providerRoute{}, rejectScope("blocked: provider route index unavailable", "provider_route_unverified", "CPA 未发布此 Codex 配置路由的密钥索引。")
 		}
-		if !strongConfigTag.MatchString(r.etag) {
-			return providerRoute{}, rejectScope("blocked: unknown provider revision", "provider_revision_unavailable", "CPA 未提供有效的配置 ETag。")
+		if r.id == id && r.index == index {
+			return r, nil
 		}
-		if err := h.confirmProviderRuntime(ctx, &r, manualDisabled); err != nil {
-			return providerRoute{}, err
-		}
-		return r, nil
 	}
-	return providerRoute{}, rejectScope("blocked: provider route unavailable", "provider_route_unverified", "CPA 配置目录中找不到身份和索引一致的目标路由。")
+	return providerRoute{}, errProviderProbeStateChanged
 }
 
-func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRoute, manualDisabled bool) error {
+// A completed request needs the same configured route and enabled state. The
+// request already used its verified model, proxy and other execution settings.
+func (h *NativeHost) confirmProviderProbeState(ctx context.Context, expected CredentialSnapshot) error {
+	routes, err := h.readConfiguredCodexRoutes(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := findConfiguredCodexRoute(routes, expected.AuthID, expected.AuthIndex)
+	if err != nil {
+		return err
+	}
+	if !sameSnapshot(r.probeSnapshot(), expected) {
+		return errProviderProbeStateChanged
+	}
+	return h.confirmProviderRuntime(ctx, &r, false, false)
+}
+
+func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRoute, prepareRequest, manualDisabled bool) error {
 	var all pluginapi.HostAuthModelsResponse
 	var files struct {
 		Files []pluginapi.HostAuthFileEntry `json:"files"`
@@ -724,12 +769,20 @@ func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRout
 	if err := h.call(ctx, "host.auth.list", struct{}{}, &files); err != nil || files.Files == nil {
 		return rejectScope("unavailable: CPA provider origin unavailable", "provider_runtime_unavailable", "无法从 CPA 文件目录确认提供商身份。")
 	}
+	fileSeen := false
 	for _, file := range files.Files {
 		if file.ID != r.id && file.AuthIndex != r.index {
 			continue
 		}
-		if file.Source == "file" || file.ID != r.id || file.AuthIndex != r.index || file.Provider != "" && file.Provider != r.executor {
+		if fileSeen || file.Source == "file" || file.ID != r.id || file.AuthIndex != r.index || file.Provider != "" && file.Provider != r.executor {
 			return rejectScope("blocked: provider identity conflict", "identity_conflict", "供应商路由与 CPA 文件凭证的标识发生冲突。")
+		}
+		fileSeen = true
+		if !prepareRequest {
+			if !r.disabled && (file.Disabled || file.Status == "disabled") {
+				return rejectScope("blocked: CPA provider runtime pending", "provider_runtime_pending", "CPA 配置与运行时启停状态尚未同步。")
+			}
+			continue
 		}
 		if !r.disabled && (file.Disabled || file.Unavailable || file.Status != "" && file.Status != "active" || file.NextRetryAfter.After(time.Now())) {
 			return rejectScope("blocked: provider runtime unavailable", "provider_unavailable", "CPA 运行时当前不允许使用这条供应商路由。")
@@ -752,6 +805,14 @@ func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRout
 			return rejectScope("blocked: provider identity conflict", "identity_conflict", "提供商配置与运行时的目标身份或索引冲突。")
 		}
 		count++
+		if !prepareRequest {
+			// CPA keeps an auth row with an empty registration for a disabled
+			// route. Individual model names and cooldowns cannot change the answer.
+			if entry.Models == nil || r.disabled != (len(entry.Models) == 0) {
+				return rejectScope("blocked: CPA provider runtime pending", "provider_runtime_pending", "CPA 配置与运行时启停状态尚未同步。")
+			}
+			continue
+		}
 		if !r.matchesRegistration(entry.Models) {
 			return rejectScope("blocked: CPA provider runtime pending", "provider_runtime_pending", "CPA 配置与运行时模型目录尚未同步。")
 		}
