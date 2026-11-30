@@ -684,6 +684,10 @@ func (s CredentialSnapshot) providerIdentityVersion() string {
 }
 
 func (h *NativeHost) pinnedConfiguredRoute(ctx context.Context, id, index string) (providerRoute, error) {
+	return h.readPinnedConfiguredRoute(ctx, id, index, false)
+}
+
+func (h *NativeHost) readPinnedConfiguredRoute(ctx context.Context, id, index string, manualDisabled bool) (providerRoute, error) {
 	if familyOfProviderID(id) != "codex" || index == "" {
 		return providerRoute{}, rejectScope("blocked: unsupported provider family or missing index", "provider_route_unverified", "当前只支持可核实索引的 Codex AI 供应商配置。")
 	}
@@ -704,7 +708,7 @@ func (h *NativeHost) pinnedConfiguredRoute(ctx context.Context, id, index string
 		if !strongConfigTag.MatchString(r.etag) {
 			return providerRoute{}, rejectScope("blocked: unknown provider revision", "provider_revision_unavailable", "CPA 未提供有效的配置 ETag。")
 		}
-		if err := h.confirmProviderRuntime(ctx, &r); err != nil {
+		if err := h.confirmProviderRuntime(ctx, &r, manualDisabled); err != nil {
 			return providerRoute{}, err
 		}
 		return r, nil
@@ -712,7 +716,7 @@ func (h *NativeHost) pinnedConfiguredRoute(ctx context.Context, id, index string
 	return providerRoute{}, rejectScope("blocked: provider route unavailable", "provider_route_unverified", "CPA 配置目录中找不到身份和索引一致的目标路由。")
 }
 
-func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRoute) error {
+func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRoute, manualDisabled bool) error {
 	var all pluginapi.HostAuthModelsResponse
 	var files struct {
 		Files []pluginapi.HostAuthFileEntry `json:"files"`
@@ -729,6 +733,9 @@ func (h *NativeHost) confirmProviderRuntime(ctx context.Context, r *providerRout
 		}
 		if !r.disabled && (file.Disabled || file.Unavailable || file.Status != "" && file.Status != "active" || file.NextRetryAfter.After(time.Now())) {
 			return rejectScope("blocked: provider runtime unavailable", "provider_unavailable", "CPA 运行时当前不允许使用这条供应商路由。")
+		}
+		if manualDisabled && r.disabled && (file.Unavailable || file.NextRetryAfter.After(time.Now()) || file.Status != "" && file.Status != "active" && file.Status != "disabled") {
+			return rejectScope("blocked: provider runtime unavailable", "provider_unavailable", "此停用供应商路由还受其他运行限制。")
 		}
 	}
 	// An empty successful full catalog establishes absence. Failure to read

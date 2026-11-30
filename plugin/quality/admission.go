@@ -12,9 +12,26 @@ import (
 
 type runReceipt struct{ ID, Hash string }
 
+func runSubmissionHashes(c RunConfig, defaultPelicanBudget bool) (current, legacy string) {
+	if c.IdempotencyKey == "" {
+		return "", ""
+	}
+	if c.QuestionID != pelicanHTMLQuestionID || c.Judge.Mode != "manual" {
+		return fingerprint(c), ""
+	}
+	old := c
+	if defaultPelicanBudget {
+		old.Parameters.MaxTokens = min(2048, c.Parameters.MaxTokens)
+		c.Parameters.MaxTokens = 0
+	}
+	// New receipts distinguish omission from an explicit limit, even if their
+	// effective budgets coincide. Only earlier, unversioned receipts match old.
+	return "v2:" + fingerprint(c), fingerprint(old)
+}
+
 // The receipt is committed with the run. A surviving receipt also prevents
 // replay after history retention or an administrator removes the run.
-func (en *Engine) submittedRunLocked(key, requestHash string) (*Run, error) {
+func (en *Engine) submittedRunLocked(key, requestHash, legacyHash string) (*Run, error) {
 	if key == "" {
 		return nil, nil
 	}
@@ -25,7 +42,7 @@ func (en *Engine) submittedRunLocked(key, requestHash string) (*Run, error) {
 		}
 		return nil, fmt.Errorf("unavailable: read submission receipt: %w", err)
 	}
-	if requestHash != "" && requestHash != receipt.Hash {
+	if requestHash != "" && requestHash != receipt.Hash && (legacyHash == "" || legacyHash != receipt.Hash) {
 		return nil, fmt.Errorf("conflict: idempotency key reused with different input")
 	}
 	if r := en.runs[receipt.ID]; r != nil {
@@ -40,7 +57,7 @@ func (en *Engine) runByReceipt(key string) (*Run, error) {
 	}
 	en.mu.Lock()
 	defer en.mu.Unlock()
-	r, err := en.submittedRunLocked(key, "")
+	r, err := en.submittedRunLocked(key, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -192,8 +209,13 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 		}
 	}
 	c = cloneConfig(c)
+	defaultPelicanBudget := false
 	if rule == nil && c.Judge.Mode == "manual" && c.Parameters.MaxTokens == 0 {
-		c.Parameters.MaxTokens = min(2048, en.cfg.MaxOutputTokens)
+		defaultPelicanBudget = c.QuestionID == pelicanHTMLQuestionID
+		c.Parameters.MaxTokens = en.cfg.MaxOutputTokens
+		if !defaultPelicanBudget {
+			c.Parameters.MaxTokens = min(2048, c.Parameters.MaxTokens)
+		}
 	}
 	var validationErr error
 	if rule == nil {
@@ -204,8 +226,8 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 	if validationErr != nil {
 		return nil, validationErr
 	}
-	requestHash := fingerprint(c)
-	prior, err := en.submittedRunLocked(c.IdempotencyKey, requestHash)
+	requestHash, legacyHash := runSubmissionHashes(c, defaultPelicanBudget)
+	prior, err := en.submittedRunLocked(c.IdempotencyKey, requestHash, legacyHash)
 	if err != nil {
 		return nil, err
 	}
@@ -236,22 +258,30 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 	if err := currentTargetError(en.reconcileDirectoryLocked(ctx, targets, dependencies(c)), dependencies(c)); err != nil {
 		return nil, err
 	}
-	if err := en.runDispositionLocked(c, rule == nil); err != nil {
-		return nil, err
-	}
-	var manualAccount string
-	if d := en.managed[c.AuthID]; rule == nil && d != nil && d.State == "externally_enabled" {
-		manualAccount, err = admissionReadLocked(en, ctx, c, rule, func() (string, error) { return en.currentManualAccount(ctx, c, targets) })
-		if err != nil {
-			return nil, err
-		}
-	}
 	subject := Target{AuthID: c.AuthID, Provider: c.Provider}
 	subjectIndex := -1
 	for i, t := range targets {
 		if t.AuthID == c.AuthID {
 			subject, subjectIndex = t, i
 			break
+		}
+	}
+	var manualProbe *CredentialSnapshot
+	if rule == nil && subjectIndex >= 0 && disabledObject(subject) {
+		targets, manualProbe, err = en.projectManualProbeLocked(ctx, c, targets, subjectIndex, nil)
+		if err != nil {
+			return nil, err
+		}
+		subject = targets[subjectIndex]
+	}
+	if err := en.runDispositionLocked(c, rule == nil, manualProbe != nil); err != nil {
+		return nil, err
+	}
+	var manualAccount string
+	if d := en.managed[c.AuthID]; rule == nil && manualProbe == nil && d != nil && d.State == "externally_enabled" {
+		manualAccount, err = admissionReadLocked(en, ctx, c, rule, func() (string, error) { return en.currentManualAccount(ctx, c, targets) })
+		if err != nil {
+			return nil, err
 		}
 	}
 	var managed *CredentialSnapshot
@@ -290,7 +320,7 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 			}
 			return reject(problem, problem.detail)
 		}
-	} else if isProviderTarget(subject) {
+	} else if isProviderTarget(subject) && manualProbe == nil {
 		if problem := providerRouteProblem(subject, c.Models); problem != nil {
 			return nil, fmt.Errorf("blocked: %s", problem.detail.Reason)
 		}
@@ -386,7 +416,7 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 	// A concurrent submission may have committed the same key, filled a
 	// queue slot or admitted this rule while inventory was being read.
 	if c.IdempotencyKey != "" {
-		prior, err := en.submittedRunLocked(c.IdempotencyKey, requestHash)
+		prior, err := en.submittedRunLocked(c.IdempotencyKey, requestHash, legacyHash)
 		if err != nil || prior != nil {
 			return cloneRun(prior), err
 		}
@@ -411,6 +441,10 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 	now := en.now()
 	r := &Run{ID: ID(), Status: "queued", Source: "manual_test", CreatedAt: now, ActionStatus: "not_applicable", Samples: []Sample{}, Config: Frozen{RunConfig: c, Question: q, IdentityVersion: target.IdentityVersion, PayloadConfigVersion: target.PayloadConfigVersion}}
 	r.Config.ManualAccountFingerprint = manualAccount
+	if manualProbe != nil {
+		r.Config.ManagedProbe = manualProbe
+		r.Config.ManualProbeDisposition = en.manualProbeDispositionLocked(c.AuthID)
+	}
 	if rule != nil {
 		r.Source = "scheduled_probe"
 		r.Config.RuleID = rule.ID

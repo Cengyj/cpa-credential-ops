@@ -3,6 +3,7 @@ package quality
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -493,7 +494,7 @@ func (en *Engine) checkExecutionTargets(ctx context.Context, runID string, f Fro
 			}
 		}
 	}
-	if expected := f.ManagedProbe; expected != nil {
+	if expected := f.ManagedProbe; expected != nil && !f.manualDisabledProbe() {
 		en.mu.Lock()
 		err = en.frozenDispositionLocked(f)
 		en.mu.Unlock()
@@ -518,6 +519,16 @@ func (en *Engine) checkExecutionTargets(ctx context.Context, runID string, f Fro
 	}
 	en.mu.Lock()
 	defer en.mu.Unlock()
+	if f.manualDisabledProbe() {
+		index := slices.IndexFunc(targets, func(t Target) bool { return t.AuthID == f.AuthID })
+		if index < 0 {
+			return fmt.Errorf("blocked: selected disabled credential is missing")
+		}
+		targets, _, err = en.projectManualProbeLocked(ctx, f.RunConfig, targets, index, f.ManagedProbe)
+		if err != nil {
+			return err
+		}
+	}
 	r := en.runs[runID]
 	if en.closed || en.fault != nil {
 		return fmt.Errorf("unavailable: engine stopped or persistence failed")
@@ -554,9 +565,11 @@ func (en *Engine) checkExecutionTargets(ctx context.Context, runID string, f Fro
 			return fmt.Errorf("blocked: scheduling disabled")
 		}
 	}
-	targets, err = en.checkManagedRunLocked(r, targets)
-	if err != nil {
-		return err
+	if !f.manualDisabledProbe() {
+		targets, err = en.checkManagedRunLocked(r, targets)
+		if err != nil {
+			return err
+		}
 	}
 	if paused := pausedTarget(r.Config.RunConfig, targets); paused != "" {
 		if err = en.haltCredentialLocked(paused, "", "quality_paused"); err != nil {
@@ -583,8 +596,10 @@ func (en *Engine) checkExecutionTargets(ctx context.Context, runID string, f Fro
 }
 
 func frozenIdentityError(f Frozen, targets []Target) error {
+	// The managed file snapshot already checks the selected file, index and disabled state.
+	fileProbe := f.ManagedProbe != nil && f.ManagedProbe.ProviderMechanism == ""
 	for _, t := range targets {
-		if f.RuleID == "" && f.ProviderName != "" && t.AuthID == f.AuthID {
+		if f.RuleID == "" && f.ProviderName != "" && t.AuthID == f.AuthID && !f.manualDisabledProbe() {
 			if !isProviderTarget(t) || t.AuthIndex != f.SubjectIndex || t.Provider != f.Provider {
 				return fmt.Errorf("blocked: 所选供应商路由已变化，请重新选择后测试。")
 			}
@@ -592,7 +607,7 @@ func frozenIdentityError(f Frozen, targets []Target) error {
 				return fmt.Errorf("blocked: %s", problem.detail.Reason)
 			}
 		}
-		if t.AuthID == f.AuthID && t.IdentityVersion != f.IdentityVersion {
+		if t.AuthID == f.AuthID && !fileProbe && t.IdentityVersion != f.IdentityVersion {
 			return fmt.Errorf("blocked: subject identity changed")
 		}
 		if f.Judge.Mode == "llm" && t.AuthID == f.Judge.AuthID && t.IdentityVersion != f.JudgeIdentity {

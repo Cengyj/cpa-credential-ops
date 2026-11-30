@@ -480,7 +480,7 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 		s.ExecutionStatus = "incomplete"
 		s.Reason = "missing or truncated completion"
 		if collector.finish == "length" {
-			s.Reason = "response output token limit reached"
+			s.Reason = errResponseTokenLimit.Error()
 		}
 		return s
 	}

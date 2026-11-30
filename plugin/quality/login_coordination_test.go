@@ -95,7 +95,7 @@ func TestConfirmedCredentialRewriteUsesCurrentRulesAndFreshEvidence(t *testing.T
 	}
 	runs, err := f.round(t, first)
 	if err != nil || len(runs) != 1 || runs[0].ID == queued.ID || runs[0].Config.ManagedProbe == nil ||
-		sameSnapshot(oldSnapshot, *runs[0].Config.ManagedProbe) || f.probes != 2 || len(f.patches) != 0 {
+		oldSnapshot.Fingerprint == runs[0].Config.ManagedProbe.Fingerprint || f.probes != 2 || len(f.patches) != 0 {
 		t.Fatal("post-login evaluation did not use new evidence", err, runs)
 	}
 	t.Logf("queued old rounds cancelled=1 completion transitions=1 immediately issued probes=0 next round models=%d", f.probes)

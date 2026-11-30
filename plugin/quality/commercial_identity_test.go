@@ -256,14 +256,14 @@ func (h *commercialPreconditionHost) DeleteCredential(ctx context.Context, snaps
 
 func TestCommercialLocalPreconditionFailureDoesNotQuarantineCredential(t *testing.T) {
 	for _, operation := range []string{disableCredential, deleteCredential, "restore_credential"} {
-		for _, change := range []string{"file content changed", "runtime source changed"} {
+		for _, change := range []string{"file renamed", "runtime source changed"} {
 			t.Run(operation+"/"+change, func(t *testing.T) {
 				f := managementTestFixture(t)
 				action := operation
 				if operation == "restore_credential" {
 					action = disableCredential
 				}
-				rule := f.rule(t, action, change == "file content changed", operation == "restore_credential")
+				rule := f.rule(t, action, change == "file renamed", operation == "restore_credential")
 				f.answers["a"] = "5"
 				var prior *CredentialDisposition
 				if operation == "restore_credential" {
@@ -274,19 +274,17 @@ func TestCommercialLocalPreconditionFailureDoesNotQuarantineCredential(t *testin
 					f.answers["a"] = "4"
 				}
 				beforeWrites, beforeDeletes, beforeProbes := len(f.patches), f.deletes, f.probes
-				replaceSource := func(source string) {
-					entry := f.entries["one"]
-					entry.Source = source
-					f.entries["one"] = entry
-				}
+				originalEntry := f.entries["one"]
 				f.engine.host = &commercialPreconditionHost{NativeHost: f.host, beforeWrite: func() {
 					f.mu.Lock()
 					defer f.mu.Unlock()
+					entry := f.entries["one"]
 					if change == "runtime source changed" {
-						replaceSource("memory")
+						entry.Source = "memory"
 					} else {
-						f.changedContent = true
+						entry.Name = "renamed.json"
 					}
+					f.entries["one"] = entry
 				}}
 				runs, err := f.round(t, rule)
 				if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_changed" {
@@ -303,12 +301,10 @@ func TestCommercialLocalPreconditionFailureDoesNotQuarantineCredential(t *testin
 				} else if activeDisposition(current) {
 					t.Fatal("definitely unwritten action quarantined the credential", current)
 				}
-				if change == "runtime source changed" {
-					f.mu.Lock()
-					replaceSource("file")
-					f.mu.Unlock()
-					f.engine.host = f.host
-				}
+				f.mu.Lock()
+				f.entries["one"] = originalEntry
+				f.mu.Unlock()
+				f.engine.host = f.host
 				runs, err = f.round(t, rule)
 				want := map[string]string{disableCredential: "credential_suspended", deleteCredential: "credential_removed", "restore_credential": "credential_restored"}[operation]
 				if err != nil || len(runs) != 1 || runs[0].ActionStatus != want {

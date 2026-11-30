@@ -44,6 +44,7 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
 
     def manual(key, allowed=(202,), samples=1):
         return request(prefix + '/runs', {'auth_id': auth_id, 'provider': 'codex', 'models': [model],
+                                         'expected_object_type': 'oauth', 'expected_auth_index': index,
                                          'samples': samples, 'question_id': 'logic-boxes', 'judge': {'mode': 'manual'},
                                          'parameters': {'stream': True}, 'idempotency_key': key}, allowed=allowed)
 
@@ -56,7 +57,7 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
 
     def cpa_readiness():
         file = next(entry for entry in request('/v8/management/credentials')['files'] if entry['name'] == auth_id)
-        registered = request('/v8/management/credentials/models?name=' + quote(auth_id, safe=''))['models']
+        registered = request('/v8/management/credentials/models?name=' + quote(auth_id, safe='')).get('models') or []
         retry = file.get('next_retry_after')
         return {'status': file['status'], 'disabled': file['disabled'], 'unavailable': file['unavailable'],
                 'retry_pending': bool(retry and datetime.fromisoformat(retry.replace('Z', '+00:00')) > datetime.now(timezone.utc)),
@@ -120,17 +121,26 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
     def current():
         return next((t for t in request(prefix + '/targets')['items'] if t['auth_id'] == auth_id), None)
 
-    await_value(current, lambda t: t is not None and t['manual_disabled'])
-    blocked = manual('readmission-while-disabled', allowed=(409,))
-    assert len(recorded_calls()) == 1 and request(prefix + '/runs?source=manual_test')['total'] == 1
+    def handling_record():
+        return next(r for r in request(prefix + '/rules')['items'] if r['id'] == rule['id'])['handling']
+
+    disabled = await_value(current, lambda t: t is not None and t['manual_disabled'])
+    assert disabled['error_policy_block'] and disabled['manual_probe_available']
+    before_probe = handling_record()
+    diagnostic = completed(manual('readmission-while-disabled'))
+    assert handling_record() == before_probe
+    assert current()['error_policy_block'] and cpa_readiness()['file_disabled'] is True
+    assert [call['disabled'] for call in recorded_calls()] == [False, True]
+    assert request(prefix + '/runs?source=manual_test')['total'] == 2
+    assert request(prefix + '/runs?rule_id=' + rule['id'])['total'] == 1
     assert mutation_log() == [('PATCH', '/v8/management/credentials/status')]
     res = request('/v8/management/credentials/status', {'name': auth_id, 'auth_index': index, 'disabled': False}, 'PATCH')
     assert res['disabled'] is False
     after = completed(submit_enabled('readmission-after-enable'))
-    assert len(recorded_calls()) == 2 and all(not c['disabled'] for c in recorded_calls())
+    assert [c['disabled'] for c in recorded_calls()] == [False, True, False]
     enabled_target = current()
     assert not enabled_target['manual_disabled'] and not enabled_target.get('error_policy_block')
-    assert request(prefix + '/runs?rule_id=' + rule['id'])['total'] == 1 and len(recorded_calls()) == 2
+    assert request(prefix + '/runs?rule_id=' + rule['id'])['total'] == 1 and len(recorded_calls()) == 3
     saved = next(r for r in request(prefix + '/rules')['items'] if r['id'] == rule['id'])
     assert saved['enabled'] and not saved.get('handling'), saved
     assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 2
@@ -197,13 +207,13 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
     assert [r['id'] for r in request(prefix + '/rules')['items']] == [replacement['id']]
     peer = request(prefix + '/rules/scope-preview', replacement)
     assert peer['count'] == 0 and peer['out_of_scope'] == 1, peer
-    assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 3 and len(recorded_calls()) == 2
+    assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 3 and len(recorded_calls()) == 3
     request('/v8/management/credentials/status', {'name': auth_id, 'auth_index': index, 'disabled': False}, 'PATCH')
     peer_enabled = request(prefix + '/rules/scope-preview', replacement)
     assert peer_enabled['count'] == 1 and peer_enabled['skipped'] == 0, peer_enabled
     enabled_after_delete = await_value(current, lambda t: t is not None and not t['manual_disabled'])
     assert not enabled_after_delete['manual_disabled'] and not enabled_after_delete.get('error_policy_block')
-    assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 4 and len(recorded_calls()) == 2
+    assert mutation_log() == [('PATCH', '/v8/management/credentials/status')] * 4 and len(recorded_calls()) == 3
     samples = 33
     start = len(recorded_calls())
     (root / 'round.json').write_text(json.dumps({'start': start, 'outcomes': ['4'] * samples, 'emit_text_delta': True}))
@@ -229,13 +239,13 @@ def verify_manual_readmission(prefix, request, restart, root, target, recorded_c
             'large_manual_samples_after_restart': samples,
             'large_rule_samples_after_restart': samples, 'rule_history_window': 2,
             'deleted_create_and_dispatch_receipts_consumed_without_result': True,
-            'blocked_while_disabled': blocked, 'manual_after_cpa_enablement': after,
+            'manual_while_error_disabled': diagnostic, 'manual_after_cpa_enablement': after,
             'native_manual_readiness': availability_checks,
             'original_error_run': rows[0]['id'], 'rule_after_enablement': readmitted,
             'fresh_error_run': new_rows[0]['id'], 'retained_disposition': handling['state'], 'original_rule_enabled': saved['enabled'],
             'old_rule_runs_cleared': 2, 'old_error_source_cleared': True, 'same_name_replacement_is_independent': True, 'late_second_window_receipt': late_key,
             'peer_rule_preview_after_delete': peer, 'peer_rule_preview_after_external_enable': peer_enabled, 'credential_mutations_for_deletion': 0,
-            'fake_model_calls': len(recorded_calls()), 'calls_while_disabled': 0,
+            'fake_model_calls': len(recorded_calls()), 'calls_while_disabled': sum(c['disabled'] for c in recorded_calls()),
             'plugin_disable_writes': 2, 'explicit_external_enable_writes': 2}
 
 

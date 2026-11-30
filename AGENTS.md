@@ -89,6 +89,12 @@ Document CPA's lack of atomic conditional status/delete operations. Verification
 uses only isolated fake credentials and upstreams; deploying this plugin does not
 authorize real-account actions or model calls.
 
+Manual IQ tests can target a verified credential or Codex key while it remains
+disabled by an operator, an incorrect-answer rule or an upstream-error rule.
+Bind each sample to the selected entry. Preserve business disablement, rule
+ownership and scheduling. Historical independent pauses and unresolved writes
+retain their protections.
+
 ## Task specification
 
 Read `PROMPT_CN.md` for the complete implementation task and `docs/RESEARCH_CN.md` for verified source findings. The latest direct user instruction takes precedence over these files.

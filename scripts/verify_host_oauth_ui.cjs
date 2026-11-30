@@ -24,7 +24,7 @@ function render() {
 addEventListener('hashchange', render);
 render();
 </script></body>`;
-const target = {auth_id: 'fixture-credential', provider: 'openai', models: ['fixture-model'], effective_available: true};
+const target = {auth_id: 'fixture-credential', auth_index: 'fixture-index', object_type: 'oauth', provider: 'openai', models: ['fixture-model'], effective_available: true};
 const responses = {
   connection: { state: 'ready', revision: 1, configured: true, can_migrate: false },
   targets: { items: [target], total: 1 }, questions: { items: [] },

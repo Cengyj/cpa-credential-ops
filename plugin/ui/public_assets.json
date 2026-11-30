@@ -1,5 +1,6 @@
 [
   "index.html",
+  "theme.js",
   "app.js",
   "client.js",
   "view.js",

@@ -107,7 +107,7 @@ func TestCatalogActionRechecksBeforeWrite(t *testing.T) {
 			}
 			switch cause {
 			case "replaced":
-				f.changedContent = true
+				f.renameFile("one", "replacement.json")
 			case "disabled":
 				a := f.entries["one"]
 				a.Status, a.Disabled = "disabled", true

@@ -32,9 +32,19 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 	case "GET /targets":
 		result, err = en.targetPage(ctx, req)
 	case "GET /questions":
-		items := Questions()
-		for i := range items {
-			items[i].Answer = ""
+		type catalogQuestion struct {
+			Question
+			ManualOutputTokens int `json:"manual_output_tokens,omitempty"`
+		}
+		questions := Questions()
+		items := make([]catalogQuestion, len(questions))
+		maxTokens := en.Config().MaxOutputTokens
+		for i, q := range questions {
+			q.Answer = ""
+			items[i].Question = q
+			if q.ID == pelicanHTMLQuestionID {
+				items[i].ManualOutputTokens = maxTokens
+			}
 		}
 		result = page(items, req)
 	case "GET /rules/question-preview":

@@ -141,9 +141,9 @@ func currentTargetError(failures map[string]error, ids []string) error {
 	return nil
 }
 
-// Call only after reconciling current CPA state. Remaining error sources
-// describe a still-disabled object and cannot authorize a model probe.
-func (en *Engine) runDispositionLocked(c RunConfig, manual bool) error {
+// Call after reconciling current CPA state. A confirmed error source stops
+// rule probes. Only an independently verified manual subject may be tested.
+func (en *Engine) runDispositionLocked(c RunConfig, manual, disabledProbe bool) error {
 	if hold := en.loginWaitLocked(c); hold != nil {
 		code, reason := hold.reason()
 		return rejectScope("blocked: "+reason, code, reason)
@@ -151,6 +151,9 @@ func (en *Engine) runDispositionLocked(c RunConfig, manual bool) error {
 	for _, id := range dependencies(c) {
 		d := en.managed[id]
 		if !activeDisposition(d) {
+			continue
+		}
+		if manual && disabledProbe && id == c.AuthID && d.State == "disabled" && (d.Operation == "" || d.Operation == disableCredential) {
 			continue
 		}
 		if cause := errorPolicyCause(d); cause != "" {
@@ -164,7 +167,10 @@ func (en *Engine) runDispositionLocked(c RunConfig, manual bool) error {
 }
 
 func (en *Engine) frozenDispositionLocked(f Frozen) error {
-	if err := en.runDispositionLocked(f.RunConfig, f.RuleID == ""); err != nil {
+	if f.RuleID == "" && f.ManagedProbe != nil && (!f.manualDisabledProbe() || f.ManualProbeDisposition != en.manualProbeDispositionLocked(f.AuthID)) {
+		return errors.New("blocked: 停用对象的手动测试绑定或处置记录已变化。")
+	}
+	if err := en.runDispositionLocked(f.RunConfig, f.RuleID == "", f.manualDisabledProbe()); err != nil {
 		return err
 	}
 	if f.ManualPolicyActionID != "" {
@@ -237,14 +243,14 @@ func errorPolicyCause(d *CredentialDisposition) string {
 	}
 }
 
-// A confirmed error suspension excludes probes until CPA enablement is observed.
+// A confirmed error suspension stops rule probes until CPA enablement is observed.
 func errorPolicyDisabled(d *CredentialDisposition) ScopeSkipDetail {
 	cause := errorPolicyCause(d)
 	if cause == "" {
 		return ScopeSkipDetail{}
 	}
 	return ScopeSkipDetail{Code: "error_policy_disabled", Model: d.CatalogMissingModel,
-		Reason: cause + "，凭证已按错误策略停用，后续检测已停止。"}
+		Reason: cause + "，凭证已按错误策略停用，质量规则已停止检测。"}
 }
 
 // Persist a source missing from an older confirmed disposition before
@@ -268,7 +274,7 @@ func (en *Engine) recoverDisabledSources() error {
 			d.CatalogMissingModel != "" || d.UpstreamCondition != "" || run.Source != "scheduled_probe" ||
 			run.Status != "completed" || run.ActionStatus != "credential_kept_disabled" || run.Config.RuleID != d.RuleID ||
 			d.CreatedAt.IsZero() || run.CreatedAt.Before(d.CreatedAt) || run.Config.ManagedProbe == nil ||
-			!sameSnapshot(*run.Config.ManagedProbe, d.Snapshot) || confirmedRecoveryCondition(run) == "" {
+			!sameRetainedSnapshot(*run.Config.ManagedProbe, d.Snapshot) || confirmedRecoveryCondition(run) == "" {
 			continue
 		}
 		prev := recovery[d.AuthID]

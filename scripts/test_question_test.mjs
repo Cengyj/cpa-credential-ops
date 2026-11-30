@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { auditLabel, credentialBlock, frozenRunIdentity, previewLimit, previewSource, providerRouteReady, questionTestSelection, reasonLabel, renderHistoryResult, renderQualityDetail, renderQualityRuns, renderRuleActivityContext, renderRuleRows, renderRunEvidence, renderSampleEvidence, ruleScopeDescription, ruleTargetType, statusTag, verdictTag } from '../plugin/ui/view.js';
+import { auditLabel, credentialBlock, frozenRunIdentity, manualDisabledProbe, manualModelInput, manualModels, previewLimit, previewSource, providerRouteReady, questionTestSelection, reasonLabel, renderHistoryResult, renderQualityDetail, renderQualityRuns, renderRuleActivityContext, renderRuleRows, renderRunEvidence, renderSampleEvidence, ruleScopeDescription, ruleTargetType, sampleReachedOutputTokenLimit, statusTag, verdictTag } from '../plugin/ui/view.js';
 
 const question = { id: 'logic-candy', title: '糖果逻辑测试', kind: 'logic', answer: '21', prompt: 'Only this exact prompt owns the reference answer.', version: 'v1' };
 assert.deepEqual(questionTestSelection(question, question.prompt), { question_id: 'logic-candy' });
@@ -60,12 +60,39 @@ const config = { auth_id: external.auth_id, models: ['example-model'] };
 assert.equal(credentialBlock(config, [external], manual), '');
 assert.match(credentialBlock({ ...config, models: ['old-model'] }, [external], manual), /当前目录没有所选模型 old-model/);
 assert.match(credentialBlock(config, [{ ...external, retained_pause: true }], manual), /质量暂停/);
-assert.match(credentialBlock(config, [{ ...external, runtime_status: 'disabled' }], manual), /仍在 CPA 停用/);
+assert.match(credentialBlock(config, [{ ...external, runtime_status: 'disabled' }], manual), /已在 CPA 停用/);
 assert.match(credentialBlock(config, [{ ...external, effective_available: false }], manual), /当前不可用/);
 assert.equal(credentialBlock(config, [{ ...external, error_policy_block: null }], manual), '');
 assert.equal(credentialBlock({ control_auth_id: external.auth_id }, [external], manual), '');
 assert.equal(credentialBlock({ judge: { mode: 'llm', auth_id: external.auth_id } }, [external], manual), '');
 assert.equal(credentialBlock(config, [external]), '');
+const disabledFile = { ...external, object_type: 'oauth', provider: 'codex', auth_index: 'file-index',
+  manual_disabled: true, runtime_status: 'disabled', effective_available: false, manual_probe_available: true, models: [] };
+for (const handling of [{}, { credential_handling: 'disabled' }, { credential_handling: 'disabled', error_policy_block: recordedPolicy }]) {
+  const file = { ...disabledFile, credential_handling: undefined, error_policy_block: undefined, ...handling };
+  assert(manualDisabledProbe(file));
+  assert(manualModelInput(file));
+  assert.equal(credentialBlock(config, [file], manual), '');
+  assert.notEqual(credentialBlock(config, [file]), '');
+  assert.notEqual(credentialBlock({ control_auth_id: file.auth_id }, [file], manual), '');
+}
+for (const patch of [{ retained_pause: true }, { quality_paused: true }, { credential_handling: 'attention' },
+  { handling_state_reason: '身份待核对' }, { reasons: ['identity_conflict'] }, { reasons: ['native_cooldown'] }, { manual_probe_available: false },
+  { manual_probe_reason: '不支持此通道' }, { manual_probe_models: 'malformed' }]) {
+  const held = { ...disabledFile, ...patch };
+  assert(!manualDisabledProbe(held)); assert(!manualModelInput(held));
+  assert.notEqual(credentialBlock(config, [held], manual), '');
+}
+const disabledProvider = { ...fixedRoute, manual_disabled: true, runtime_status: 'disabled', effective_available: false,
+  manual_probe_available: true, manual_probe_models: ['route-alias'], models: ['business-model'] };
+assert(manualDisabledProbe(disabledProvider));
+assert.deepEqual(manualModels(disabledProvider), ['route-alias']);
+assert(!manualModelInput(disabledProvider));
+assert(!manualDisabledProbe({ ...disabledProvider, manual_probe_models: [] }));
+const defaultMappedRoute = { ...disabledProvider, provider_probe_reason: '此提供商没有可核实的配置模型映射。' };
+assert.equal(credentialBlock({ auth_id: defaultMappedRoute.auth_id, models: ['route-alias'] }, [defaultMappedRoute], manual), '');
+assert.equal(credentialBlock({ auth_id: defaultMappedRoute.auth_id }, [defaultMappedRoute]), defaultMappedRoute.provider_probe_reason);
+assert(manualDisabledProbe({ ...disabledFile, runtime_status: 'active' }));
 const registered = { ...external, auth_id: fixedRoute.auth_id, is_provider: true, provider: 'codex', provider_family: 'codex', object_type: 'provider', auth_index: 'provider-route', runtime_status: 'registered' };
 const providerConfig = { ...config, auth_id: registered.auth_id };
 assert(providerRouteReady(registered));
@@ -163,7 +190,7 @@ for (const [error, explanation] of visualIssues) {
   assert(evidence.includes(explanation), error);
   assert.match(rendered.samplesHTML, /放大部分作品/);
   assert.match(rendered.samplesHTML, /data-inline-preview="0"/);
-  assert.match(rendered.samplesHTML, /当前为已接收的部分内容，作品可能不完整/);
+  assert.doesNotMatch(rendered.samplesHTML, /当前为已接收的部分内容|请求输出上限/);
   assert.match(renderHistoryResult(record), /HTML 部分作品/);
   assert.doesNotMatch(renderHistoryResult(record), /history-score/);
   if (error.includes('limit exceeded')) assert.doesNotMatch(rendered.samplesHTML, /超时|token 上限/);
@@ -174,12 +201,28 @@ for (const [reason, explanation, forbidden] of [
   ['missing or truncated completion', '回答未完整结束或已截断，不作为答题质量失败证据', /token 上限|超时/],
 ]) {
   const sample = { ...run.samples[0], execution_status: 'incomplete', reason, output: visualOutput };
-  const rendered = renderRunEvidence({ ...visualRun, samples: [sample] });
-  assert(rendered.samplesHTML.includes(explanation));
+  const configured = { ...visualRun, config: { ...visualRun.config, parameters: { max_tokens: 2048 } }, samples: [sample] };
+  const rendered = renderRunEvidence(configured);
+  assert.equal(rendered.samplesHTML.match(/<p class="sample-reason"[^>]*>([^<]*)<\/p>/)?.[1], explanation);
+  assert.equal(rendered.samplesHTML.includes('<dt>请求输出上限</dt><dd>2,048 token</dd>'), reason === 'response output token limit reached');
   assert.match(rendered.samplesHTML, /回答不完整/);
   assert.match(rendered.samplesHTML, /放大部分作品/);
+  assert.match(rendered.samplesHTML, /查看原文/);
   assert.match(rendered.samplesHTML, /data-inline-preview="0"/);
   assert.doesNotMatch(rendered.samplesHTML, forbidden);
+  for (const max_tokens of [undefined, 0]) {
+    const historical = { ...configured, config: { ...configured.config, parameters: { max_tokens } } };
+    assert.doesNotMatch(renderRunEvidence(historical).samplesHTML, /请求输出上限/);
+  }
+}
+const undiagnosed = { ...run.samples[0], execution_status: 'incomplete', reason: '', output: visualOutput };
+assert.match(renderRunEvidence({ ...visualRun, samples: [undiagnosed] }).samplesHTML, /当前为已接收的部分内容，作品可能不完整/);
+const tokenStop = { execution_status: 'incomplete', reason: 'response output token limit reached' };
+assert(sampleReachedOutputTokenLimit(tokenStop));
+assert(sampleReachedOutputTokenLimit({ execution_status: 'failed', error: tokenStop.reason }));
+for (const sample of [null, undiagnosed, { ...tokenStop, execution_status: 'running' }, { ...tokenStop, execution_status: 'completed' },
+  { ...tokenStop, error: 'response frame limit exceeded' }, { ...tokenStop, reason: 'missing or truncated completion' }]) {
+  assert.equal(sampleReachedOutputTokenLimit(sample), false);
 }
 for (const execution_status of ['empty', 'failed', 'running']) {
   const rendered = renderRunEvidence({ ...visualRun, samples: [{ ...run.samples[0], execution_status, output: '' }] });

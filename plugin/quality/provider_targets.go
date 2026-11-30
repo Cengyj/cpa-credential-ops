@@ -80,6 +80,15 @@ func configuredTarget(entry pluginapi.HostAuthModels, route providerRoute) Targe
 	t.ProviderName = route.name
 	t.ProviderGroupID, t.ProviderDisableUnit = route.groupID, route.unit
 	t.ProviderProbeReason = route.probeReason()
+	if route.disabled && len(configList(route.effective("models"))) == 0 {
+		// Retain only public model filters. Route configuration may contain
+		// credentials and must not be retained in a directory projection.
+		copyRoute := route
+		copyRoute.configModelsKnown = true
+		if reason := copyRoute.probeReason(); reason == "" {
+			t.manualDefaultModels = &providerDefaultModelFilter{route.prefix, route.forcePrefix, withoutWildcard(configStrings(route.effective("excluded-models")))}
+		}
+	}
 	t.ProviderFamily = route.family
 	t.IdentityVersion = route.snapshot().providerIdentityVersion()
 	if route.configModelsKnown {

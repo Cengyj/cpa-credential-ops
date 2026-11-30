@@ -103,7 +103,7 @@ func TestScheduledUpstreamActionContinuesWithoutAcknowledgement(t *testing.T) {
 }
 
 func TestUpstreamDecisionRechecksCancelledOrStaleRun(t *testing.T) {
-	for _, scenario := range []string{"cancelled", "revision", "snapshot", "nonmatching policy", "changed probe", "native path"} {
+	for _, scenario := range []string{"cancelled", "revision", "file renamed", "nonmatching policy", "changed probe", "native path"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := managementTestFixture(t)
 			r := f.rule(t, "observe_only", false, false)
@@ -123,8 +123,8 @@ func TestUpstreamDecisionRechecksCancelledOrStaleRun(t *testing.T) {
 				row.CancelRequested = true
 			case "revision":
 				row.Config.RuleRevision--
-			case "snapshot":
-				f.changedContent = true
+			case "file renamed":
+				f.renameFile("one", "renamed.json")
 			case "nonmatching policy":
 				row.Config.UpstreamErrorActions = map[string]string{"unauthorized": disableCredential}
 			case "changed probe":
@@ -133,8 +133,12 @@ func TestUpstreamDecisionRechecksCancelledOrStaleRun(t *testing.T) {
 				row.Samples[0].Evidence.Path = "native"
 			}
 			f.engine.mu.Lock()
+			f.engine.runs[row.ID] = row
 			f.engine.decideLocked(row)
 			f.engine.mu.Unlock()
+			if scenario == "file renamed" && f.engine.runs[row.ID].ActionStatus != "credential_changed" {
+				t.Fatalf("file rename did not invalidate the completed evidence: %s", f.engine.runs[row.ID].ActionStatus)
+			}
 			if f.deletes != 0 || len(f.patches) != 0 {
 				t.Fatalf("unconfirmed response changed CPA: %v, %v", f.deletes, f.patches)
 			}

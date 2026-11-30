@@ -59,6 +59,27 @@ export function qualityIdentityLabel(identity) {
 export function availableModels(target) {
   return [...new Set((target?.models || []).map(entry => typeof entry === 'string' ? entry : entry.id || entry.model).filter(Boolean))];
 }
+export function manualHandlingUncertain(target) {
+  return !!target?.credential_handling && !['disabled', 'restored', 'acknowledged', 'externally_enabled'].includes(target.credential_handling);
+}
+export function manualDisabledProbe(target) {
+  if (target?.manual_probe_available !== true) return false;
+  const models = target.manual_probe_models;
+  if (models != null && (!Array.isArray(models) || !models.every(model => typeof model === 'string' && model && model === model.trim()))) return false;
+  const ordinaryDisable = reason => ['operator_disabled', 'manual_disabled'].includes(reason) ||
+    target.is_provider && ['provider_group_disabled', 'provider_models_excluded'].includes(reason);
+  return target.manual_disabled === true && ['disabled', 'active'].includes(target.runtime_status) &&
+    target.effective_available === false && ruleTargetType(target) !== 'unknown' &&
+    !target.quality_paused && !target.retained_pause && !target.handling_state_reason && !manualHandlingUncertain(target) &&
+    !target.manual_probe_reason && (!target.reasons || target.reasons.every(ordinaryDisable)) &&
+    (!target.is_provider || models?.length > 0);
+}
+export function manualModels(target) {
+  return manualDisabledProbe(target) ? target.manual_probe_models || [] : availableModels(target);
+}
+export function manualModelInput(target) {
+  return manualDisabledProbe(target) && !target.is_provider && !target.manual_probe_models?.length;
+}
 export function targetRuntimeReady(target) {
   return target?.effective_available === true && !target.manual_disabled &&
     (target.is_provider ? ['registered', 'active'] : ['active']).includes(target.runtime_status);
@@ -170,6 +191,7 @@ const auditLabels = {
   manual_release: '已人工解除自身暂停', reconciled_pause: '暂停归属已核对',
 };
 export const auditLabel = (kind) => auditLabels[kind] || kind || '审计记录';
+const outputTokenLimitReason = 'response output token limit reached';
 const reasonLabels = {
   provider_targets_excluded: '供应商检测已关闭，本次规则检测已停止。',
   'blocked: provider targets are excluded from quality operations': '质量运维已关闭供应商检测。',
@@ -197,7 +219,7 @@ const reasonLabels = {
   'response answer limit exceeded': '回答正文超过输出上限，本次接收已停止。',
   'response frame limit exceeded': '单个响应帧超过采集上限，本次接收已停止。',
   'response transport limit exceeded': '流式响应累计数据超过传输上限，本次接收已停止。',
-  'response output token limit reached': '回答达到输出 token 上限，未能完整生成。',
+  [outputTokenLimitReason]: '回答达到输出 token 上限，未能完整生成。',
   'incomplete SSE frame': '流式响应在单帧接收完成前结束，回答可能不完整。',
   'premature stream EOF': '流式响应提前结束，未确认回答完整完成。',
   'judge budget exhausted': '历史任务的独立判题预算不足，具体限额未记录，无法判定。',
@@ -346,12 +368,18 @@ export function credentialBlock(config, targets, { manual = false } = {}) {
     if (target.quality_paused || target.retained_pause)
       return `${role}凭证已被质量暂停，禁止所有复测。仅管理员手动解除后才可再次检测。`;
     if (target.handling_state_reason) return target.handling_state_reason;
-    if (target.is_provider && target.provider_probe_reason) return target.provider_probe_reason;
     const policy = target.error_policy_block?.code === 'error_policy_disabled';
-    if (manual && target.credential_handling && !['disabled', 'restored', 'acknowledged', 'externally_enabled'].includes(target.credential_handling)) {
+    if (manual && manualHandlingUncertain(target)) {
       return '当前凭证状态尚未确认，无法开始智商测试。请刷新后重试。';
     }
-    if (target.manual_disabled || target.runtime_status === 'disabled') {
+    const disabled = target.manual_disabled || target.runtime_status === 'disabled';
+    if (disabled && manual && role === '目标' && !config.control_auth_id && (!config.judge?.mode || config.judge.mode === 'manual')) {
+      if (manualDisabledProbe(target)) continue;
+      if (target.manual_probe_reason) return manualIssueLabel(target.manual_probe_reason);
+      return target.provider_probe_reason || `目标${target.is_provider ? '供应商路由' : '凭证'}已在 CPA 停用，当前无法核实定向测试能力。`;
+    }
+    if (target.is_provider && target.provider_probe_reason) return target.provider_probe_reason;
+    if (disabled) {
       if (policy) return `${role}${target.is_provider ? '供应商路由' : '凭证'}当前仍在 CPA 停用，停用期间退出答题和恢复复检。`;
       return `${role}${target.is_provider ? '供应商' : '凭证'}已在 CPA 停用。`;
     }
@@ -542,6 +570,12 @@ function sampleExecutionStatus(sample) {
   return sample.error || sample.upstream_condition || status === 'error' ? 'failed' : status;
 }
 
+export function sampleReachedOutputTokenLimit(sample) {
+  if ((sample?.error || sample?.reason) !== outputTokenLimitReason) return false;
+  const status = sampleExecutionStatus(sample);
+  return status === 'incomplete' || status === 'failed';
+}
+
 function qualitySampleOutcome(sample) {
   const status = sampleExecutionStatus(sample);
   if (status === 'completed') {
@@ -675,6 +709,7 @@ function renderFrozenConditions(run, credentialLabel) {
     const verdictLabel = run.pruned_samples > 0 || !roundCompletedCleanly(run) ? '留存回答判定' : '整体判定';
     const settings = [
       [identity.noun, credentialLabel], ['模型', config.models?.join(' / ')],
+      ...(config.managed_probe?.disabled === true ? [['测试方式', '停用状态定向测试']] : []),
       ['题目', questionName], ['回答数量', config.samples],
       ...(['logic', 'random'].includes(question.kind) && question.answer != null && question.answer !== '' ? [['标准答案', question.answer]] : []),
       ['思考强度', parameters.reasoning_effort || '未指定'],
@@ -775,7 +810,7 @@ function qualitySampleStatus(sample) {
   return `<span class="quality-sample-status" data-outcome="${escapeHTML(outcome)}">${answerStatusIcon(outcome)}${escapeHTML(label)}</span>`;
 }
 
-function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple, qualityDetail, reading, single, question, annotation = '' }) {
+function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple, qualityDetail, reading, single, question, maxTokens, annotation = '' }) {
   const model = sampleModel(sample);
   const number = Number.isInteger(ordinal) && ordinal >= 0 ? ordinal + 1 : null;
   const label = single ? '模型回答' : `${control ? '对照 · ' : ''}${simple ? '回答' : '样本'}${number === null ? '（序号未知）' : ' ' + number}`;
@@ -816,8 +851,9 @@ function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple,
     </details>`;
   const reason = sample.error || (!simple || sample.reason !== 'manual assessment required' ? sample.reason : '');
   const response = upstreamResponse(sample.upstream_condition, sample.error);
-  const reasonText = [response, reason && !(response && upstreamHTTPStatus.test(reason)) ? reasonLabel(reason) : '',
-    partial ? `当前为已接收的部分内容，${isHTML ? '作品' : '回答'}可能不完整。` : ''].filter(Boolean).join(' · ');
+  const explanation = reason && !(response && upstreamHTTPStatus.test(reason)) ? reasonLabel(reason) : '';
+  const reasonText = [response, explanation].filter(Boolean).join(' · ') ||
+    (partial ? `当前为已接收的部分内容，${isHTML ? '作品' : '回答'}可能不完整。` : '');
   const sampleNumber = reading || number === null ? '' : `<span class="sample-number" aria-hidden="true">${String(number).padStart(2, '0')}</span>`;
   const answer = `<pre class="answer-text ${isCode ? 'answer-code' : 'answer-prose'}${(reading || qualityDetail) && !output ? ' answer-empty' : ''}${qualityDetail && short ? ' quality-short-answer' : ''}" data-part="output" tabindex="0" aria-label="${escapeHTML([model, label, annotation].filter(Boolean).join(' '))}${reading ? '' : ' 回答'}">${escapeHTML(output || (pending ? pendingText : missingText))}</pre>`;
   const artwork = inlinePreview ? `<iframe class="answer-preview" data-inline-preview="${recordIndex}" data-part="preview" title="${escapeHTML(`${model} ${label} · ${partial ? '部分作品' : '作品'}预览，可滚动查看`)}" sandbox="" referrerpolicy="no-referrer" tabindex="0"></iframe>
@@ -826,6 +862,9 @@ function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple,
   const referenceHTML = showReference ? `<dl class="answer-reference" data-part="reference"><dt>标准答案</dt><dd>${escapeHTML(question.answer)}</dd></dl>` : '';
   const usage = formatSampleUsage(sample);
   const measurements = [['总耗时', duration(sample.total_ms)], ['首字时间', duration(sample.ttft_ms)], ['用量', (reading || qualityDetail) && usage === '用量未知' ? '未知' : usage]];
+  if (sampleReachedOutputTokenLimit(sample) && Number.isSafeInteger(maxTokens) && maxTokens > 0) {
+    measurements.push(['请求输出上限', `${maxTokens.toLocaleString('zh-CN')} token`]);
+  }
   const visible = qualityDetail ? measurements.filter(([, value]) => value !== '未知') : measurements;
   const metrics = reading
     ? `<dl class="sample-meta" data-part="meta">${visible.map(([key, value]) => evidenceFact(key, value)).join('')}</dl>`
@@ -916,7 +955,7 @@ export function renderRunEvidence(run = {}, { qualityDetail = false, sampleOffse
   const retained = samples.map((sample, i) => ({ sample, recordIndex: pruned + i }));
   const reading = run.source === 'manual_test' && !qualityDetail;
   const single = reading && simple && planned === 1 && samples.length + pruned <= 1 && samples.every(inPlan);
-  const sampleOptions = { simple, qualityDetail, reading, single, question: config.question };
+  const sampleOptions = { simple, qualityDetail, reading, single, question: config.question, maxTokens: config.parameters?.max_tokens };
   const groups = models.map(model => {
     const entries = retained.filter(({ sample }) => sampleModel(sample) === model);
     const plannedCount = plannedModels.has(model) ? count : 0;

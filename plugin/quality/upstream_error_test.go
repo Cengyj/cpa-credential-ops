@@ -96,9 +96,7 @@ func TestManagedUpstreamConditionRequiresVerifiedProbe(t *testing.T) {
 				case "outer_500":
 					w.WriteHeader(500)
 				case "replaced":
-					f.mu.Lock()
-					f.changedContent = true
-					f.mu.Unlock()
+					f.renameFile("one", "replacement.json")
 				case "oversize":
 					body += strings.Repeat(" ", 2048)
 				}

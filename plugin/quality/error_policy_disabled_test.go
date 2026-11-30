@@ -189,7 +189,7 @@ func TestQualitySuspensionMeetsErrorDuringRecovery(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	d := f.engine.managed["one"]
-	if d.ActionID != original.ActionID || d.RunID != original.RunID || !sameSnapshot(d.Snapshot, original.Snapshot) ||
+	if d.ActionID != original.ActionID || d.RunID != original.RunID || !sameRetainedSnapshot(d.Snapshot, original.Snapshot) ||
 		d.UpstreamCondition != "unauthorized" || d.CreatedAt != original.CreatedAt || f.probes != 5 || f.disabledProbes != 1 || len(f.patches) != 1 || !f.patches[0] {
 		t.Fatal("reclassification lost the ownership or issued a second write", d, f.probes, f.patches)
 	}
@@ -215,7 +215,7 @@ func TestQualitySuspensionMeetsErrorDuringRecovery(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 	f.engine = reopened
 	got := f.engine.managed["one"]
-	if got.UpstreamCondition != "unauthorized" || got.ActionID != original.ActionID || !sameSnapshot(got.Snapshot, original.Snapshot) {
+	if got.UpstreamCondition != "unauthorized" || got.ActionID != original.ActionID || !sameRetainedSnapshot(got.Snapshot, original.Snapshot) {
 		t.Fatal("lost historical recovery error", got)
 	}
 	assertErrorPolicySkip(t, f, r, "")

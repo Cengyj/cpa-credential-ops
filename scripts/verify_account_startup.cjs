@@ -46,15 +46,16 @@ async function checkWaiting(view, restoring = false) {
   await checkShell(view);
   assert(await view.locator('#account-import-open').isDisabled());
   if (restoring) {
-    assert(await view.getByRole('button', { name: /^(管理连接|已连接)$/ }).isVisible());
-    assert(await view.locator('#account-empty').isHidden(), 'Restoring access waits for the account directory before showing its empty state');
+    const busy = view.getByRole('button', { name: '未连接', exact: true });
+    assert.equal(await busy.getAttribute('aria-busy'), 'true', 'A saved key still needs an authenticated response');
   } else {
     await checkGuestHeader(view);
-    const empty = view.locator('#account-empty');
-    assert(await empty.isVisible());
-    assert(await empty.locator('a[href="#manual"]').isVisible(), 'The guest guide can open manual testing');
   }
-  assert.doesNotMatch(await view.locator('#login-view-accounts').innerText(), /0\s*个账号|全部状态\s*·\s*0/);
+  const guide = view.locator('#account-empty');
+  assert(await guide.isVisible(), 'The account guide remains visible until the directory arrives');
+  assert.match(await guide.locator('h3').innerText(), /连接|读取|验证/);
+  assert(await guide.locator('a[href="#manual"]').isVisible());
+  assert.doesNotMatch(await view.locator('#login-view-accounts').innerText(), /尚未添加登录账号|0\s*个账号|全部状态\s*·\s*0/);
   assert.equal(await view.locator('[data-account-row]').count(), 0);
 }
 
@@ -76,8 +77,75 @@ async function checkNoCachedAccountData(page) {
   assert.doesNotMatch(stored, /fixture-enabled@example\.test|fixture-cpa-enabled\.json|fixture-quality-primary|fixture-run-visual/);
 }
 
+const connectionButton = view => view.locator('.app-header .connection-button:visible');
+
+async function accountHeader(view, expectedLabel) {
+  const button = connectionButton(view);
+  assert.equal(await button.innerText(), expectedLabel);
+  return button.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    const dot = node.querySelector('.connection-dot').getBoundingClientRect();
+    const range = document.createRange();
+    const label = [...node.children].find(item => !item.classList.contains('connection-dot') && item.checkVisibility({ visibilityProperty: true }));
+    range.selectNodeContents(label);
+    const text = range.getBoundingClientRect();
+    if (text.left < rect.left || text.right > rect.right || text.top < rect.top || text.bottom > rect.bottom) {
+      throw Error('The full connection status must fit inside its button');
+    }
+    range.selectNodeContents(document.getElementById('page-crumb'));
+    const title = range.getBoundingClientRect();
+    const listRight = document.getElementById('login-workbench').getBoundingClientRect().right;
+    if (Math.abs(rect.right - listRight) > 1) {
+      throw Error(`Connection button right edge ${rect.right} must align with the account list right edge ${listRight}`);
+    }
+    return {
+      button: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      dot: [dot.x, dot.y], title: [title.x, title.y], listRight,
+    };
+  });
+}
+
+function accountSurfaces(view) {
+  return view.locator('body').evaluate(body => {
+    const background = node => getComputedStyle(node).backgroundColor;
+    return { page: background(body), header: background(body.querySelector('.app-header')),
+      list: background(document.getElementById('login-workbench')), guide: background(document.getElementById('account-empty')) };
+  });
+}
+
+function connectionColors(view) {
+  return connectionButton(view).evaluate(button => {
+    const style = getComputedStyle(button);
+    return { text: style.color, border: style.borderTopColor, background: style.backgroundColor,
+      dot: getComputedStyle(button.querySelector('.connection-dot')).backgroundColor };
+  });
+}
+
+function recordAccountPaints(page) {
+  return page.addInitScript(() => {
+    if (window === window.top) return;
+    const frames = window.fixtureAccountPaints = [];
+    function sample() {
+      const guide = document.getElementById('account-empty');
+      if (guide?.querySelector('a') && document.querySelector('link[rel=stylesheet]')?.sheet) {
+        const visible = node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+        const buttons = [...document.querySelectorAll('.app-header .connection-button')].filter(visible);
+        const frame = {
+          label: buttons.map(node => node.innerText.trim()).join('|'),
+          guide: visible(guide) ? document.getElementById('account-empty-title').innerText.trim() : '',
+          loaded: document.getElementById('login-workbench').hasAttribute('data-accounts-loaded'),
+          background: getComputedStyle(document.body).backgroundColor,
+        };
+        if (JSON.stringify(frame) !== JSON.stringify(frames.at(-1))) frames.push(frame);
+      }
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+}
+
 async function emptyAccountLayout(view, connectionLabel) {
-  const pill = view.getByRole('button', { name: connectionLabel, exact: true });
+  const pill = connectionButton(view);
   assert(await pill.evaluate(button => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
     return [button, button.querySelector('.connection-dot')].every(element => {
@@ -86,8 +154,8 @@ async function emptyAccountLayout(view, connectionLabel) {
         .every(durations => durations.split(',').every(duration => parseFloat(duration) === 0));
     });
   }), 'The connection button and its status dot have no animation or transition with normal motion settings');
-  const rects = { connection: await pill.boundingBox() };
-  for (const selector of ['#login-workbench', '.account-toolbar',
+  const rects = { header: await accountHeader(view, connectionLabel) };
+  for (const selector of ['#login-workbench', '.account-toolbar', '#account-empty',
     '#account-status-filter', '#account-search', '#account-import-open', '#account-convert-open',
     '#account-inspect', '#account-history-open', '#account-settings-open']) {
     rects[selector] = await view.locator(selector).boundingBox();
@@ -474,14 +542,20 @@ async function main() {
       const pending = new Promise(resolve => { resume = resolve; });
       const requested = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/app.js'));
       await page.route('**/app.js', async route => { await pending; await route.fallback(); });
-      await page.goto(origin + hostPage, { waitUntil: 'commit' });
+      await page.goto(origin + '/embedded.html?theme=dark', { waitUntil: 'commit' });
       const view = page.frameLocator('#fixture-plugin');
+      let firstHeader, firstSurfaces;
       try {
         await requested;
         await checkWaiting(view);
+        firstHeader = await accountHeader(view, '未连接');
+        firstSurfaces = await accountSurfaces(view);
+        assert.equal(firstSurfaces.page, 'rgb(21, 20, 18)', 'The first styled frame already has the dark host theme');
       } finally { resume(); }
       await view.locator('body.embedded.host-themed').waitFor();
       await checkWaiting(view);
+      assert.deepEqual(await accountHeader(view, '未连接'), firstHeader);
+      assert.deepEqual(await accountSurfaces(view), firstSurfaces);
       await page.setViewportSize({ width: 390, height: 844 });
       await checkWaiting(view);
       assert.deepEqual(reads, []);
@@ -523,59 +597,77 @@ async function main() {
     }, { reducedMotion: 'no-preference' });
 
     await scenario('embedded empty account layout stays in place during authentication', async (page, hold, reads) => {
-      await page.goto(origin + hostPage);
+      await page.goto(origin + '/embedded.html?theme=dark');
       const view = page.frameLocator('#fixture-plugin');
       await view.locator('body.embedded.host-themed').waitFor();
       await checkWaiting(view);
+      const palettes = {};
+      for (const theme of ['light', 'white', 'dark']) {
+        await page.selectOption('#fixture-theme', theme);
+        await view.locator(`html[data-theme-source=host][data-theme=${theme}]`).waitFor();
+        palettes[theme] = { surfaces: await accountSurfaces(view), button: await connectionColors(view) };
+      }
+      assert.equal(new Set(Object.values(palettes).map(palette => palette.surfaces.page)).size, 3);
+      assert.notDeepEqual(palettes.dark.button, palettes.light.button);
       const guest = await emptyAccountLayout(view, '未连接');
       assert.deepEqual(reads, []);
 
       await rememberKey(page, key);
+      await recordAccountPaints(page);
       const release = hold('/login/accounts');
+      const releaseHistory = hold('/login/jobs');
       const requested = nextRead(page, '/login/accounts');
       await page.reload();
       await requested;
       await checkWaiting(view, true);
-      await emptyAccountLayout(view, '管理连接');
+      assert.deepEqual(await emptyAccountLayout(view, '未连接'), guest);
+      assert.deepEqual(await accountSurfaces(view), palettes.dark.surfaces);
+      assert.deepEqual(await connectionColors(view), palettes.dark.button);
       release();
       await view.locator('#login-workbench[data-accounts-loaded] #account-empty').waitFor();
+      assert.equal(await view.locator('#account-empty-title').innerText(), '尚未添加登录账号');
       assert(await view.locator('#account-empty a[href="#manual"]').isVisible());
       assert(await view.locator('#account-import-open').isEnabled());
       assert.equal(await view.locator('#account-status-filter option:checked').textContent(), '全部状态 · 0');
       assert.equal(reads.filter(path => path === '/login/accounts').length, 1);
       assert.equal(reads.filter(path => path === '/settings').length, 0);
       assert.deepEqual(await emptyAccountLayout(view, '已连接'), guest);
+      releaseHistory();
+      await view.locator('#login-job-count').filter({ hasText: /^200\+$/ }).waitFor();
+      assert.deepEqual(await emptyAccountLayout(view, '已连接'), guest, 'The history count keeps the toolbar and account guide in place at 960px');
+      assert.deepEqual(await accountSurfaces(view), palettes.dark.surfaces);
+      const paints = await view.locator('body').evaluate(() => new Promise(resolve => {
+        requestAnimationFrame(() => resolve(window.fixtureAccountPaints));
+      }));
+      const changes = paints.map(paint => paint.label).filter((label, index, labels) => !index || label !== labels[index - 1]);
+      assert.deepEqual(changes, ['未连接', '已连接'], 'Automatic restoration changes the painted label only when access is verified');
+      assert(paints.every(paint => paint.guide && paint.background === palettes.dark.surfaces.page), JSON.stringify(paints));
+      assert(paints.every(paint => paint.loaded || !paint.guide.includes('尚未添加')), JSON.stringify(paints));
+      return {
+        automaticLabels: changes,
+        pageBackgrounds: Object.fromEntries(Object.entries(palettes).map(([theme, value]) => [theme, value.surfaces.page])),
+        historyCount: '200+', toolbar: guest['.account-toolbar'], guide: guest['#account-empty'],
+      };
     }, {
-      reducedMotion: 'no-preference',
-      responses: { '/login/accounts': { items: [] }, '/login/jobs': { items: [] } },
+      viewport: { width: 960, height: 800 }, reducedMotion: 'no-preference',
+      responses: { '/login/accounts': { items: [] } },
     });
 
     for (const embedded of [false, true]) {
       await scenario(`connection header stays in place in ${embedded ? 'CPA iframe' : 'standalone page'}`, async (page, hold) => {
         await page.goto(embedded ? origin + hostPage : origin);
         const view = embedded ? page.frameLocator('#fixture-plugin') : page;
-        const pill = view.locator('.header-actions .connection-button:visible');
+        const pill = connectionButton(view);
         async function positions(label) {
-          assert.equal(await pill.innerText(), label);
           const boxes = [];
           for (const width of [390, 768, 1280]) {
             await page.setViewportSize({ width, height: 800 });
-            boxes.push(await pill.evaluate(button => {
-              const rect = button.getBoundingClientRect();
-              const dot = button.querySelector('.connection-dot').getBoundingClientRect();
-              const text = [...button.children].find(node => !node.classList.contains('connection-dot') && node.getClientRects().length);
-              const range = document.createRange();
-              range.selectNodeContents(text);
-              const label = range.getBoundingClientRect();
-              if (label.left < rect.left || label.right > rect.right || label.top < rect.top || label.bottom > rect.bottom) {
-                throw Error('The full status must fit in the connection button');
-              }
-              return [rect.x, rect.y, rect.width, rect.height, dot.x, dot.y];
-            }));
+            boxes.push(await accountHeader(view, label));
           }
           return boxes;
         }
         const guest = await positions('未连接');
+        const surfaces = await accountSurfaces(view);
         const release = hold('/connection');
         try {
           await pill.click();
@@ -585,15 +677,66 @@ async function main() {
           assert.deepEqual(await positions('连接中'), guest);
         } finally { release(); }
         await view.getByRole('button', { name: '已连接', exact: true }).waitFor();
+        await view.locator(accountRow).waitFor();
         assert.deepEqual(await positions('已连接'), guest);
+        assert.deepEqual(await accountSurfaces(view), surfaces);
         await pill.click();
         await view.locator('#connection-state').filter({ hasText: '后台管理授权需要更新' }).waitFor();
         assert.deepEqual(await positions('后台管理授权需要更新'), guest);
+        return { widths: [390, 768, 1280], rightEdges: guest.map(header => header.listRight) };
       }, { failures: { 'GET /connection': [
         { json: { state: 'ready', revision: 1, configured: true } },
         { json: { state: 'invalid', revision: 1, configured: true } },
       ] } });
     }
+
+    for (const width of [390, 1280]) await scenario(`connection header clears the CPA floating toolbar at ${width}px`, async (page, hold, reads, writes) => {
+      await page.goto(origin + hostPage);
+      const frame = page.frameLocator('#fixture-plugin');
+      const pill = connectionButton(frame);
+      const leave = async () => {
+        await page.getByRole('link', { name: '认证文件' }).click();
+        await page.locator('#fixture-plugin').waitFor({ state: 'detached' });
+      };
+      const enter = () => page.getByRole('link', { name: 'Credential Ops' }).click();
+      const normal = await accountHeader(frame, '未连接');
+      const original = await pill.boundingBox();
+      await leave();
+      // Match the official same-origin shell's overlaid controls, above the iframe.
+      await page.evaluate(() => {
+        const toolbar = document.createElement('div');
+        toolbar.className = 'floating-actions';
+        toolbar.setAttribute('role', 'toolbar');
+        Object.assign(toolbar.style, { position: 'fixed', top: '8px', right: '8px', width: '182px', height: '50px',
+          zIndex: '10', background: 'white' });
+        toolbar.append(document.createElement('button'));
+        document.body.append(toolbar);
+      });
+      const toolbar = page.locator('.floating-actions');
+      assert(await toolbar.evaluate((node, box) => node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)), original),
+        'The synthetic toolbar covers the original connection button');
+      await enter();
+      const shifted = await accountHeader(frame, '未连接');
+      const box = await pill.boundingBox();
+      const obstruction = await toolbar.boundingBox();
+      assert.equal(shifted.listRight, normal.listRight);
+      assert(shifted.title[1] > normal.title[1] && box.y >= obstruction.y + obstruction.height,
+        'The heading and button move below the host toolbar');
+      const accessible = await page.evaluate(({ x, y, width, height }) => [0.1, 0.5, 0.9].every(fraction =>
+        document.elementFromPoint(x + width * fraction, y + height / 2)?.id === 'fixture-plugin'), box);
+      assert(accessible, 'The left, center and right of the button are reachable through the host');
+      await pill.click();
+      await frame.locator('#management-key:focus').waitFor();
+      await page.keyboard.press('Escape');
+      await frame.locator('#connection-open:focus').waitFor();
+      await leave();
+      await toolbar.evaluate(node => node.remove());
+      await enter();
+      assert.deepEqual(await accountHeader(frame, '未连接'), normal);
+      assert.deepEqual(reads, []);
+      assert.deepEqual(writes, []);
+      return { normalTop: original.y, toolbarBottom: obstruction.y + obstruction.height, unobscuredTop: box.y };
+    }, { viewport: { width, height: 800 } });
 
     for (const expired of [false, true]) {
       await scenario(expired ? 'expired key and manual reconnect' : 'first visit and manual connect', async (page, hold, reads, writes) => {
@@ -750,14 +893,17 @@ async function main() {
       const frame = page.frameLocator('#fixture-plugin');
       await checkWaiting(frame, true);
       assert.equal(reads[0], '/login/accounts');
+      const before = await accountHeader(frame, '未连接');
       releaseAccounts();
       await frame.locator('body.connected').waitFor();
       assert.equal(reads.filter(path => path === '/settings').length, 0);
       assert.equal(await page.evaluate(name => localStorage.getItem(name), storedKey), key);
       await frame.locator('#account-list-summary').filter({ hasText: '账号列表读取失败' }).waitFor();
-      assert(await frame.locator('#account-empty').isHidden(), 'A failed list read cannot confirm there are no accounts');
+      assert.doesNotMatch(await frame.locator('#login-view-accounts').innerText(), /尚未添加登录账号|0\s*个账号|全部状态\s*·\s*0/);
+      assert.deepEqual(await accountHeader(frame, '已连接'), before);
       await frame.locator('#refresh').click();
       await frame.locator(accountRow).waitFor();
+      assert.deepEqual(await accountHeader(frame, '已连接'), before);
       return { primaryError: 503, settingsFallbackReads: 0, manualRefreshRecoveredAccounts: true };
     }, { failures: { '/login/accounts': [503] } });
 

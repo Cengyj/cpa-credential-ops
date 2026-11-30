@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer"><title>Credential Ops</title>
+  <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <link rel="modulepreload" href="./login.js">
   <link rel="modulepreload" href="./client.js">
@@ -22,7 +23,7 @@
       <select id="theme-toggle" aria-label="界面主题"><option value="light">浅色</option><option value="white">纯白</option><option value="dark">暗色</option></select>
     </div>
     <button id="connection-open" class="connection-button" title="输入管理密钥" aria-haspopup="dialog" aria-controls="connection-dialog">
-      <span class="connection-dot" aria-hidden="true"></span><span id="login-connect">未连接</span><span class="connection-pending-label">管理连接</span>
+      <span class="connection-dot" aria-hidden="true"></span><span id="login-connect">未连接</span>
     </button>
     <button id="connection-top" class="connection-button" aria-haspopup="dialog" aria-controls="connection-dialog">
       <span class="connection-dot" aria-hidden="true"></span><span id="connection-state">未连接</span>
@@ -61,8 +62,9 @@
           <fieldset class="test-target">
             <legend class="sr-only">模型与测试选项</legend>
             <div class="model-field">
-              <label for="models">测试模型</label>
+              <label id="manual-model-label" for="models">测试模型</label>
               <select id="models" required disabled aria-describedby="model-note"><option value="">先选择测试对象</option></select>
+              <input id="manual-model-id" type="text" required hidden disabled maxlength="256" autocomplete="off" spellcheck="false" placeholder="上游模型 ID 或已配置别名" aria-describedby="model-note">
               <p id="model-note" class="field-note"></p>
             </div>
             <div class="option-row">
@@ -128,6 +130,7 @@
           <details id="task-actions" class="task-actions hidden" open>
             <summary>任务操作</summary>
             <div class="button-row">
+              <button id="run-rerun-budget" type="button" class="small hidden">提高输出上限再测</button>
               <button id="run-rerun" type="button" class="small hidden"><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.5A6.7 6.7 0 1 1 5 14.8M3 4v5h5"/></svg>同配置再测试</button>
               <button id="run-load-config" type="button" class="small hidden">载入配置编辑</button>
               <button id="run-export" type="button" class="small hidden"><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10m-3.5-3.5L10 12.5l3.5-3.5m-10 4v2.5A1.5 1.5 0 0 0 5 17h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>下载结果</button>
@@ -313,7 +316,7 @@
   <!--{{block "accounts" .}}-->
   <section id="page-login" aria-labelledby="login-page-title">
     <h2 id="login-page-title" class="sr-only">OpenAI 账号管理</h2>
-    <section id="login-workbench" class="login-workbench" data-initializing aria-labelledby="login-title">
+    <section id="login-workbench" class="login-workbench" aria-labelledby="login-title">
       <h2 id="login-title" class="sr-only" tabindex="-1">账号管理</h2>
       <span id="account-action-announcement" class="sr-only" role="status" aria-live="polite"></span>
       <div class="login-scroll">
@@ -346,7 +349,7 @@
                   <i></i><i></i><i></i>
                 </div>
               </div>
-              <h3 id="account-empty-title"><span class="account-guest-copy">连接 CPA，查看登录账号</span><span class="account-loaded-copy">尚未添加登录账号</span></h3>
+              <h3 id="account-empty-title">连接 CPA，查看登录账号</h3>
               <p>CPA 已有凭证和供应商可直接用于模型测试。</p>
               <a class="button-link primary" href="#manual">测试 CPA 现有凭证<svg class="login-control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5"/></svg></a>
             </section>
@@ -650,5 +653,5 @@
         referrerpolicy="no-referrer"
       ></iframe>
     </dialog>
-<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.0"}</script>
+<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.1"}</script>
 </body></html>

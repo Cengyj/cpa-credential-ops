@@ -323,6 +323,7 @@ type CredentialSnapshot struct {
 	// The restore operation can put an inherited field back in its original form.
 	ProviderExclusionSource string    `json:"provider_exclusion_source,omitempty"`
 	AccountFingerprint      string    `json:"account_fingerprint,omitempty"`
+	ManualRouteFingerprint  string    `json:"manual_route_fingerprint,omitempty"`
 	AuthID                  string    `json:"auth_id"`
 	AuthIndex               string    `json:"auth_index"`
 	Name                    string    `json:"name"`
@@ -355,7 +356,20 @@ func sameCredentialEntry(a, b CredentialSnapshot) bool {
 		a.Name != "" && a.Name == b.Name && a.Provider == b.Provider && a.ProviderMechanism == b.ProviderMechanism &&
 		a.ProviderGroupID == b.ProviderGroupID
 }
+
+func sameFileEntry(a, b CredentialSnapshot) bool {
+	return a.ProviderMechanism == "" && b.ProviderMechanism == "" && a.AuthID != "" && a.AuthID == b.AuthID &&
+		a.AuthIndex != "" && a.AuthIndex == b.AuthIndex && a.Name != "" && a.Name == b.Name && a.Provider != "" && a.Provider == b.Provider
+}
+
 func sameSnapshot(a, b CredentialSnapshot) bool {
+	if a.ProviderMechanism == "" && b.ProviderMechanism == "" {
+		return sameFileEntry(a, b) && a.Disabled == b.Disabled
+	}
+	return sameRetainedSnapshot(a, b)
+}
+
+func sameRetainedSnapshot(a, b CredentialSnapshot) bool {
 	if a.ProviderMechanism != "" || b.ProviderMechanism != "" {
 		return sameCredential(a, b) && a.Disabled == b.Disabled && a.ProviderMechanism == b.ProviderMechanism &&
 			a.ProviderGroupID != "" && a.ProviderGroupID == b.ProviderGroupID && slices.Equal(a.ProviderMembers, b.ProviderMembers)
@@ -364,6 +378,10 @@ func sameSnapshot(a, b CredentialSnapshot) bool {
 }
 
 func (h *NativeHost) credentialProfile(ctx context.Context, id, index string) (CredentialSnapshot, pluginapi.HostAuthFileEntry, map[string]any, error) {
+	return h.readCredentialProfile(ctx, id, index, false)
+}
+
+func (h *NativeHost) readCredentialProfile(ctx context.Context, id, index string, manual bool) (CredentialSnapshot, pluginapi.HostAuthFileEntry, map[string]any, error) {
 	var runtime pluginapi.HostAuthGetRuntimeResponse
 	var raw pluginapi.HostAuthGetResponse
 	var empty CredentialSnapshot
@@ -388,10 +406,7 @@ func (h *NativeHost) credentialProfile(ctx context.Context, id, index string) (C
 	if !oauthFileEntry(a) || a.Name == "" || filepath.Base(a.Name) != a.Name || strings.ContainsAny(a.Name, "/\\") || !strings.HasSuffix(strings.ToLower(a.Name), ".json") {
 		return empty, a, nil, rejectScope(unsupportedFile, "unsupported_file", "管理探测需要可单独标识的 JSON 文件凭证。")
 	}
-	if a.UpdatedAt.IsZero() {
-		return empty, a, nil, rejectScope(unsupportedFile, "snapshot_unavailable", "CPA 缺少凭证的运行更新时间，无法核对快照。")
-	}
-	if provider != "codex" && provider != "openai" && provider != "openai-compatibility" {
+	if !manual && provider != "codex" && provider != "openai" && provider != "openai-compatibility" {
 		return empty, a, nil, rejectScope("unsupported: management probes currently support OpenAI and Codex file credentials", "unsupported_provider", "当前提供方不支持凭证管理探测。")
 	}
 	if err := h.call(ctx, "host.auth.get", pluginapi.HostAuthGetRequest{AuthIndex: index}, &raw); err != nil {
@@ -401,7 +416,7 @@ func (h *NativeHost) credentialProfile(ctx context.Context, id, index string) (C
 	if raw.AuthIndex != index || raw.Name != a.Name {
 		return empty, a, nil, rejectScope("blocked: credential snapshot identity changed", "identity_conflict", "CPA 返回的文件名或索引与运行信息不一致。")
 	}
-	if json.Unmarshal(raw.JSON, &data) != nil || data == nil {
+	if manual && uniqueJSON(raw.JSON) != nil || json.Unmarshal(raw.JSON, &data) != nil || data == nil {
 		return empty, a, nil, rejectScope("blocked: credential snapshot identity changed", "snapshot_unavailable", "无法解析凭证文件快照。")
 	}
 	fileType, ok := data["type"].(string)
@@ -490,45 +505,19 @@ func (h *NativeHost) SetCredentialDisabled(ctx context.Context, expected Credent
 		Status   string `json:"status"`
 		Disabled *bool  `json:"disabled"`
 	}
-	err = h.Management.request(ctx, http.MethodPatch, "/v8/management/credentials/status", map[string]any{"name": expected.Name, "auth_index": expected.AuthIndex, "disabled": disabled}, &response, 4096)
+	err = h.Management.request(ctx, http.MethodPatch, "/v8/management/credentials/status", map[string]any{"name": current.Name, "auth_index": current.AuthIndex, "disabled": disabled}, &response, 4096)
 	if err != nil {
 		return CredentialSnapshot{}, err
 	}
 	if response.Status != "ok" || response.Disabled == nil || *response.Disabled != disabled {
 		return CredentialSnapshot{}, fmt.Errorf("management_uncertain: status was not confirmed")
 	}
-	current, err = h.CredentialSnapshot(ctx, expected.AuthID, expected.AuthIndex)
-	if err != nil || !sameCredential(current, expected) || current.Disabled != disabled {
+	after, err := h.CredentialSnapshot(ctx, current.AuthID, current.AuthIndex)
+	current.Disabled = disabled
+	if err != nil || !sameSnapshot(after, current) {
 		return CredentialSnapshot{}, fmt.Errorf("management_uncertain: updated credential could not be verified")
 	}
-	// CPA publishes the persisted file through its watcher after status returns.
-	// Wait briefly for this runtime timestamp to settle, while refusing any new
-	// file write or content change. Never relax later recovery comparisons.
-	fileTime := current.FileModifiedAt
-	stable := 0
-	for range 8 {
-		timer := time.NewTimer(50 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return CredentialSnapshot{}, ctx.Err()
-		case <-timer.C:
-		}
-		next, readErr := h.CredentialSnapshot(ctx, expected.AuthID, expected.AuthIndex)
-		if readErr != nil || !sameCredential(next, expected) || next.Disabled != disabled || !next.FileModifiedAt.Equal(fileTime) {
-			return CredentialSnapshot{}, fmt.Errorf("management_uncertain: credential changed during CPA synchronization")
-		}
-		if sameSnapshot(next, current) {
-			stable++
-		} else {
-			stable = 0
-		}
-		current = next
-		if stable >= 3 {
-			return current, nil
-		}
-	}
-	return CredentialSnapshot{}, fmt.Errorf("management_uncertain: CPA credential synchronization did not settle")
+	return after, nil
 }
 
 func (h *NativeHost) DeleteCredential(ctx context.Context, expected CredentialSnapshot) error {
@@ -558,6 +547,9 @@ func (h *NativeHost) DeleteCredential(ctx context.Context, expected CredentialSn
 }
 
 func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample) {
+	if e.Source == "manual_test" && e.ManagedProbe != nil {
+		return h.executeManualFileProbe(ctx, e)
+	}
 	start := time.Now()
 	s = Sample{Model: e.Model, ExecutionStatus: "failed", QualityVerdict: "unknown", Evidence: Evidence{Path: "cpa_management_probe", Reason: "management_probe_not_business_payload"}}
 	defer func() {
@@ -570,7 +562,15 @@ func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample)
 	}()
 	expected := *e.ManagedProbe
 	current, runtime, data, err := h.credentialProfile(ctx, expected.AuthID, expected.AuthIndex)
-	if err != nil || !sameSnapshot(current, expected) || e.AuthID != expected.AuthID || e.Provider != expected.Provider {
+	if err != nil {
+		s.Error = "could not read credential before management probe"
+		var rejected *scopeRejection
+		if errors.As(err, &rejected) && rejected.detail.Code == "identity_conflict" {
+			s.Error = "credential changed before management probe"
+		}
+		return
+	}
+	if !sameSnapshot(current, expected) || e.AuthID != expected.AuthID || e.Provider != expected.Provider {
 		s.Error = "credential changed before management probe"
 		return
 	}
@@ -629,14 +629,19 @@ func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample)
 		limit = 262144
 	}
 	var response managementProbeResponse
-	err = h.Management.request(ctx, http.MethodPost, "/v8/management/requests/api-call", map[string]any{"auth_index": expected.AuthIndex, "method": "POST", "url": strings.TrimRight(base, "/") + path, "header": headers, "data": doc.String()}, &response, int64(limit)*6+16384)
+	err = h.Management.request(ctx, http.MethodPost, "/v8/management/requests/api-call", map[string]any{"auth_index": current.AuthIndex, "method": "POST", "url": strings.TrimRight(base, "/") + path, "header": headers, "data": doc.String()}, &response, int64(limit)*6+16384)
 	if err != nil {
 		s.Error = scrubError(err)
 		return
 	}
 	confirmProbe := func() bool {
-		after, readErr := h.CredentialSnapshot(ctx, expected.AuthID, expected.AuthIndex)
-		if readErr != nil || !sameSnapshot(after, expected) {
+		after, readErr := h.CredentialSnapshot(ctx, current.AuthID, current.AuthIndex)
+		var rejected *scopeRejection
+		if readErr != nil && !(errors.As(readErr, &rejected) && rejected.detail.Code == "identity_conflict") {
+			s.Error = "could not read credential after management probe"
+			return false
+		}
+		if !sameSnapshot(after, current) {
 			s.Error = "credential changed during management probe"
 			s.Evidence.ConditionsChanged = true
 			return false
@@ -669,6 +674,20 @@ func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample)
 		}
 		s.Output, s.ResponseModel, s.Usage = c.text.String(), c.model, c.usage
 	}
+	if errors.Is(err, errResponseTokenLimit) {
+		// Store only the verified terminal reason and usage for a management rule.
+		model, usage := s.ResponseModel, s.Usage
+		s.Output, s.ResponseModel, s.Usage = "", "", nil
+		if model != e.Model {
+			s.Error = "unconfirmed response model"
+			return
+		}
+		if !confirmProbe() {
+			return
+		}
+		s.ExecutionStatus, s.Reason, s.Usage = "incomplete", errResponseTokenLimit.Error(), usage
+		return
+	}
 	if err != nil {
 		s.Error = scrubError(err)
 		return
@@ -685,15 +704,25 @@ func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample)
 	return
 }
 
-// Only the complete terminal Responses object is evidence; deltas, truncation,
-// refusals, tool calls and successful HTTP statuses alone cannot pass a round.
+var errResponseTokenLimit = errors.New("response output token limit reached")
+
+// Partial terminal text can be shown with a token-limit error. Only a complete
+// terminal answer can pass a round. Intermediate deltas are never evidence.
 func parseManagedResponses(body string) (string, string, *Usage, error) {
 	var terminal ojson.Result
-	var responseID, responseModel string
+	var responseID, responseModel, terminalEvent, eventName string
 	done := false
 	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event:") {
+		if line == "" {
+			eventName = ""
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if name, ok := strings.CutPrefix(line, "event:"); ok {
+			eventName = strings.TrimSpace(name)
 			continue
 		}
 		if !strings.HasPrefix(line, "data:") {
@@ -711,32 +740,39 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 			return "", "", nil, fmt.Errorf("invalid responses event")
 		}
 		event := ojson.Parse(raw)
+		kind := event.Get("type").String()
+		if (strings.HasPrefix(eventName, "response.") || eventName == "error") && eventName != kind {
+			return "", "", nil, fmt.Errorf("conflicting responses event type")
+		}
 		if !observeResponseIdentity(event.Get("response.id"), &responseID) || !observeResponseIdentity(event.Get("response_id"), &responseID) ||
 			!observeResponseIdentity(event.Get("response.model"), &responseModel) {
 			return "", "", nil, fmt.Errorf("conflicting responses identity")
 		}
-		switch event.Get("type").String() {
-		case "error", "response.failed", "response.incomplete":
+		if terminalEvent != "" {
+			return "", "", nil, fmt.Errorf("event after responses completion")
+		}
+		switch kind {
+		case "error", "response.failed":
 			return "", "", nil, fmt.Errorf("incomplete responses result")
-		case "response.completed":
-			if terminal.Exists() {
-				return "", "", nil, fmt.Errorf("duplicate responses completion")
-			}
+		case "response.incomplete", "response.completed":
+			terminalEvent = kind
 			terminal = event.Get("response")
-		default:
-			if terminal.Exists() {
-				return "", "", nil, fmt.Errorf("event after responses completion")
-			}
 		}
 	}
-	if terminal.Get("status").String() != "completed" || terminal.Get("error").Raw != "" && terminal.Get("error").Raw != "null" {
+	status := terminal.Get("status").String()
+	details := terminal.Get("incomplete_details")
+	tokenLimited := terminalEvent == "response.incomplete" && status == "incomplete" && details.Get("reason").String() == "max_output_tokens"
+	if responseErr := terminal.Get("error"); responseErr.Exists() && responseErr.Raw != "null" {
+		return "", "", nil, fmt.Errorf("responses result contains an error")
+	}
+	if !tokenLimited && (terminalEvent != "response.completed" || status != "completed") {
 		return "", "", nil, fmt.Errorf("missing completed responses result")
 	}
-	if details := terminal.Get("incomplete_details"); details.Exists() && details.Raw != "null" {
+	if !tokenLimited && details.Exists() && details.Raw != "null" {
 		return "", "", nil, fmt.Errorf("responses result contains incomplete details")
 	}
 	output := terminal.Get("output")
-	if !output.IsArray() {
+	if !output.IsArray() && !(tokenLimited && !output.Exists()) {
 		return "", "", nil, fmt.Errorf("invalid responses output")
 	}
 	var text strings.Builder
@@ -749,7 +785,11 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 		if item.Get("type").String() != "message" {
 			return "", "", nil, fmt.Errorf("non-answer responses output")
 		}
-		if item.Get("status").String() != "completed" {
+		itemStatus := item.Get("status").String()
+		if itemStatus != "completed" && !(tokenLimited && itemStatus == "incomplete") {
+			if tokenLimited {
+				return "", "", nil, fmt.Errorf("invalid partial responses message status")
+			}
 			completionErr = fmt.Errorf("unconfirmed responses message status")
 		}
 		if role := item.Get("role"); role.Exists() && (role.Type != ojson.String || role.String() != "assistant") {
@@ -779,7 +819,7 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 		}
 		answerSeen = !commentary
 	}
-	if !answerSeen {
+	if !tokenLimited && !answerSeen {
 		return "", "", nil, fmt.Errorf("missing final responses answer")
 	}
 	model := terminal.Get("model")
@@ -791,5 +831,8 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 	_ = doc.Set("prompt_tokens", u.Get("input_tokens").Value())
 	_ = doc.Set("completion_tokens", u.Get("output_tokens").Value())
 	_ = doc.Set("total_tokens", u.Get("total_tokens").Value())
+	if tokenLimited {
+		completionErr = errResponseTokenLimit
+	}
 	return text.String(), strings.TrimSpace(model.String()), parseUsage(ojson.ParseBytes(doc.Bytes())), completionErr
 }

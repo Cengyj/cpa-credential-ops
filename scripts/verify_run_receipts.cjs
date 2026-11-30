@@ -163,7 +163,7 @@ async function main() {
       assert.equal(await page.locator('#model-note').textContent(), '');
       assert.doesNotMatch(await setup.innerText(), /可选\s*14\s*个模型/);
       await changeTarget({ credential_handling: 'disabled', error_policy_block: history, manual_disabled: true, runtime_status: 'disabled', effective_available: false });
-      assert.equal(await summary.textContent(), '目标凭证当前仍在 CPA 停用，停用期间退出答题和恢复复检。');
+      assert.match(await summary.textContent(), /停用.*无法核实定向测试能力/);
       assert.doesNotMatch(await setup.innerText(), policyText);
       assert(await submit(page).isEnabled());
       await page.locator('#run-form').evaluate(form => form.requestSubmit());
@@ -236,7 +236,7 @@ async function main() {
       await cacheDisabled();
       await screenshot(page, 'disabled-capability-ready');
       await attempt();
-      assert.equal(posts.length, 0, 'A still-disabled target must not create a model task');
+      assert.equal(posts.length, 0, 'A disabled target without confirmed diagnostic capability must not create a model task');
       control.targetState = { models: ['fixture-visual'], reasoning: {} };
       await attempt();
       assert.equal(posts.length, 0, 'A model absent from the current enabled directory must not create a model task');

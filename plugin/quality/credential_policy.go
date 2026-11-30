@@ -778,7 +778,7 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	if !en.decisionCurrentLocked(run, r) {
 		return
 	}
-	// A file write needs a current file snapshot, even for the same CPA ID and index.
+	// Recheck the file identity and disabled state before journaling a write.
 	if err != nil || current.ProviderMechanism != "" || r.boundOriginChanged(current.AuthID, objectOAuth) || !sameSnapshot(current, *run.Config.ManagedProbe) {
 		out.ActionStatus = "credential_changed"
 		_ = en.commitManagedDecisionLocked(c, r.ID, run.ID)
@@ -865,12 +865,12 @@ func (en *Engine) decideManagedLocked(run *Run, r *Rule, c *changeSet) {
 	if !restore {
 		en.cancelManagedRuns(c, current.AuthID, run.ID)
 	}
-	detail := "Complete management probe round; exact credential snapshot checked before requesting CPA action"
+	detail := "Complete management probe round; credential ID, index, filename, provider and disabled state matched before requesting CPA action"
 	if condition != "" {
-		detail = "Confirmed upstream condition " + condition + "; exact credential snapshot checked before requesting CPA action"
+		detail = "Confirmed upstream condition " + condition + "; credential ID, index, filename, provider and disabled state matched before requesting CPA action"
 	}
 	if catalogAction {
-		detail = "CPA credential catalog confirmed the selected model was not registered; no upstream request; exact credential snapshot checked before requesting CPA action"
+		detail = "CPA credential catalog confirmed the selected model was not registered; no upstream request; credential ID, index, filename, provider and disabled state matched before requesting CPA action"
 	}
 	if restore && !activeDisposition(prior) {
 		detail = "Manually disabled credential passed every sample in the all-credentials rule; requesting enablement"

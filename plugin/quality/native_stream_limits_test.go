@@ -96,23 +96,28 @@ func nativeStreamChunks(t *testing.T, answer string, sse bool) [][]byte {
 	return chunks
 }
 
+func offlineStreamHost(t *testing.T) *NativeHost {
+	t.Helper()
+	return &NativeHost{Call: func(method string, _, out any) error {
+		switch method {
+		case "host.auth.list":
+			return decode([]byte(`{"files":[{"id":"auth-a","auth_index":"index-a","provider":"offline"}]}`), out)
+		case "host.auth.models":
+			return decode([]byte(`{"credentials":[{"id":"auth-a","auth_index":"index-a","provider":"offline","models":["a"]}]}`), out)
+		case "host.auth.get_runtime":
+			return decode([]byte(`{"auth":{"id":"auth-a","auth_index":"index-a","provider":"offline","status":"active","source":"file"}}`), out)
+		}
+		t.Fatalf("unexpected credential callback %s", method)
+		return nil
+	}}
+}
+
 func TestManualNativeHTMLStreamUsesAnswerLimitForOAuthFile(t *testing.T) {
 	answer := "<!DOCTYPE html><html><body><svg>" + strings.Repeat(`<path d="M0 0L10 10"/>`, 400) + "</svg></body></html>"
 	for _, sse := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sse=%v", sse), func(t *testing.T) {
 			en, _, _ := semanticsEngine(t)
-			host := &NativeHost{Call: func(method string, _, out any) error {
-				switch method {
-				case "host.auth.list":
-					return decode([]byte(`{"files":[{"id":"auth-a","auth_index":"index-a","provider":"offline"}]}`), out)
-				case "host.auth.models":
-					return decode([]byte(`{"credentials":[{"id":"auth-a","auth_index":"index-a","provider":"offline","models":["a"]}]}`), out)
-				case "host.auth.get_runtime":
-					return decode([]byte(`{"auth":{"id":"auth-a","auth_index":"index-a","provider":"offline","status":"active","source":"file"}}`), out)
-				}
-				t.Fatalf("unexpected credential callback %s", method)
-				return nil
-			}}
+			host := offlineStreamHost(t)
 			config := lifeConfig()
 			en.host = host
 			config.QuestionID, config.Judge.Mode = "visual-pelican-html", "manual"

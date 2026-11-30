@@ -6,6 +6,7 @@ const {spawn}=require('node:child_process');
 const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const assets=new Set(require('../plugin/ui/public_assets.json'));
 const root=path.join(__dirname,'..');
 const before=path.resolve(process.env.BASELINE_UI||path.join(root,'artifacts/codex-route-policy-0.32.4/context-local-final/plugin/ui'));
 const out=path.resolve(process.env.UI_OUTPUT||path.join(root,'artifacts/optimization-2026-11-28/ui-benchmark.json'));
@@ -35,7 +36,7 @@ async function main(){
               const req=route.request(),u=new URL(req.url());assert.equal(u.origin,origin);
               if(u.pathname.startsWith(prefix+'/')){if(req.method()==='GET')reads.push(u.pathname.slice(prefix.length)+u.search);else writes.push(req.method()+' '+u.pathname);return route.continue();}
               const asset=u.pathname==='/'?'index.html':u.pathname.split('/').at(-1);
-              if(['index.html','app.js','client.js','view.js','login.js','style.css','workspace.js','commands.js','conversion.js','markup.js','tasks.js','run-state.js'].includes(asset)){
+              if(assets.has(asset)){
                 const file=path.join(directory,asset);if(fs.existsSync(file))return route.fulfill({body:fs.readFileSync(file),contentType:asset.endsWith('.js')?'text/javascript':asset.endsWith('.css')?'text/css':'text/html'});
               }
               return route.continue();

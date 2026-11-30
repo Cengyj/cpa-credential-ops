@@ -7,6 +7,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_UI_NAMES = ('index.html', 'app.js', 'client.js', 'view.js', 'login.js', 'style.css')
+WORKSPACE_UI_NAMES = (*LEGACY_UI_NAMES, 'workspace.js', 'commands.js', 'conversion.js', 'markup.js', 'tasks.js', 'run-state.js')
 UI_NAMES = tuple(json.loads((ROOT / 'plugin/ui/public_assets.json').read_text()))
 
 
@@ -56,7 +57,13 @@ def validate_package_ui(manifest, root):
     if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('invalid plugin version in build manifest')
     assets = manifest['ui_source_sha256']
-    names = UI_NAMES if tuple(map(int, version.split('.'))) >= (0, 32, 0) else LEGACY_UI_NAMES
+    release = tuple(map(int, version.split('.')))
+    if release < (0, 32, 0):
+        names = LEGACY_UI_NAMES
+    elif release < (0, 35, 2):
+        names = WORKSPACE_UI_NAMES
+    else:
+        names = UI_NAMES
     if set(assets) != set(names) or not all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v) for v in assets.values()):
         raise ValueError('invalid public asset inventory in build manifest')
     checkout = re.search(r'^const Version = "([^"]+)"$', (root / 'plugin/quality/types.go').read_text(), re.M)
@@ -67,7 +74,7 @@ def validate_package_ui(manifest, root):
             if digest(root / 'plugin/ui' / name) != expected:
                 raise ValueError('current UI differs from built package: ' + name)
     # Archived releases have their own asset digests and cache contract.
-    return tuple(map(int, version.split('.'))) >= (0, 30, 10)
+    return release >= (0, 30, 10)
 
 
 def verify_public_assets(assets, revalidates, get):

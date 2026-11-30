@@ -2,7 +2,7 @@
 
 Credential Ops 是官方 CLIProxyAPI 的独立原生插件，通过公开 SDK 提供账号登录、凭证管理、智商测试与定时质量运维。[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) · [English](README.md) · [版本下载](https://github.com/Cengyj/cpa-credential-ops/releases)
 
-当前版本为 **插件 0.35.1 / UI 15.2.0 / Go＋Sobek 2.3.0**。
+当前源码为 **插件 0.35.2 / UI 15.2.1 / Go＋Sobek 2.3.0**。商店已发布版本为 **0.35.1 / UI 15.2.0**。
 
 ## 统一命名
 
@@ -28,6 +28,7 @@ https://raw.githubusercontent.com/Cengyj/cpa-credential-ops/main/registry.json
 
 - 账号管理：密码与 TOTP 登录、凭证转换、显式重置 2FA 和退出设备操作。
 - 智商测试支持冻结题目、多样本、原始回答、历史及导出。回答卡片和放大窗口可重播 HTML 或 SVG 原文中的 CSS 与 SVG 动画。[绘图题与作品预览](docs/SUB2API_QUESTION_TEST_CN.md)
+- 管理员或质量规则停用凭证后，仍可对受支持的 OAuth 文件或单条 Codex 密钥发起手动智商测试。测试期间业务保持停用。[支持范围与操作](docs/UI_CN.md#题目测试)
 - 质量运维：OAuth 凭证与 Codex API Key 路由范围、可选定时、独立答错和上游错误策略。
 - 后台记录：任务历史、幂等回执、并发限制和未知写入不重放。
 - 用量统计：按 UTC 日累计调用与 token，不设置插件每日额度；请求输出上限和上游账号配额各自生效。

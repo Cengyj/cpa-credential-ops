@@ -127,7 +127,8 @@ func (f *configAdapterFixture) routes() []providerRoute {
 				r := providerRoute{family: family, name: configText(group["name"]), executor: family, base: configText(group["base-url"]), unit: "route", key: k, keys: keys, group: group}
 				r.proxy = configText(r.effective("proxy-url"))
 				r.prefix = strings.Trim(configText(r.effective("prefix")), "/")
-				r.disabled = hasProviderWildcard(configStrings(r.effective("excluded-models")))
+				groupDisabled, _ := group["disabled"].(bool)
+				r.disabled = groupDisabled || hasProviderWildcard(configStrings(r.effective("excluded-models")))
 				if family == "openai-compatibility" {
 					r.executor = compatibilityExecutor(r.name)
 					r.unit = "group"
@@ -240,8 +241,15 @@ func TestManualRegisteredProviderWithPersistedErrorSuspension(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := en.managed[selected.id]
-	if _, err := en.Submit(ctx, config); err == nil {
-		t.Fatal("manual test admitted a provider still disabled in CPA")
+	disabled, err := en.Submit(ctx, config)
+	if err != nil || !disabled.Config.manualDisabledProbe() {
+		t.Fatal("confirmed disabled provider was not bound for one manual test", err)
+	}
+	en.executeTask(en.nextRunnableLocked())
+	result, err := en.Run(disabled.ID)
+	if err != nil || len(result.Samples) != 1 || result.Samples[0].Output != "4" || result.ActionStatus != "not_applicable" ||
+		f.calls != 1 || f.writes != 0 || f.attempts != 0 || en.managed[selected.id] != old {
+		t.Fatal("manual provider probe changed the disabled route or handling owner", err)
 	}
 
 	f.mu.Lock()
@@ -258,7 +266,7 @@ func TestManualRegisteredProviderWithPersistedErrorSuspension(t *testing.T) {
 	en.executeTask(en.nextRunnableLocked())
 	stored, err := en.Run(run.ID)
 	if err != nil || stored.Status != "completed" || len(stored.Samples) != 1 || stored.Samples[0].Output != "4" ||
-		f.calls != 1 || f.lastKey != "single-key-two" || f.lastRequest["model"] != "wire" || stored.Samples[0].Evidence.Path != providerConfigProbe {
+		f.calls != 2 || f.lastKey != "single-key-two" || f.lastRequest["model"] != "wire" || stored.Samples[0].Evidence.Path != providerConfigProbe {
 		t.Fatal("manual test did not complete through the selected Codex configuration", stored, err, f.calls)
 	}
 	batch, err := en.dispatchRule(ctx, rule.ID, rule.Revision, false)
@@ -275,7 +283,7 @@ func TestManualRegisteredProviderWithPersistedErrorSuspension(t *testing.T) {
 	f.mu.Unlock()
 	en.execute(pending.ID)
 	stale, err := en.Run(pending.ID)
-	if err != nil || stale.Status != "blocked" || f.attempts != 0 || f.calls != 1 {
+	if err != nil || stale.Status != "blocked" || f.attempts != 0 || f.calls != 2 {
 		t.Fatal("changed in-flight provider configuration used an old frozen request", stale, err)
 	}
 	current, err := en.Submit(ctx, config)
@@ -284,8 +292,29 @@ func TestManualRegisteredProviderWithPersistedErrorSuspension(t *testing.T) {
 	}
 	en.execute(current.ID)
 	fresh, err := en.Run(current.ID)
-	if err != nil || fresh.Status != "completed" || f.attempts != 0 || f.calls != 2 {
+	if err != nil || fresh.Status != "completed" || f.attempts != 0 || f.calls != 3 {
 		t.Fatal("current Codex configuration did not execute without management writes", fresh, err)
+	}
+}
+
+func TestManualDisabledCodexGroupPinsOnlySelectedRoute(t *testing.T) {
+	f := newConfigAdapterFixture(t)
+	en, _, _ := semanticsEngine(t)
+	en.host = f.host
+	group := f.groups["codex"][0]
+	group["disabled"] = true
+	route := f.selectedCodex("single-key-two")
+	config := RunConfig{AuthID: route.id, Provider: route.executor, ExpectedAuthIndex: route.index, ExpectedObjectType: objectProvider,
+		Models: []string{"alias"}, QuestionID: "logic-candy", Judge: Judge{Mode: "manual"}}
+	run, err := en.Submit(t.Context(), config)
+	if err != nil || !run.Config.manualDisabledProbe() {
+		t.Fatal("could not admit a verified disabled group member", err)
+	}
+	en.execute(<-en.queue)
+	got, err := en.Run(run.ID)
+	if err != nil || got.Status != "completed" || len(got.Samples) != 1 || got.Samples[0].Output != "4" || f.lastKey != "single-key-two" ||
+		f.calls != 1 || f.writes != 0 || f.attempts != 0 || group["disabled"] != true || len(en.managed) != 0 {
+		t.Fatal("manual group test did not preserve both routes and use only the chosen key", err, got)
 	}
 }
 

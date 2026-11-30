@@ -150,7 +150,7 @@ async function main() {
     const out = process.env.UI_OUTPUT; if (out) await fs.mkdir(out, { recursive: true });
     const capture = name => out && page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' });
     const prefix = '/v0/management/plugins/credential-ops', posts = [], errors = [], results = [], previewRequests = [], previewAttempts = [], previewFailures = [], externalRequests = [], popups = [], runs = new Map();
-    let run, detailReads = 0;
+    let run, visualQuestion, currentBudget, pendingReceipt, detailReads = 0;
     const refresh = async () => { await page.click('#refresh'); await page.waitForSelector('#refresh:not([aria-busy=true])'); };
     const showHistory = () => page.locator('[data-manual-view=history]:visible,[data-manual-pane=history]:visible').first().click();
     const publish = samples => { run = { ...run, status: 'completed', samples }; runs.set(run.id, run); };
@@ -168,8 +168,10 @@ async function main() {
       const api = url.pathname.slice(prefix.length);
       if (api === '/runs' && req.method() === 'POST') {
         const config = req.postDataJSON(); posts.push(config);
-        run = { id: 'synthetic-html-run', source: 'manual_test', status: 'running', action_status: 'not_applicable', created_at: '2026-11-21T08:00:00Z',
-          config: { ...config, parameters: { ...config.parameters, max_tokens: 2048 }, question: { id: config.question_id, title: '鹈鹕骑自行车（HTML）', kind: 'visual' } }, samples: [] };
+        if (pendingReceipt) await pendingReceipt;
+        const parameters = { ...config.parameters, max_tokens: config.parameters.max_tokens ?? currentBudget };
+        run = { id: 'synthetic-html-run-' + posts.length, source: 'manual_test', status: 'running', action_status: 'not_applicable', created_at: '2026-11-21T08:00:00Z',
+          config: { ...config, parameters, question: visualQuestion }, samples: [] };
         runs.set(run.id, run); return route.fulfill({ status: 202, json: { run_id: run.id } });
       }
       assert.equal(req.method(), 'GET', 'Only the synthetic manual run may be submitted');
@@ -177,10 +179,21 @@ async function main() {
       if (api === '/runs' && url.searchParams.get('source') === 'manual_test') return route.fulfill({ json: { items: [...runs.values()].map(historySummary), total: runs.size, offset: 0 } });
       return route.continue();
     });
+    const apiRead = resource => page.waitForResponse(response => new URL(response.url()).pathname === prefix + resource && response.request().method() === 'GET');
+    const questionsRead = apiRead('/questions'), targetsRead = apiRead('/targets');
     await page.goto(info.url); await page.click('#connection-open'); await page.fill('#management-key', info.management_key);
     await page.click('#connection-form button[type=submit]'); await page.waitForSelector('body.connected');
     await page.click('[data-page=manual]'); await page.selectOption('#target', 'fixture-quality-primary');
-    await page.selectOption('#models', 'fixture-visual'); await page.selectOption('#question', 'visual-pelican-html');
+    const preset = (await (await questionsRead).json()).items.find(question => question.id === 'visual-pelican-html');
+    ({ manual_output_tokens: currentBudget, ...visualQuestion } = preset);
+    assert.equal(currentBudget, 4096);
+    const targets = (await (await targetsRead).json()).items;
+    await page.selectOption('#models', 'fixture-visual');
+    for (const id of ['visual-pelican-html', 'logic-candy', 'visual-pelican-html']) {
+      await page.selectOption('#question', id);
+      assert.equal((await page.inputValue('#prompt')) === visualQuestion.prompt, id === visualQuestion.id);
+    }
+    assert.equal(posts.length, 0, 'Switching the question only changes the draft');
     await page.fill('#samples', '1'); await page.click('#run-submit');
     await page.locator('#run-meta .run-execution-summary strong').filter({ hasText: /^执行中$/ }).waitFor();
     assert.equal(posts.length, 1); assert.equal(posts[0].question_id, 'visual-pelican-html');
@@ -353,7 +366,87 @@ async function main() {
     results.push({ id: 'sandbox-local-svg-only-css-smil-preserved', previewRequests, blockedAttempts: previewFailures, externalRequests, popups });
     const oversized = '<html><body>' + 'x'.repeat(1024 * 1024) + '</body></html>'; publish([sample(oversized)]); await refresh();
     assert.equal(await card(0).locator('[data-inline-preview]').count(), 0); assert.match(await card(0).innerText(), /1 MiB|预览.*上限/); assert.equal(await card(0).locator('.answer-text').textContent(), oversized); results.push({ id: 'oversized-preview-falls-back-with-exact-source' });
-    assert.equal(posts.length, 1); assert.deepEqual(errors, []); assert.deepEqual(await sourceHashes(), initialSourceHashes, 'UI assets changed during verification');
+    assert.equal(posts.length, 1);
+
+    const sameBudget = page.locator('#run-rerun'), higherBudget = page.locator('#run-rerun-budget');
+    const openHistorical = async id => {
+      await showHistory();
+      await page.locator(`[data-run="${id}"]`).click();
+      await page.waitForFunction(id => document.getElementById('run-frozen-data').textContent.includes(id), id);
+    };
+    const requestFields = post => {
+      const { idempotency_key, ...fields } = post;
+      assert(idempotency_key);
+      return fields;
+    };
+    const legacyRequest = { ...requestFields(posts[0]), models: ['fixture-reasoner'], seed: 17,
+      parameters: { stream: true, max_tokens: 2048, reasoning_effort: 'high', temperature: 0 } };
+    const partialSample = sample(partialHTML, { model: legacyRequest.models[0], execution_status: 'incomplete', reason: 'response output token limit reached' });
+    const legacy = { ...run, id: 'legacy-pelican-token-limit', config: { ...legacyRequest, question: visualQuestion }, samples: [partialSample] };
+    const originalRecord = structuredClone(legacy);
+    runs.set(legacy.id, legacy);
+    const disabled = targets.find(target => target.retained_pause);
+    const locked = { ...legacy, id: 'locked-pelican-token-limit', config: { ...legacy.config, auth_id: disabled.auth_id, expected_auth_index: disabled.auth_index } };
+    runs.set(locked.id, locked);
+    const ineligible = [
+      { ...legacy, id: 'unchanged-budget', config: { ...legacy.config, parameters: { ...legacyRequest.parameters, max_tokens: currentBudget } } },
+      { ...legacy, id: 'byte-limit', samples: [{ ...partialSample, execution_status: 'failed', error: 'response answer limit exceeded', reason: '' }] },
+      { ...legacy, id: 'timed-out', samples: [{ ...partialSample, execution_status: 'failed', error: 'context deadline exceeded', reason: '' }] },
+      { ...legacy, id: 'older-question', config: { ...legacy.config, question: { ...visualQuestion, version: '1', prompt: 'Draw a pelican riding a bicycle in HTML.' } } },
+    ];
+    for (const record of ineligible) runs.set(record.id, record);
+    await refresh();
+    for (const record of ineligible) {
+      await openHistorical(record.id);
+      assert(await higherBudget.isHidden(), record.id + ' must not offer a higher output limit');
+    }
+    await openHistorical(locked.id);
+    assert(await higherBudget.isVisible() && await higherBudget.isDisabled() && await sameBudget.isDisabled(),
+      'Both retry actions respect the retained quality pause');
+    await openHistorical(legacy.id);
+    assert.equal(await higherBudget.innerText(), '提高输出上限再测');
+    assert.match(await card(0).locator('.sample-meta').innerText(), /请求输出上限\s*2,048 token/);
+    assert.equal(await card(0).locator('.sample-reason').innerText(), '回答达到输出 token 上限，未能完整生成。');
+    assert.equal(posts.length, 1, 'Opening partial histories cannot submit a test');
+
+    await sameBudget.click();
+    await page.locator('#run-cancel').waitFor();
+    assert.equal(posts.length, 2);
+    assert.deepEqual(requestFields(posts[1]), legacyRequest);
+    publish([partialSample]);
+    await refresh();
+    await openHistorical(legacy.id);
+    let releaseReceipt;
+    pendingReceipt = new Promise(resolve => { releaseReceipt = resolve; });
+    const submitted = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === prefix + '/runs');
+    try {
+      await higherBudget.click();
+      await submitted;
+      assert(await higherBudget.isDisabled() && await sameBudget.isDisabled(), 'Both actions are locked while the new request is in flight');
+    } finally { releaseReceipt(); pendingReceipt = null; }
+    await page.locator('#run-cancel').waitFor();
+    assert.equal(posts.length, 3);
+    const higherRequest = structuredClone(legacyRequest);
+    higherRequest.parameters.max_tokens = currentBudget;
+    assert.deepEqual(requestFields(posts[2]), higherRequest, 'Only the output budget changes to the higher limit offered to the user');
+    assert.equal(new Set(posts.map(post => post.idempotency_key)).size, 3);
+    assert.equal(run.config.parameters.max_tokens, currentBudget);
+    const newID = run.id;
+    await openHistorical(legacy.id);
+    assert(await higherBudget.isVisible() && await higherBudget.isDisabled() && await sameBudget.isDisabled(),
+      'A running manual test also locks both actions when revisiting the old result');
+    publish([sample(completeHTML, { model: legacyRequest.models[0] })]);
+    await refresh();
+    await openHistorical(legacy.id);
+    assert.equal(await card(0).locator('.answer-text').textContent(), partialHTML);
+    assert.deepEqual(runs.get(legacy.id), originalRecord);
+    await openHistorical(newID);
+    await (await frameFor(inline(0))).locator('svg circle').waitFor();
+    assert.equal(await card(0).locator('.answer-text').textContent(), completeHTML);
+    assert(await higherBudget.isHidden());
+    assert.equal(posts.length, 3, 'One click per retry produced one new request each');
+    results.push({ id: 'manual-pelican-budget-retry', originalBudget: 2048, newBudget: currentBudget, explicitReruns: 2, originalPreserved: true });
+    assert.deepEqual(errors, []); assert.deepEqual(await sourceHashes(), initialSourceHashes, 'UI assets changed during verification');
     if (out) await fs.writeFile(path.join(out, 'manual-html.json'), JSON.stringify({ sourceHashes: initialSourceHashes, request: posts[0], results, detailReads, modelCalls: 0, credentialWrites: 0 }, null, 2) + '\n');
     console.log('Manual HTML/SVG motion and replay, scrolling, modal, history, original answers, partial states and network isolation passed.');
   } finally { await browser?.close(); fixture.kill(); await exit; }

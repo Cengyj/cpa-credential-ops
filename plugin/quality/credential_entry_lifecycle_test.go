@@ -74,6 +74,7 @@ func TestOwnedRecoveryRejectsMutationInsideRoundButKeepsOwnership(t *testing.T) 
 	if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_changed" || len(f.patches) != 1 || !f.entries["one"].Disabled || f.engine.managed["one"] != owner {
 		t.Fatal("stale round wrote or lost long-term ownership", runs, err)
 	}
+	f.renameFile("one", owner.Snapshot.Name)
 	f.engine.host = f.host
 	runs, err = f.round(t, rule)
 	if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_restored" || len(f.patches) != 2 || f.disabledProbes != 4 {

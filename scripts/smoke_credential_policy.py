@@ -33,7 +33,11 @@ def main(package, output, interrupt_status=False, upstream_errors=False, scope_s
     delete_during_write = delete_during_write or browser_delete
     interrupt_status = interrupt_status or delete_during_write
     manifest = json.loads((package / 'build-manifest.json').read_text())
-    if manifest.get('arch') == 'amd64':
+    official_baseline = Path(__file__).resolve().parents[1] / 'host-patches/official-8.0.76-baseline.json'
+    official_package = manifest.get('host_source', {}).get('baseline_sha256') == hashlib.sha256(official_baseline.read_bytes()).hexdigest()
+    if official_package and manifest.get('arch') in ('amd64', 'arm64') and manifest.get('host_version') == '8.0.76':
+        host, host_label, platform = HOST, 'unchanged official 8.0.76', 'linux/' + manifest['arch']
+    elif manifest.get('arch') == 'amd64':
         baseline = load_baseline()
         verify_package(manifest, baseline)
         inspect_image(baseline, docker)
@@ -739,7 +743,7 @@ if __name__ == '__main__':
     modes.add_argument('--error-suspensions', action='store_true', help='verify error-disabled credentials stay excluded after restart and real cron triggers')
     modes.add_argument('--credential-replacements', action='store_true', help='verify an enabled replacement or renewed file can be tested and handled with current evidence')
     modes.add_argument('--runtime-policy', action='store_true', help='induce an official-host runtime error and verify current probe evidence and writes')
-    modes.add_argument('--manual-readmission', action='store_true', help='verify manual and rule testing after external CPA enablement without acknowledgement')
+    modes.add_argument('--manual-readmission', action='store_true', help='verify manual tests while disabled and rule readmission after external CPA enablement')
     modes.add_argument('--scheduled-addition', action='store_true', help='verify a dynamic timer discovers a credential added after an empty round without panel traffic')
     modes.add_argument('--rule-history-clear', action='store_true', help='clear completed history while preserving confirmed error dispositions through restart')
     modes.add_argument('--policy-transition', action='store_true', help='hold policy verification across history clear and process termination')

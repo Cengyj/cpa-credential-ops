@@ -3,6 +3,7 @@ package quality
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -83,7 +84,16 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 	if index == "" && e.ManagedProbe != nil {
 		index = e.ManagedProbe.AuthIndex
 	}
-	r, err := h.pinnedConfiguredRoute(ctx, e.AuthID, index)
+	pinRoute := h.pinnedConfiguredRoute
+	manualDisabled := e.Source == "manual_test" && e.ManagedProbe != nil
+	if manualDisabled {
+		if !e.ManagedProbe.Disabled || e.AuthIndex == "" || e.AuthIndex != e.ManagedProbe.AuthIndex {
+			s.ExecutionStatus, s.Error = "skipped", "手动探测的停用路由索引未绑定。"
+			return
+		}
+		pinRoute = h.pinnedManualProviderRoute
+	}
+	r, err := pinRoute(ctx, e.AuthID, index)
 	if err != nil || r.family != "codex" || e.Provider != r.executor {
 		s.ExecutionStatus = "skipped"
 		s.Error = "未能核实所选 Codex 供应商路由。"
@@ -138,7 +148,7 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		limit = 262144
 	}
 	wireLimit := limit
-	if e.ManagedProbe == nil && response.StatusCode >= 200 && response.StatusCode < 300 {
+	if (e.ManagedProbe == nil || manualDisabled) && response.StatusCode >= 200 && response.StatusCode < 300 {
 		wireLimit = streamTransportLimit(limit)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(wireLimit)+1))
@@ -146,7 +156,7 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		s.Error = "未收到完整且在大小限额内的供应商响应。"
 		return
 	}
-	after, err := h.pinnedConfiguredRoute(ctx, e.AuthID, expected.AuthIndex)
+	after, err := pinRoute(ctx, e.AuthID, expected.AuthIndex)
 	if err != nil || !sameSnapshot(after.snapshot(), expected) || after.etag != r.etag || after.probeModel(e.Model) != wire {
 		s.Evidence.ConditionsChanged = true
 		s.Error = "定向探测期间 CPA 配置或身份已变化。"
@@ -161,7 +171,8 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		return
 	}
 	output, model, usage, err := parseProviderAnswer(r.family, raw, limit)
-	if err != nil || model == "" || strings.TrimSpace(output) == "" {
+	tokenLimited := errors.Is(err, errResponseTokenLimit)
+	if model == "" || !tokenLimited && (err != nil || strings.TrimSpace(output) == "") {
 		s.ExecutionStatus = "incomplete"
 		s.Error = "未收到可核实的完整最终回答。"
 		return
@@ -182,6 +193,10 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		return
 	}
 	s.Output, s.ResponseModel, s.Usage = output, model, usage
+	if tokenLimited {
+		s.ExecutionStatus, s.Reason = "incomplete", errResponseTokenLimit.Error()
+		return
+	}
 	s.Evidence.ResolvedModel = model
 	s.ExecutionStatus = "completed"
 	return

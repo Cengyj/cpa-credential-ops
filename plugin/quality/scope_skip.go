@@ -220,20 +220,6 @@ func modelCatalogSkip(t Target, model, reason string) ScopeSkipDetail {
 	return missingModel(model, reason)
 }
 
-// Report the first difference in the same comparisons used by sameSnapshot.
-func snapshotDifference(current, retained CredentialSnapshot) string {
-	switch {
-	case !sameCredential(current, retained):
-		return "凭证当前的路由标识或内容指纹与停用记录不一致。"
-	case current.Disabled != retained.Disabled:
-		return "凭证当前的停用状态与停用记录不一致。"
-	case current.UpdatedAt.IsZero() || !current.UpdatedAt.Equal(retained.UpdatedAt):
-		return "凭证当前的运行更新时间与停用记录不一致。"
-	default:
-		return "凭证当前的文件修改时间与停用记录不一致。"
-	}
-}
-
 func scopeRuntimeLabel(status string) string {
 	label := map[string]string{
 		"active": "活动（active）", "disabled": "停用（disabled）", "unknown": "未知（unknown）",

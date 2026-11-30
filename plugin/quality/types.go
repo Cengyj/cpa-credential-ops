@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const Version = "0.35.1"
+const Version = "0.35.2"
 
 const maxRuleModels = 50
 const maxManualModels = 16
@@ -114,6 +114,7 @@ type Frozen struct {
 	ProviderDependencies     []string            `json:"provider_dependencies,omitempty"`
 	ManualAccountFingerprint string              `json:"manual_account_fingerprint,omitempty"`
 	ManualPolicyActionID     string              `json:"manual_policy_action_id,omitempty"`
+	ManualProbeDisposition   string              `json:"manual_probe_disposition,omitempty"`
 	CatalogMissingModel      string              `json:"catalog_missing_model,omitempty"`
 	UpstreamErrorActions     map[string]string   `json:"upstream_error_actions,omitempty"`
 	ManagedProbe             *CredentialSnapshot `json:"managed_probe,omitempty"`
@@ -253,7 +254,10 @@ type Rule struct {
 	IdentityVersion    string    `json:"identity_version,omitempty"`
 }
 type Target struct {
+	ManualProbeModels    []string `json:"manual_probe_models,omitempty"`
+	ManualProbeReason    string   `json:"manual_probe_reason,omitempty"`
 	providerProbeModels  map[string]bool
+	manualDefaultModels  *providerDefaultModelFilter
 	ProviderFamily       string `json:"provider_family,omitempty"`
 	reasoningModelIDs    map[string]string
 	ProviderGroupID      string `json:"provider_group_id,omitempty"`
@@ -281,6 +285,7 @@ type Target struct {
 	Reasoning            any              `json:"reasoning"`
 	IdentityVersion      string           `json:"identity_version"`
 	ManualDisabled       bool             `json:"manual_disabled"`
+	ManualProbeAvailable bool             `json:"manual_probe_available,omitempty"`
 	QualityPaused        bool             `json:"quality_paused"`
 	EffectiveAvailable   bool             `json:"effective_available"`
 	Reasons              []string         `json:"reasons"`

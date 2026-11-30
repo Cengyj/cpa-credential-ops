@@ -6,7 +6,7 @@ Credential Ops is a native plugin for the official CLIProxyAPI server. It provid
 
 ## Current version and naming
 
-Credential Ops **0.35.1** includes UI **15.2.0** and the embedded Go/Sobek login runtime **2.3.0**. The display name is **Credential Ops** and the native plugin ID is **credential-ops**. Library names, configuration, management/resource paths, browser storage, and package names use this identity. Go modules use the actual repository path.
+The source tree targets Credential Ops **0.35.2**, UI **15.2.1**, and the embedded Go/Sobek login runtime **2.3.0**. The published store package is **0.35.1** with UI **15.2.0**. The display name is **Credential Ops** and the native plugin ID is **credential-ops**. Library names, configuration, management/resource paths, browser storage, and package names use this identity. Go modules use the actual repository path.
 
 Release packages target **Linux amd64 (x86_64), glibc 2.34+**. The full package includes the account manager and embedded login runtime. GitHub builds test against unchanged official CPA **8.0.76** source. The separately recorded local CPA 8.1.4 fork is a different acceptance baseline.
 
@@ -24,6 +24,7 @@ Open **Credential Ops** in CPA, select **未连接**, and enter the management k
 
 - Account management with password/TOTP login, credential conversion, and explicit account security actions.
 - Manual model tests with frozen questions, multiple answers, history, and exports. Answer cards and enlarged previews can replay CSS and SVG animations from saved HTML or SVG responses. [Drawing question and preview](docs/SUB2API_QUESTION_TEST_CN.md)
+- Run a manual test on a supported OAuth credential or individual Codex API key after an operator or a quality rule disables it. The selected entry stays disabled for business traffic. [Supported targets and testing](docs/UI_CN.md#题目测试)
 - Scheduled checks for OAuth credentials and Codex API key routes with separate wrong-answer and upstream-error policies.
 - Background task history, durable command receipts, bounded concurrency, and explicit uncertain-write handling.
 - UTC daily call and token accounting without plugin-imposed daily quotas. Per-request output limits and upstream quotas still apply.

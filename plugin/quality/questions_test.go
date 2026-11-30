@@ -104,16 +104,24 @@ func TestManualQuestionOutputBudget(t *testing.T) {
 	zeroTemperature := 0.0
 	for _, scenario := range []struct {
 		name       string
+		question   string
 		mode       string
 		limit      int
 		parameters Parameters
 		want       int
 	}{
-		{name: "server default", limit: 4096, want: 2048},
-		{name: "budget below previous form default", mode: "manual", limit: 512, want: 512},
-		{name: "explicit historical parameters", mode: "manual", limit: 4096, parameters: Parameters{MaxTokens: 128, Temperature: &zeroTemperature}, want: 128},
-		{name: "explicit limit is not silently clamped", mode: "manual", limit: 512, parameters: Parameters{MaxTokens: 513}},
-		{name: "non-manual default unchanged", mode: "deterministic", limit: 4096, want: 1024},
+		{name: "server default", question: "logic-candy", limit: 4096, want: 2048},
+		{name: "budget below previous form default", question: "logic-candy", mode: "manual", limit: 512, want: 512},
+		{name: "explicit historical parameters", question: "logic-candy", mode: "manual", limit: 4096, parameters: Parameters{MaxTokens: 128, Temperature: &zeroTemperature}, want: 128},
+		{name: "explicit limit is not silently clamped", question: "logic-candy", mode: "manual", limit: 512, parameters: Parameters{MaxTokens: 513}},
+		{name: "non-manual default unchanged", question: "logic-candy", mode: "deterministic", limit: 4096, want: 1024},
+		{name: "HTML starts at the server limit", question: pelicanHTMLQuestionID, limit: 4096, want: 4096},
+		{name: "HTML uses increased limit", question: pelicanHTMLQuestionID, mode: "manual", limit: 12000, want: 12000},
+		{name: "HTML uses reduced limit", question: pelicanHTMLQuestionID, mode: "manual", limit: 512, want: 512},
+		{name: "HTML preserves explicit budget", question: pelicanHTMLQuestionID, mode: "manual", limit: 8192, parameters: Parameters{MaxTokens: 2048, Temperature: &zeroTemperature}, want: 2048},
+		{name: "HTML rejects explicit excess", question: pelicanHTMLQuestionID, limit: 4096, parameters: Parameters{MaxTokens: 4097}},
+		{name: "deterministic HTML keeps judging budget", question: pelicanHTMLQuestionID, mode: "deterministic", limit: 8192, want: 1024},
+		{name: "SVG keeps manual budget", question: "visual-pelican", mode: "manual", limit: 8192, want: 2048},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			engine, _ := lifeFixture(t)
@@ -123,7 +131,7 @@ func TestManualQuestionOutputBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			config := lifeConfig()
-			config.QuestionID = "logic-candy"
+			config.QuestionID = scenario.question
 			config.Judge.Mode = scenario.mode
 			config.Parameters = scenario.parameters
 			run, err := engine.Submit(context.Background(), config)

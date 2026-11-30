@@ -11,7 +11,11 @@ import {
   sampleWindow,
   copyRunConfig,
   credentialBlock,
+  manualDisabledProbe,
+  manualHandlingUncertain,
   manualIssueLabel,
+  manualModelInput,
+  manualModels,
   reasonLabel,
   credentialActions,
   configuredUpstreamActions,
@@ -29,6 +33,7 @@ import {
   splitRuleModels,
   safePreview,
   isPartialAnswer,
+  sampleReachedOutputTokenLimit,
   targetID,
   providerTargetName,
   frozenRunIdentity,
@@ -165,47 +170,6 @@ const taskCenter = createTaskCenter({
   visible: () => state.page === 'tasks' && pageDisplayed(), epoch: () => client.epoch,
   onFreshness: (failed, loading) => { if (state.connected && state.page === 'tasks') renderFreshness(failed, loading); },
 });
-
-let stopThemeFollowing = () => {};
-let localTheme = ['light', 'white', 'dark'].includes($('theme-toggle').value) ? $('theme-toggle').value : 'light';
-function initializeTheme() {
-  stopThemeFollowing();
-  stopThemeFollowing = () => {};
-  const selector = $('theme-toggle');
-  const apply = (theme, followsHost = false) => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.themeSource = followsHost ? 'host' : 'local';
-    document.body.classList.toggle('host-themed', followsHost);
-    selector.hidden = followsHost;
-    selector.disabled = followsHost;
-    selector.value = theme;
-  };
-  apply(localTheme);
-  try {
-    if (window.parent === window) return;
-    const parentDocument = window.parent.document;
-    // Recognize the pinned management frontend without accessing authentication or storage.
-    if (parentDocument.title.trim() !== 'CLI Proxy API Management Center') return;
-    const parentRoot = parentDocument.documentElement;
-    const update = () => {
-      try {
-        const applied = parentRoot.getAttribute('data-theme');
-        if (applied === null) apply('light', true);
-        else if (applied === 'white' || applied === 'dark') apply(applied, true);
-        else apply(localTheme);
-      } catch {
-        apply(localTheme);
-      }
-    };
-    const observer = new MutationObserver(update);
-    observer.observe(parentRoot, { attributes: true, attributeFilter: ['data-theme'] });
-    stopThemeFollowing = () => observer.disconnect();
-    update();
-  } catch {
-    // Cross-origin and unrecognized parents keep the independent page controls.
-    apply(localTheme);
-  }
-}
 
 let noticeTimer;
 const feedbackScope = () => `${client.epoch}:${state.page}:${state.page === 'manual' ? state.manualView : ''}`;
@@ -410,15 +374,15 @@ function renderConnection() {
   const retryLabel = backend?.code === 'connection_invalidation_save_failed' ? '下次保存失效标记' : '后台下次核验时间';
   const retry = Number.isFinite(retryAt) ? `${retryLabel} ${new Date(retryAt).toLocaleTimeString('zh-CN', { hour12: false })}。` : '';
   $('connection-status').textContent = [browser, backend && label + source + diagnostic + '。', retry, pageAccess?.readError, statusError].filter(Boolean).join(' ');
-  const resuming = document.body.hasAttribute('data-resuming');
-  const checkingKey = !state.connected && !!pageAccess?.reading;
-  $('login-connect').textContent = checkingKey && !resuming ? '连接中' : '未连接';
-  $('connection-open').setAttribute('aria-busy', String(resuming || checkingKey));
-  const verifiedStatus = !pageAccess?.readError && !backendWritePending && backend?.state === 'ready' ? '已连接' : label;
+  const checkingKey = !state.connected && !!(pageAccess?.admitting || pageAccess?.reading);
+  const submittingKey = checkingKey && state.busy.has('connect');
+  $('login-connect').textContent = submittingKey && !pageAccess.restoring ? '连接中' : '未连接';
+  $('connection-open').setAttribute('aria-busy', String(checkingKey));
+  const verifiedStatus = !pageAccess?.readError && !backendWritePending && (!backend || backend.state === 'ready') ? '已连接' : label;
   $('connection-state').textContent = state.connected ? verifiedStatus : '未连接';
   $('connection-top').dataset.backend = backendWritePending ? 'checking' : pageAccess?.readError ? 'stale' : backend?.state || '';
   $('disconnect').hidden = !pageAccess;
-  $('connection-submit').textContent = state.connected ? (backend?.configured ? '更新后台密钥' : '保存后台连接') : '连接';
+  $('connection-submit').textContent = state.connected ? (backend?.configured ? '更新后台密钥' : '保存后台连接') : submittingKey ? '连接中…' : '连接';
   $('connection-clear').hidden = !state.connected || !backend || (backend.state === 'unconfigured' && !backend.can_migrate);
   $('connection-clear').disabled = backendWritePending || !Number.isSafeInteger(editorRevision);
   $('management-key').required = !state.connected;
@@ -441,7 +405,6 @@ function scheduleConnectionRead() {
 function restoreManagementConnection() {
   const key = browserAuth.savedKey();
   if (key) return connectManagement(key, { restoring: true });
-  document.body.removeAttribute('data-resuming');
   if (key === null) notice('浏览器未允许本地存储，本次页面需输入管理密钥。');
 }
 
@@ -452,7 +415,6 @@ function establishBrowserAccess(access) {
   browserAuth.verified(access);
   state.connected = true;
   document.body.classList.add('connected');
-  document.body.removeAttribute('data-resuming');
   $('data-state').textContent = '正在读取页面数据…';
   $('management-key').value = '';
   if (!access.restoring) $('connection-dialog').close();
@@ -484,7 +446,14 @@ function admitWorkspace(access, fetchStatus = true) {
       // A definitive host rejection has already ended this session in the client.
     }
     if (fetchStatus && pageAccess === access && !access.reading) await readConnection(access);
-  })().finally(() => { access.admitting = null; if (pageAccess === access) scheduleConnectionRead(); });
+  })().finally(() => {
+    access.admitting = null;
+    if (pageAccess === access) {
+      if (!state.connected) renderConnection();
+      scheduleConnectionRead();
+    }
+  });
+  if (!state.connected) renderConnection();
   return access.admitting;
 }
 
@@ -520,7 +489,6 @@ async function readConnection(access) {
       statusFailures++;
       const delay = Math.min(60000, 2000 * 2 ** Math.min(statusFailures - 1, 5));
       statusNextRead = Date.now() + Math.max(error.retryAfterMs || 0, error.status === 403 ? 30000 : delay);
-      document.body.removeAttribute('data-resuming');
       if (!state.connected) {
         notice(access.readError + ' 将自动重试读取。', true);
         if (!access.admitting && ![401, 403, 429].includes(error.status)) void admitWorkspace(access, false);
@@ -547,8 +515,6 @@ function connectManagement(key, { restoring = false } = {}) {
   statusFailures = 0;
   statusNextRead = 0;
   statusError = '';
-  document.body.toggleAttribute('data-resuming', restoring);
-  if (restoring) renderConnection();
   return restoring ? admitWorkspace(pageAccess) : readConnection(pageAccess);
 }
 
@@ -641,7 +607,6 @@ function disconnect(
   statusError = '';
   editorRevision = null;
   const forgotten = !forgetKey || browserAuth.forget(expectedKey);
-  document.body.removeAttribute('data-resuming');
   if (forgetKey && window.self !== window.top) {
     try { sessionStorage.removeItem(workspaceStorage); } catch { /* Storage is optional. */ }
   }
@@ -1070,6 +1035,19 @@ function selectedManualTarget() {
   const selected = optionTarget($('target').selectedOptions[0]);
   return manualTargetMatches(selected) ? selected : null;
 }
+const manualModelField = () => $('manual-model-id').hidden ? $('models') : $('manual-model-id');
+function manualModelInputError(model) {
+  if (model !== model.trim() || /[\p{Cc}\p{Cs}]/u.test(model)) return '模型 ID 或别名含有无效字符。';
+  return utf8LimitError(model, 256);
+}
+function manualModelAllowed(target, model) {
+  if (typeof model !== 'string' || !model) return false;
+  if (manualModelInput(target)) return !manualModelInputError(model);
+  return manualModels(target).includes(model);
+}
+function manualProbeNote(target) {
+  return `定向测试此${target.is_provider ? '供应商路由' : '凭证'}，测试期间保持停用。`;
+}
 
 function renderManualTargetSelectors(resetReasoning = false) {
   const labels = new Map(), counts = new Map();
@@ -1086,7 +1064,7 @@ function renderManualTargetSelectors(resetReasoning = false) {
     options.push(`<optgroup label="${label}">${targets.map(target => {
       const id = targetID(target), name = labels.get(id);
       const identity = counts.get(name) > 1 ? `${name} · ${target.is_provider ? target.provider : target.auth_index}` : name;
-      const status = target.manual_disabled || target.runtime_status === 'disabled' ? ' · 已停用' : target.is_provider && !providerRouteReady(target) ? ' · 路由不可用' : '';
+      const status = manualDisabledProbe(target) ? ' · 已停用，可定向测试' : target.manual_disabled || target.runtime_status === 'disabled' ? ' · 已停用' : target.is_provider && !providerRouteReady(target) ? ' · 路由不可用' : '';
       return targetOption(target, identity + status);
     }).join('')}</optgroup>`);
   }
@@ -1131,10 +1109,10 @@ function renderQuestionSelectors() {
 
 const reasoningLabels = { none: '关闭思考', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', auto: '自动' };
 const requestedReasoningLevels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-const unknownProviderReasoning = (target, model) => target?.is_provider && availableModels(target).includes(model) && !Object.hasOwn(target.reasoning || {}, model);
+const unknownProbeReasoning = (target, model) => (target?.is_provider || manualDisabledProbe(target)) && manualModelAllowed(target, model) && !Object.hasOwn(target.reasoning || {}, model);
 function availableReasoningLevels(target, model, requested = '') {
-  const capability = availableModels(target).includes(model) ? target.reasoning?.[model] : null;
-  if (unknownProviderReasoning(target, model)) return new Set(['low', 'medium', 'high', 'xhigh', 'max', ...(['none', 'minimal', 'auto'].includes(requested) ? [requested] : [])]);
+  const capability = manualModelAllowed(target, model) ? target.reasoning?.[model] : null;
+  if (unknownProbeReasoning(target, model)) return new Set(['low', 'medium', 'high', 'xhigh', 'max', ...(['none', 'minimal', 'auto'].includes(requested) ? [requested] : [])]);
   const levels = capability?.Levels ?? capability?.levels ?? [];
   const supported = new Set(Array.isArray(levels) ? levels.filter((level) => Object.hasOwn(reasoningLabels, level)) : []);
   if (!levels.length && Number(capability?.Max ?? capability?.max) > 0) requestedReasoningLevels.forEach(level => supported.add(level));
@@ -1146,8 +1124,8 @@ function availableReasoningLevels(target, model, requested = '') {
 
 function renderReasoning(resetInvalid = false) {
   const target = selectedManualTarget();
-  const model = value('models');
-  const validModel = availableModels(target).includes(model);
+  const model = value(manualModelField().id);
+  const validModel = manualModelAllowed(target, model);
   const capability = validModel ? target.reasoning?.[model] : null;
   const previous = manualReasoning;
   const supported = availableReasoningLevels(target, model, previous);
@@ -1161,9 +1139,10 @@ function renderReasoning(resetInvalid = false) {
   $('reasoning').disabled = !validModel || (!supported.size && !unavailable);
   $('reasoning').dataset.unavailable = String(unavailable);
   const providerNote = target?.is_provider ? '所选思考档位将随请求发给供应商。' : '';
+  const unknownNote = manualDisabledProbe(target) ? '目录未提供思考档位。所选档位随定向请求发送，实际支持取决于上游模型。' : '供应商目录未提供可核实的思考档位。所选档位将随请求发给供应商。';
   const note = !validModel ? ''
     : unavailable ? '原思考强度已不在支持范围，请重新选择。'
-    : unknownProviderReasoning(target, model) ? '供应商目录未提供可核实的思考档位。所选档位将随请求发给供应商。'
+    : unknownProbeReasoning(target, model) ? unknownNote
     : !capability ? Object.hasOwn(target.reasoning || {}, model) ? '此模型未提供思考参数，使用模型默认设置。' : '思考能力未知，使用模型默认设置。'
     : !supported.size ? '目录未提供可识别的思考档位，使用模型默认设置。'
     : !((capability.Levels ?? capability.levels)?.length) && Number(capability.Max ?? capability.max) > 0 ? providerNote || '选择请求思考强度，CPA 将按模型支持的预算范围调整。'
@@ -1174,12 +1153,21 @@ function renderReasoning(resetInvalid = false) {
   $('reasoning-note').classList.toggle('error-note', unavailable);
 }
 
+function renderManualModelInputNote() {
+  const input = $('manual-model-id');
+  const error = manualModelInputError(input.value.trim());
+  input.setCustomValidity(error);
+  $('model-note').textContent = error || 'CPA 没有提供此停用凭证的模型清单。请输入上游模型 ID 或已配置的别名。';
+  $('model-note').classList.toggle('error-note', !!error);
+}
+
 function renderTarget(selectModel = false) {
   const target = selectedManualTarget(), id = manualTargetDraft.binding?.auth_id;
   const provider = manualTargetDraft.binding?.expected_object_type === 'provider';
-  const models = availableModels(target);
+  const probe = manualDisabledProbe(target), modelInput = manualModelInput(target);
+  const models = manualModels(target);
   const previous = manualTargetDraft.models.get(manualModelKey());
-  const unavailable = !!previous && !models.includes(previous);
+  const unavailable = !modelInput && !!previous && !models.includes(previous);
   const selected = previous || models[0] || '';
   if (target && selected) manualTargetDraft.models.set(manualModelKey(), selected);
   const subject = provider ? '供应商' : '凭证';
@@ -1187,12 +1175,22 @@ function renderTarget(selectModel = false) {
   const options = (unavailable ? `<option value="${escapeHTML(previous)}" disabled>${escapeHTML(previous)}（已不可用）</option>` : '') + (models.length ? models.map((model) => `<option value="${escapeHTML(model)}">${escapeHTML(model)}</option>`).join('') : `<option value="">${placeholder}</option>`);
   if ($('models').innerHTML !== options) $('models').innerHTML = options;
   $('models').value = selected;
-  $('models').disabled = !models.length || (provider && !providerRouteReady(target));
+  $('models').hidden = modelInput;
+  $('models').disabled = modelInput || !models.length || (provider && !probe && !providerRouteReady(target));
   $('models').title = selected;
-  $('model-note').textContent = unavailable ? canRefreshManualState({ ...manualTargetDraft.binding, models: [previous] })
-    ? '当前缓存未提供此模型，开始测试时将刷新核对。' : '原模型已从目录移除，请重新选择模型。'
-    : target && !models.length && !provider ? '未发现已注册模型，请在 CPA 检查配置后刷新数据。' : '';
-  $('model-note').classList.toggle('error-note', !!target && (!models.length || unavailable));
+  const input = $('manual-model-id');
+  input.hidden = input.disabled = !modelInput;
+  $('manual-model-label').htmlFor = manualModelField().id;
+  if (modelInput) {
+    if (input.value.trim() !== selected) input.value = selected;
+    renderManualModelInputNote();
+  } else {
+    input.value = '';
+    $('model-note').textContent = unavailable ? canRefreshManualState({ ...manualTargetDraft.binding, models: [previous] })
+      ? '当前缓存未提供此模型，开始测试时将刷新核对。' : '原模型已从目录移除，请重新选择模型。'
+      : target && !models.length && !provider ? '未发现已注册模型，请在 CPA 检查配置后刷新数据。' : '';
+    $('model-note').classList.toggle('error-note', !!target && (!models.length || unavailable));
+  }
   if (!target) {
     $('target').removeAttribute('title');
     $('target-summary').classList.remove('field-state');
@@ -1204,8 +1202,8 @@ function renderTarget(selectModel = false) {
   } else {
     const reason = provider && !state.providerDirectoryVerified ? '供应商目录更新失败，显示上次已读数据。' : !state.targetsFresh ? '凭证目录读取失败，当前状态待核实。' : credentialBlock({ auth_id: targetID(target), models: selected ? [selected] : [] }, state.targets, { manual: true });
     $('target').title = target.is_provider ? providerTargetName(target) : target.email || targetID(target);
-    $('target-summary').classList.toggle('field-state', !reason && !provider);
-    patchView($('target-summary'), reason ? `<span class="error-note">${escapeHTML(reason)}</span>` : provider ? '通过 Codex 供应商的 Responses 接口测试' : '凭证可用');
+    $('target-summary').classList.toggle('field-state', !reason && !provider && !probe);
+    patchView($('target-summary'), reason ? `<span class="error-note">${escapeHTML(reason)}</span>` : probe ? manualProbeNote(target) : provider ? '通过 Codex 供应商的 Responses 接口测试' : '凭证可用');
   }
   renderReasoning(selectModel);
   renderAdmission();
@@ -1246,7 +1244,8 @@ function updateQuestionNote() {
   const question = state.questions.find((entry) => entry.id === value('question'));
   const selected = questionTestSelection(question, $('prompt').value);
   const changed = !!question && question.id !== 'custom' && selected.question_id === 'custom';
-  $('question-version').textContent = changed ? '已修改' : '';
+  const limit = manualDraftExtras.parameters?.max_tokens || question?.manual_output_tokens;
+  $('question-version').textContent = changed ? '已修改' : selected.question_id === 'visual-pelican-html' && limit ? `每份回答的请求上限为 ${limit} token` : '';
   const note = $('prompt-note');
   note.hidden = !changed;
   note.textContent = changed ? '按自定义题目测试，不沿用参考答案。' : '';
@@ -1266,9 +1265,10 @@ function manualRunConfig() {
   if (!target) {
     fieldError('target', '请选择当前目录中的测试对象。');
   }
-  const model = value('models');
+  const modelField = manualModelField(), model = value(modelField.id);
   const refreshable = canRefreshManualState({ ...manualTargetDraft.binding, models: [model] });
-  if (!model || (!availableModels(target).includes(model) && !refreshable)) fieldError('models', '请选择此测试对象目录中的可用模型。');
+  if (!model || (!manualModelAllowed(target, model) && !refreshable)) fieldError(modelField.id,
+    manualModelInput(target) ? '请输入有效的上游模型 ID 或别名（最多 256 字节）。' : '请选择此测试对象目录中的可用模型。');
   if ($('reasoning').dataset.unavailable === 'true' && !refreshable) fieldError('reasoning', '请重新选择可用的思考强度。');
   const samples = readSampleCount('samples');
   const question = state.questions.find((entry) => entry.id === value('question'));
@@ -1370,36 +1370,39 @@ function blockedManualConfig(config, verified = false) {
   if (!verified && target?.is_provider && state.backend && state.backend.state !== 'ready') return (backendLabels[state.backend?.state] || '后台状态待读取') + '，暂不能核实供应商配置。';
   const binding = manualBindingProblem(config, target);
   if (binding) return binding;
-  if ((config.provider_name || config.provider_observation || config.expected_object_type === 'provider') &&
-    config.models?.some(model => !availableModels(target).includes(model))) return '此供应商已不再注册原模型，请重新选择测试模型。';
   const blocked = blockedConfig(config, { manual: true }) || resourceMessage('questions', '题库');
   if (blocked) return blocked;
-  if (config.auth_id && config.models?.some(model => !availableModels(findTarget(config.auth_id)).includes(model))) return '当前目录没有所选模型，请重新选择测试模型。';
-  if (config.parameters?.reasoning_effort && config.models?.some(model => !availableReasoningLevels(findTarget(config.auth_id), model, config.parameters.reasoning_effort).has(config.parameters.reasoning_effort))) return '所选思考强度已不在当前模型支持范围，请重新选择。';
+  if (target && !config.models?.length) return manualModelInput(target) ? '请输入要测试的模型 ID 或别名。' : '请先选择可用的测试模型。';
+  if (target && config.models.some(model => !manualModelAllowed(target, model))) return manualModelInput(target)
+    ? '请输入有效的上游模型 ID 或别名（最多 256 字节）。' : '当前目录没有所选模型，请重新选择测试模型。';
+  if (config.parameters?.reasoning_effort && config.models?.some(model => !availableReasoningLevels(target, model, config.parameters.reasoning_effort).has(config.parameters.reasoning_effort))) return '所选思考强度已不在当前模型支持范围，请重新选择。';
   return '';
 }
 
 function canRefreshManualState(config) {
   const target = findTarget(config.auth_id);
   if (!state.connected || state.resourceStatus.questions !== 'ready' || !target ||
-    target.is_provider && target.provider_probe_reason ||
+    target.is_provider && target.provider_probe_reason && !manualDisabledProbe(target) ||
     target.quality_paused || target.retained_pause || target.handling_state_reason || target.reasons?.includes('identity_conflict') ||
-    target.credential_handling && !['disabled', 'restored', 'acknowledged', 'externally_enabled'].includes(target.credential_handling)) return false;
+    manualHandlingUncertain(target)) return false;
   const needsRead = !state.targetsFresh || (target.is_provider && (!state.providerDirectoryVerified || state.backend?.state !== 'ready'));
   const disabled = target.manual_disabled || target.runtime_status === 'disabled';
+  if (disabled && (target.manual_probe_reason || target.manual_probe_available !== undefined && !manualDisabledProbe(target))) return false;
   if (!disabled && (!needsRead || credentialBlock(config, state.targets, { manual: true }))) return false;
   if (manualBindingProblem(config, target)) return false;
-  return config.models?.length > 0 && config.models.every(model => availableModels(target).includes(model) ||
+  if (manualDisabledProbe(target)) return needsRead && config.models?.length > 0 && config.models.every(model => manualModelAllowed(target, model));
+  return config.models?.length > 0 && config.models.every(model => manualModels(target).includes(model) ||
     manualTargetDraft.models.get(manualModelKey(manualBinding(target))) === model);
 }
 
 function renderAdmission() {
+  const target = selectedManualTarget(), model = value(manualModelField().id);
   const config = {
-    ...(selectedManualTarget() ? manualTargetDraft.binding : { auth_id: '' }),
-    models: value('models') ? [value('models')] : [],
+    ...(target ? manualTargetDraft.binding : { auth_id: '' }),
+    models: model ? [model] : [],
     judge: { mode: 'manual' },
   };
-  const blocked = blockedManualConfig(config) || (config.auth_id && !availableModels(selectedManualTarget()).includes(value('models')) ? '请先选择可用的测试目标和模型。' : '') || ($('reasoning').dataset.unavailable === 'true' ? '请重新选择可用的思考强度。' : '');
+  const blocked = blockedManualConfig(config) || ($('reasoning').dataset.unavailable === 'true' ? '请重新选择可用的思考强度。' : '');
   const refreshable = canRefreshManualState(config);
   const testing = state.connected && (!!state.pendingManual || state.busy.has('submit-run'));
   const phase = state.pendingManual?.status;
@@ -1413,7 +1416,8 @@ function renderAdmission() {
   if (!testing) $('run-submit-label').textContent = retrySubmission ? '重新提交' : '开始测试';
   $('run-submit').setAttribute('aria-busy', String(testing));
   $('run-submit').disabled = testing || !count || !config.auth_id || (!!blocked && !refreshable) || !$('prompt').validity.valid;
-  $('run-submit').title = state.connected ? refreshable ? '提交时读取 CPA 当前状态；仍停用时不会调用模型。' : blocked || $('prompt').validationMessage : '';
+  const recheckNote = '提交前将核实 CPA 当前状态和定向测试能力。';
+  $('run-submit').title = state.connected ? refreshable ? recheckNote : blocked || $('prompt').validationMessage || (manualDisabledProbe(target) ? manualProbeNote(target) : '') : '';
   $('release-confirm').disabled = state.releaseBlocked || state.busy.has('release') || !state.connected;
   const ruleSave = $('rule-form').querySelector('button[type="submit"]');
   ruleSave.disabled = !state.connected || !!state.editor?.saving || !!state.editor?.saveUncertain;
@@ -1425,11 +1429,17 @@ function renderAdmission() {
     'refresh',
   ])
     $(id).disabled = !state.connected || $(id).getAttribute('aria-busy') === 'true';
+  const budgetButton = $('run-rerun-budget');
+  const higherLimit = higherPelicanLimit(state.run);
+  budgetButton.classList.toggle('hidden', !higherLimit);
   if (state.run) {
-    const reason = blockedManualConfig(state.run.config || {});
-    const refreshableRun = canRefreshManualState(state.run.config || {});
+    const prior = state.run.config || {}, priorTarget = findTarget(prior.auth_id);
+    const reason = blockedManualConfig(prior);
+    const refreshableRun = canRefreshManualState(prior);
     $('run-rerun').disabled = (!!reason && !refreshableRun) || testing;
-    $('run-rerun').title = refreshableRun ? '提交时读取 CPA 当前状态；仍停用时不会调用模型。' : reason;
+    $('run-rerun').title = refreshableRun ? recheckNote : reason || (manualDisabledProbe(priorTarget) ? manualProbeNote(priorTarget) : '');
+    budgetButton.disabled = $('run-rerun').disabled;
+    budgetButton.title = $('run-rerun').title || (higherLimit ? `使用当前题目上限 ${higherLimit} token 重新生成` : '');
   }
 }
 
@@ -1766,6 +1776,19 @@ $('quality-detail-cancel').addEventListener('click', event => {
   }, `cancel:${detail.id}`, event.currentTarget);
 });
 
+function repeatableManualRun(run) {
+  return run?.source === 'manual_test' && run.config?.models?.length === 1 && run.config.judge?.mode === 'manual' && !run.config.control_auth_id;
+}
+
+function higherPelicanLimit(run) {
+  if (!repeatableManualRun(run) || active(run) || run.config.question_id !== 'visual-pelican-html' ||
+      state.resourceStatus.questions !== 'ready' || !run.samples?.some(sampleReachedOutputTokenLimit)) return 0;
+  const current = state.questions.find(q => q.id === run.config.question_id);
+  const previousLimit = run.config.parameters?.max_tokens;
+  return current?.prompt && current.prompt === run.config.question?.prompt && Number.isSafeInteger(previousLimit) && previousLimit > 0 &&
+    Number.isSafeInteger(current.manual_output_tokens) && current.manual_output_tokens > previousLimit ? current.manual_output_tokens : 0;
+}
+
 function renderRun() {
   const run = state.run;
   $('history-return').hidden = !run || state.historyOrigin?.id !== (run.id || run.run_id);
@@ -1781,7 +1804,7 @@ function renderRun() {
   $('run-content').classList.remove('hidden');
   $('task-actions').classList.remove('hidden');
   const isActive = active(run);
-  const repeatable = run.source === 'manual_test' && run.config?.models?.length === 1 && run.config?.judge?.mode === 'manual' && !run.config?.control_auth_id;
+  const repeatable = repeatableManualRun(run);
   $('run-rerun').classList.toggle('hidden', isActive || !repeatable);
   $('run-load-config').classList.toggle('hidden', !repeatable);
   $('run-export').classList.remove('hidden');
@@ -1855,7 +1878,7 @@ $('run-config-dialog').addEventListener('close', () => {
 
 async function loadRunIntoDraft() {
   const run = state.run;
-  if (!run || run.source !== 'manual_test' || run.config?.models?.length !== 1 || run.config?.judge?.mode !== 'manual' || run.config?.control_auth_id) return;
+  if (!repeatableManualRun(run)) return;
   const config = copyRunConfig(run.config);
   const prompt = run.config.question?.prompt ?? config.prompt;
   if (typeof prompt !== 'string') throw Error('原任务没有保存完整题面，无法载入编辑。');
@@ -3533,6 +3556,13 @@ $('models').addEventListener('change', () => {
   manualTargetDraft.models.set(manualModelKey(), value('models'));
   renderTarget(true);
 });
+$('manual-model-id').addEventListener('input', event => {
+  clearFieldError(event.currentTarget);
+  manualTargetDraft.models.set(manualModelKey(), value('manual-model-id'));
+  renderManualModelInputNote();
+  renderReasoning(true);
+  renderAdmission();
+});
 $('reasoning').addEventListener('change', event => {
   manualReasoning = event.currentTarget.value;
   clearFieldError($('reasoning'));
@@ -3652,6 +3682,14 @@ $('run-rerun').addEventListener('click', () =>
     'submit-run',
   ),
 );
+$('run-rerun-budget').addEventListener('click', () => safely(async () => {
+  const limit = higherPelicanLimit(state.run);
+  if (!limit) return;
+  const binding = state.run.config;
+  const config = copyRunConfig(binding);
+  config.parameters.max_tokens = limit;
+  await submitRun(config, binding);
+}, 'submit-run'));
 $('run-export').addEventListener('click', () => exportRun(state.run));
 $('history-clear-all').addEventListener('click', confirmClearManualHistory);
 $('history-prev').addEventListener('click', () =>
@@ -3788,7 +3826,6 @@ window.addEventListener('pagehide', event => {
     pageAccess = null;
     client.clear();
     candidateClient?.clear();
-    stopThemeFollowing();
   }
 });
 window.addEventListener('pageshow', event => {
@@ -3797,7 +3834,6 @@ window.addEventListener('pageshow', event => {
   syncStoredAccess();
   syncOperationsVisibility();
 });
-document.body.classList.toggle('embedded', window.self !== window.top);
 if (window.self !== window.top) {
   const visibility = new IntersectionObserver(([entry]) => {
     if (operationsFrameVisible !== entry.isIntersecting) {
@@ -3819,14 +3855,6 @@ document.querySelector('.skip-link').addEventListener('click', event => {
 setPage(initialWorkspace());
 setManualView('setup');
 setReadingExpanded(false);
-initializeTheme();
-$('theme-toggle').addEventListener('change', () => {
-  if (document.body.classList.contains('host-themed')) return;
-  const selected = value('theme-toggle');
-  if (!['light', 'white', 'dark'].includes(selected)) return;
-  localTheme = selected;
-  document.documentElement.dataset.theme = selected;
-});
 $('action-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const request = actionRequest;

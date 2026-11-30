@@ -42,14 +42,14 @@ func TestActiveCredentialWithChangedFingerprintCanRun(t *testing.T) {
 			for i := 1; i <= 2; i++ {
 				rows, err = f.round(t, r)
 				if err != nil || len(rows) != 1 || rows[0].Status != "completed" || rows[0].ActionStatus != "observe_only" ||
-					len(rows[0].Samples) != 4 || rows[0].Config.ManagedProbe == nil || !sameSnapshot(*rows[0].Config.ManagedProbe, current) ||
+					len(rows[0].Samples) != 4 || rows[0].Config.ManagedProbe == nil || !sameRetainedSnapshot(*rows[0].Config.ManagedProbe, current) ||
 					f.probes != before+4*i || f.disabledProbes != 0 || f.nativeCalls != 0 || len(f.patches) != 1 || f.deletes != 0 || f.entries["one"].Disabled {
 					t.Fatal("live replacement did not run using its own snapshot", rows, err, f.probes, f.patches)
 				}
 			}
 			d := f.engine.managed["one"]
 			if activeDisposition(d) || d.State != "externally_enabled" || d.RunID != original.RunID || d.RuleID != original.RuleID ||
-				d.ActionID != original.ActionID || !sameSnapshot(d.Snapshot, original.Snapshot) || d.UpstreamCondition != original.UpstreamCondition {
+				d.ActionID != original.ActionID || !sameRetainedSnapshot(d.Snapshot, original.Snapshot) || d.UpstreamCondition != original.UpstreamCondition {
 				t.Fatal("old suspension lost its evidence or still owns the active replacement", d)
 			}
 			audits, err := f.engine.History()
@@ -64,7 +64,7 @@ func TestActiveCredentialWithChangedFingerprintCanRun(t *testing.T) {
 			}
 			var persisted CredentialDisposition
 			if err := f.engine.store.Get("meta", dispositionPrefix+"one", &persisted); err != nil ||
-				persisted.State != "externally_enabled" || !sameSnapshot(persisted.Snapshot, original.Snapshot) || persisted.ActionID != original.ActionID {
+				persisted.State != "externally_enabled" || !sameRetainedSnapshot(persisted.Snapshot, original.Snapshot) || persisted.ActionID != original.ActionID {
 				t.Fatal("external change lost its original disposition on disk", err)
 			}
 		})

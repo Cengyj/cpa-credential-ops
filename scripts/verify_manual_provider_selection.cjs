@@ -31,6 +31,7 @@ const unsupported = [
   { ...account, auth_id: 'claude:apikey:000000000012', auth_index: 'provider-id-file' },
 ];
 const question = { id: 'logic-candy', title: '糖果逻辑题', kind: 'logic', prompt: '共有多少颗糖？', answer: '21' };
+const pelican = { id: 'visual-pelican-html', title: '鹈鹕骑自行车（HTML）', kind: 'visual', prompt: 'Draw a pelican.', manual_output_tokens: 4096 };
 const out = process.env.UI_OUTPUT;
 const assets = require('../plugin/ui/public_assets.json');
 
@@ -67,6 +68,7 @@ async function test() {
       if(!u.pathname.startsWith(prefix+'/')) return route.continue();
       assert.equal(r.headers().authorization,'Bearer '+info.management_key);
       if(api==='/connection' && statusWaiting) return route.fulfill({json:{state:'waiting', revision:3, configured:true, can_migrate:false}});
+      if(api==='/questions') return route.fulfill({json:{items:[question,pelican]}});
       if(api==='/targets'){targetReads++;return route.fulfill({json:{items:targets,offset:0,total:targets.length}});}
       if(api==='/settings'){
         if(settingsFail)return route.fulfill({status:503,json:{error:{message:'模拟设置读取失败'}}});
@@ -79,7 +81,8 @@ async function test() {
           assert.equal(posted.filter(p => p.expected_object_type === 'provider').length, 1);
           statusWaiting = false;
         }
-        const frozen = { ...config, question, provider_name: target?.provider_name, subject_auth_index: target?.is_provider ? target.auth_index : undefined };
+        const frozen = { ...config, question: config.question_id === pelican.id ? pelican : question, provider_name: target?.provider_name, subject_auth_index: target?.is_provider ? target.auth_index : undefined };
+        if (target?.manual_disabled && target.manual_probe_available) frozen.managed_probe = { disabled: true };
         if (!runs.length && target?.is_provider) {
           // Earlier releases saved only the provider name and subject index for reruns.
           delete frozen.expected_object_type;
@@ -109,20 +112,20 @@ async function test() {
     const choices = selector=>el(selector+' option').evaluateAll(opts=>opts.filter(o=>o.value&&!o.disabled).map(o=>o.value));
     const select = target => el('#target').selectOption(target.auth_id);
     const ready = ()=>el('#run-submit:enabled').waitFor();
-    const sameRequest = (body,target,model)=>{
+    const sameRequest = (body,target,model,questionID)=>{
       assert.equal(body.auth_id,target.auth_id);assert.equal(body.provider,target.provider);
       assert.equal(body.expected_object_type,target.is_provider ? 'provider' : 'oauth');
       assert.equal(body.expected_auth_index,target.auth_index);
-      assert.deepEqual(body.models,[model]);assert.equal(body.question_id,question.id);
+      assert.deepEqual(body.models,[model]);assert.equal(body.question_id,questionID);
       assert.equal(body.judge.mode,'manual');assert(body.idempotency_key);
       for(const field of ['include_provider_targets','upstream_error_actions','managed_probe','provider_observation','subject_auth_index','rule_id'])
         assert(!Object.hasOwn(body,field),'manual submission included a rule or evidence field '+field);
     };
-    const submit = async (target,model,selector='#run-submit')=>{
+    const submit = async (target,model,selector='#run-submit',questionID=question.id)=>{
       const before=posted.length;
       const request=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname===prefix+'/runs');
       await el(selector).click();
-      sameRequest((await request).postDataJSON(),target,model);
+      sameRequest((await request).postDataJSON(),target,model,questionID);
       await el('#run-submit[aria-busy=true]').waitFor({state:'attached'});
       assert.equal(posted.length,before+1);
       return runs[0];
@@ -270,7 +273,7 @@ async function test() {
     await showPolicyRoute({ ...priorPause, runtime_status: 'active' });
     await ready();
     const unavailableRoutes = [
-      [{ runtime_status: 'disabled', manual_disabled: true, effective_available: false }, /供应商路由当前仍在 CPA 停用/],
+      [{ runtime_status: 'disabled', manual_disabled: true, effective_available: false }, /供应商路由已在 CPA 停用/],
       [{ provider_probe_reason: '无法核实 Codex 配置映射' }, /无法核实 Codex 配置映射/],
       [{ runtime_status:'disabled', manual_disabled:true, effective_available:false, provider_probe_reason:'无法核实 Codex 配置映射' }, /无法核实 Codex 配置映射/],
       [{ effective_available: false }, /配置路由尚未确认/],
@@ -328,11 +331,95 @@ async function test() {
       }
     }
     assert.equal(statusWaiting, false, 'An exact route is readmitted after a fresh directory despite a stale waiting status');
-    assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.equal(posted.length,5);
+    assert.equal(posted.length,5);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const disabled = { manual_disabled: true, runtime_status: 'disabled', effective_available: false, manual_probe_available: true, models: [] };
+    const file = { ...account, ...disabled, reasons: ['operator_disabled'], runtime_status: 'active', auth_id: 'disabled-oauth', auth_index: 'disabled-file-index' };
+    // A disabled key with no model overrides has a separate, verified default catalog for manual runs.
+    const route = { ...northTwo, ...disabled, credential_handling: 'disabled', manual_probe_models: ['mapped-route-model', shared],
+      reasons: ['operator_disabled', 'provider_group_disabled'], provider_probe_reason: '此提供商没有可核实的配置模型映射。' };
+    const errorSource = { code: 'error_policy_disabled', reason: 'Synthetic upstream error' };
+    targets = [file, northOne, route, west]; await refresh(); await select(file);
+    const modelID = el('#manual-model-id');
+    assert(await modelID.isVisible()); assert(await el('#models').isHidden());
+    assert.equal(await el('#manual-model-label').getAttribute('for'), 'manual-model-id');
+    await page.setViewportSize({ width: 320, height: 750 });
+    await el('[data-manual-pane=setup]').click();
+    assert(await modelID.evaluate(node => {
+      const field = node.getBoundingClientRect(), card = node.closest('#manual-setup').getBoundingClientRect();
+      return field.width > 0 && field.left >= card.left && field.right <= card.right + 1;
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.match(await el('#target-summary').textContent(), /定向测试此凭证.*保持停用/);
+    assert(await el('#run-submit').isDisabled());
+    await modelID.fill('测'.repeat(90));
+    assert(await el('#run-submit').isDisabled(), 'A typed model must fit the API byte limit');
+    await modelID.fill('typed-model');
+    await el('#reasoning').selectOption('high');
+    const fileRun = await submit(file, 'typed-model');
+    assert.equal(fileRun.config.parameters.reasoning_effort, 'high');
+    finish(fileRun); await ready();
+    await el('#run-frozen-data').filter({ hasText: '停用状态定向测试' }).waitFor({ state: 'attached' });
+
+    targets = [{ ...file, credential_handling: 'disabled', error_policy_block: errorSource }, northOne, route, west];
+    await refresh(); await select(northOne);
+    assert.equal(await el('#models').isEnabled(), true);
+    const fileRerun = await submit(file, 'typed-model', '#run-rerun');
+    assert.equal(fileRerun.config.parameters.reasoning_effort, 'high');
+    finish(fileRerun); await ready();
+    await el('#run-load-config').click();
+    assert.equal(await el('#target').inputValue(), file.auth_id);
+    assert.equal(await modelID.inputValue(), 'typed-model');
+    assert.equal(await el('#reasoning').inputValue(), 'high');
+    assert.equal(posted.length, 7, 'Loading the disabled run must only fill the draft');
+
+    await select(route); assert(await modelID.isHidden());
+    assert.match(await el('#target option:checked').textContent(), /north-02.*已停用.*定向测试/);
+    assert.deepEqual(await choices('#models'), route.manual_probe_models);
+    assert.match(await el('#target-summary').textContent(), /定向测试此供应商路由.*保持停用/);
+    await el('#models').selectOption('mapped-route-model');
+    const routeRun = await submit(route, 'mapped-route-model'); finish(routeRun); await ready();
+    targets = [file, northOne, { ...route, error_policy_block: errorSource }, west];
+    await refresh(); await select(northOne);
+    const routeRerun = await submit(route, 'mapped-route-model', '#run-rerun'); finish(routeRerun); await ready();
+    await el('#run-load-config').click();
+    assert.equal(await el('#target').inputValue(), route.auth_id);
+    assert.equal(await el('#models').inputValue(), 'mapped-route-model');
+
+    // Re-read the selected route immediately before sending. A healthy sibling or a history entry cannot supply a missing mapping.
+    targets = [file, northOne, { ...route, manual_probe_models: [shared] }, west];
+    const checked = page.waitForResponse(response => new URL(response.url()).pathname === prefix + '/targets');
+    await el('#run-rerun').click(); await (await checked).finished();
+    await wait(() => document.querySelector('#run-submit').getAttribute('aria-busy') === 'false');
+    assert(await el('#run-rerun').isDisabled()); assert.equal(posted.length, 9);
+    for (const patch of [
+      { manual_probe_reason: '模型映射无法核实。', manual_probe_available: false }, { manual_probe_models: [] },
+      { retained_pause: true }, { credential_handling: 'attention' }, { reasons: ['native_cooldown'] }, { reasons: ['identity_conflict'] },
+    ]) {
+      targets = [file, northOne, { ...route, ...patch }, west]; await refresh();
+      assert(await el('#run-submit').isDisabled()); assert(await el('#run-rerun').isDisabled());
+      assert.notEqual(await el('#target').inputValue(), northOne.auth_id);
+    }
+    targets = [{ ...file, manual_probe_models: ['catalog-file-model'] }, northOne, route, west]; await refresh(); await select(file);
+    assert(await modelID.isHidden()); assert.deepEqual(await choices('#models'), ['catalog-file-model']);
+    assert(await el('#run-submit').isDisabled(), 'Replacing a free entry with a concrete catalog must preserve the now-unavailable selection');
+    await el('#models').selectOption('catalog-file-model'); await ready();
+
+    const oldHTML = { ...routeRun, id: 'older-disabled-pelican', config: { ...routeRun.config, question: pelican, question_id: pelican.id,
+      parameters: { ...routeRun.config.parameters, max_tokens: 2048 } },
+      samples: [{ model: 'mapped-route-model', index: 0, execution_status: 'incomplete', reason: 'response output token limit reached' }] };
+    runs.unshift(oldHTML);
+    await el('[data-manual-view=history]').click();
+    await el('#history-list [data-run="older-disabled-pelican"]').click();
+    const higher = await submit(route, 'mapped-route-model', '#run-rerun-budget', pelican.id);
+    assert.equal(higher.config.parameters.max_tokens, 4096);
+    assert.equal(oldHTML.config.parameters.max_tokens, 2048);
+    assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.equal(posted.length,10);
     const ui_source_sha256=Object.fromEntries(await Promise.all(hashes));assert.deepEqual(Object.keys(ui_source_sha256).sort(),assets.sort());
     const version=JSON.parse(await el('#build-info').textContent()).ui_version;
     if(out)await fs.writeFile(path.join(out,'manual-supplier-report.json'),JSON.stringify({version,synthetic:true,posted:posted.map(({auth_id,provider,expected_object_type,expected_auth_index,models})=>({auth_id,provider,expected_object_type,expected_auth_index,models})),verifiedReceipt:true,verifiedOAuthIndexReplacement:true,captures,ui_source_sha256,errors,unexpected},null,2));
-    console.log('Verified five isolated manual submissions, provider readmission, OAuth index replacement before and during submission, historical binding checks, restored receipts, remembered models and nine theme/size combinations.');
+    console.log('Verified ten isolated manual submissions, disabled OAuth and exact Codex routes, persisted error and answer suspensions, typed and mapped models, both history reruns, draft loading, identity and capability checks, receipts and nine theme/size combinations.');
   } finally {await browser?.close();fixture.kill();await ended;}
 }
 test().catch(e=>{console.error(e);process.exitCode=1;});

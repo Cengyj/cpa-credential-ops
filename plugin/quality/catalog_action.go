@@ -15,11 +15,14 @@ func catalogMissingModelAction(rule *Rule, target Target, snapshot CredentialSna
 	if rule.subjectBindingProblem(target) != nil || rule.AuthID != "" && rule.AuthID != target.AuthID {
 		return false
 	}
+	if target.IsProvider && (snapshot.Fingerprint == "" || snapshot.ProviderMechanism == "") {
+		return false
+	}
 	return (rule.AuthID == "" || rule.Provider == target.Provider) &&
 		detail.Code == "missing_model" && detail.Model != "" && contains(rule.Models, detail.Model) &&
 		target.catalogVerified && len(target.Models) > 0 && ruleSubjectEnabled(target) && !contains(target.Models, detail.Model) &&
-		!snapshot.Disabled && snapshot.Fingerprint != "" && (!snapshot.UpdatedAt.IsZero() || snapshot.ProviderMechanism != "") &&
-		snapshot.AuthID == target.AuthID && snapshot.AuthIndex == target.AuthIndex && snapshot.Provider == target.Provider
+		!snapshot.Disabled && snapshot.Name != "" && snapshot.AuthID == target.AuthID &&
+		snapshot.AuthIndex != "" && snapshot.AuthIndex == target.AuthIndex && snapshot.Provider == target.Provider
 }
 
 // The worker owns this credential while the current directory, rule and

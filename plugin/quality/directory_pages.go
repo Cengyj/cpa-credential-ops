@@ -139,9 +139,16 @@ func (en *Engine) readDisplayDirectory(ctx context.Context) (*directorySnapshot,
 	if err != nil {
 		return nil, err
 	}
+	// The manual model hints share one inventory scan. Only submission and
+	// execution perform a strict read of the selected file or configured route.
+	if h, ok := en.host.(manualProbeHost); ok && en.Capabilities().ManagementSession {
+		h.manualProbeDirectoryTargets(ctx, items)
+	}
 	for i := range items {
 		t := &items[i]
+		en.describeManualProbe(t)
 		t.Models, t.Reasons = slices.Clone(t.Models), slices.Clone(t.Reasons)
+		t.ManualProbeModels = slices.Clone(t.ManualProbeModels)
 		t.ErrorPolicyBlock = cloneValue(t.ErrorPolicyBlock)
 		if reasoning, ok := t.Reasoning.(map[string]*thinkingOptions); ok {
 			t.Reasoning = maps.Clone(reasoning)

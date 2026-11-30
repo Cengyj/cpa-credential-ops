@@ -34,7 +34,7 @@ func TestHostOAuthBrowser(t *testing.T) {
 		t.Skip("set HOST_OAUTH_UI_TEST_NODE to a Node executable with Playwright to run the browser check")
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"index.html", "app.js", "client.js", "view.js", "login.js", "style.css", "workspace.js", "commands.js", "markup.js", "conversion.js"} {
+	for _, name := range []string{"index.html", "theme.js", "app.js", "client.js", "view.js", "login.js", "style.css", "workspace.js", "commands.js", "markup.js", "conversion.js", "tasks.js", "run-state.js"} {
 		data, err := Files.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

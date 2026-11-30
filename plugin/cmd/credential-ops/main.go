@@ -75,6 +75,7 @@ var runtime engineRuntime
 
 var staticResources = []struct{ name, contentType string }{
 	{"index.html", "text/html; charset=utf-8"},
+	{"theme.js", "application/javascript; charset=utf-8"},
 	{"app.js", "application/javascript; charset=utf-8"},
 	{"client.js", "application/javascript; charset=utf-8"},
 	{"view.js", "application/javascript; charset=utf-8"},
@@ -184,7 +185,18 @@ func callback(method string, request, response any) error {
 	return decodeHostResponse(b, int(status), response)
 }
 func registration() any {
-	return map[string]any{"schema_version": pluginabi.SchemaVersion, "metadata": pluginapi.Metadata{Name: "Credential Ops", Version: quality.Version, Author: "Cengyj", GitHubRepository: "https://github.com/Cengyj/cpa-credential-ops", ConfigFields: []pluginapi.ConfigField{{Name: "data_dir", Type: pluginapi.ConfigFieldTypeString, Default: "credential-ops-data", Description: "Dedicated persistent plugin database directory"}, {Name: "scheduling_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Default: false, Description: "Enable scheduled observation"}}}, "capabilities": map[string]bool{"management_api": true, "usage_plugin": true}}
+	return map[string]any{
+		"schema_version": pluginabi.SchemaVersion,
+		"metadata": pluginapi.Metadata{
+			Name: "Credential Ops", Version: quality.Version, Author: "Cengyj", GitHubRepository: "https://github.com/Cengyj/cpa-credential-ops",
+			ConfigFields: []pluginapi.ConfigField{
+				{Name: "data_dir", Type: pluginapi.ConfigFieldTypeString, Default: "credential-ops-data", Description: "Dedicated persistent plugin database directory"},
+				{Name: "scheduling_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Default: false, Description: "Enable scheduled observation"},
+				{Name: "max_output_tokens", Type: pluginapi.ConfigFieldTypeInteger, Default: quality.DefaultConfig().MaxOutputTokens, Description: "Per-request output token ceiling (16–32768). The manual pelican HTML test uses this limit by default."},
+			},
+		},
+		"capabilities": map[string]bool{"management_api": true, "usage_plugin": true},
+	}
 }
 func handle(method string, raw []byte) (any, error) {
 	switch method {

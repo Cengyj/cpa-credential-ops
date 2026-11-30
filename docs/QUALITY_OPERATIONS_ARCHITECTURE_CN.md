@@ -96,9 +96,9 @@ flowchart TD
 
 | 路径 | 主要使用场景 | 证据及限制 |
 | --- | --- | --- |
-| 原生 `host.model.execute` / `execute_stream` | OAuth 文件凭证的手动智商测试与通常的纯观察规则 | 由 CPA 处理原生路由与协议转换；官方回调没有历史独立暂停要求的可信最终 payload 证明 |
-| `/v8/management/requests/api-call` | 受支持的 OpenAI / Codex 文件凭证管理探测及停用中复检 | 精确绑定 `auth_index`，认证头使用 `$TOKEN$` 占位符。题面与模型名包含相同字面文本时，发送给上游后仍保持原文。证据路径为 `cpa_management_probe` |
-| 提供商配置定向 HTTP 请求 | Codex API Key 路由的手动测试、观察、对照、判题及已授权的处置探测 | 核实配置与映射，密钥只用于后端请求；证据路径 `provider_config_probe` |
+| 原生 `host.model.execute` / `execute_stream` | 已启用 OAuth 文件凭证的手动智商测试与通常的纯观察规则 | CPA 处理原生路由与协议转换。官方回调无法提供历史独立暂停要求的可信最终 payload 证明。 |
+| `/v8/management/requests/api-call` | 停用文件凭证的手动定向测试，支持 Codex、OpenAI、已配置上游地址的 OpenAI 兼容文件和已绑定设备 ID 的 Kimi 文件。规则沿用原有管理探测与恢复复检范围。 | 精确绑定文件的 `auth_index`，由 CPA 替换认证头中的 `$TOKEN$`。题面与模型名中的相同字面文本保持原文。证据路径为 `cpa_management_probe`。 |
+| 提供商配置定向 HTTP 请求 | 指定 Codex API Key 的手动测试，以及规则的观察、对照、判题和已授权的处置探测 | 手动测试支持保持停用的单条路由，按当前配置核实密钥索引和模型映射。密钥只用于后端请求。证据路径为 `provider_config_probe`。 |
 
 插件按当前 Codex 配置向所选路由的 Responses 接口发送请求，保留可核实的上游模型、思考强度、请求头及代理。无法核实配置或模型映射时，停止该次调用。返回内容会经过敏感信息过滤，并核对返回模型与上游映射是否一致。文件凭证探测先用 `managementProbeResponse` 校验 CPA 的管理回执，再将上游状态与响应交给 `managedUpstreamCondition` 分类。错误正文与响应头仅在本轮内存中参与分类。管理探测证据不会被伪装为 CPA 业务最终 payload 的可信证明。
 
@@ -233,7 +233,7 @@ CPA 为当前启停的权威来源。`reconcileCurrentTargetsLocked` 对目录�
 
 读取失败用 `handling_state_reason` 或具体接口错误说明实际问题，不把旧记录投影为当前仍停用。`error_policy_block` 只投影当前仍停用且有效的错误来源。供应商按当前路由身份、组配置、模型排除与注册状态确认有效启用；旧整组记录不能阻止独立且已启用的当前路由。组开关关闭与通配模型排除分别投影 `provider_group_disabled`、`provider_models_excluded`，仍停用成员不会被误报为已启用。
 
-前端的 `credentialBlock` 不将历史错误来源当作当前已启用对象的独立禁用条件。手动测试已经选择完整计划时，普通停用缓存允许“开始测试”进入当前状态读取；仍停用则没有模型任务 POST，当前启用则直接提交。管理会话切换使旧异步提交失效。正常刷新、提交或派发均可同步状态，不依赖后台轮询先完成。
+手动测试和历史重测在提交 `POST /runs` 前重新读取目标目录，核对原对象、索引和模型。当前已启用的对象按现有通道执行。管理员停用、规则答错停用或上游错误停用的对象，如果目录返回 `manual_probe_available` 且原绑定可核实，就按上表定向测试，期间业务保持停用，结果只写入手动测试记录。历史独立质量暂停、身份冲突或未确认的处置仍会阻止执行。管理会话切换会使旧异步提交失效。
 
 ### 9.2 候选、执行、恢复与写入分别判定
 

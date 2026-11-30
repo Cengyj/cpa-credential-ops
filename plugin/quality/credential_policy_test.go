@@ -76,6 +76,9 @@ func managementTestFixture(t *testing.T) *managementFixture {
 			write(map[string]int{"in_flight": 0})
 		case "GET /v8/management/config/api-keys/codex":
 			write([]any{})
+		case "GET /v8/management/config/oauth/model-alias", "GET /v8/management/config/requests/proxy-url":
+			w.WriteHeader(http.StatusNotFound)
+			write(map[string]string{"error": "not_found"})
 		case "POST /v8/management/requests/api-call":
 			var body struct {
 				AuthIndex         string `json:"auth_index"`
@@ -269,6 +272,14 @@ func (f *managementFixture) add(id string) {
 	f.entries[id] = pluginapi.HostAuthFileEntry{ID: id, AuthIndex: id, Name: id + ".json", Provider: "codex", Type: "codex", Source: "file", Status: "active", UpdatedAt: time.Date(2026, 11, 19, 1, 0, 0, 0, time.UTC)}
 }
 
+func (f *managementFixture) renameFile(id, name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	entry := f.entries[id]
+	entry.Name = name
+	f.entries[id] = entry
+}
+
 func (f *managementFixture) rule(t *testing.T, action string, all, restore bool) *Rule {
 	t.Helper()
 	cfg := lifeConfig()
@@ -425,7 +436,7 @@ func TestManagedResponsesSelectOneFinalAssistantAnswer(t *testing.T) {
 }
 
 func TestManagedRecoveryRetainsEntryOwnershipAndChecksRulePermissions(t *testing.T) {
-	for _, mode := range []string{"operator-disable", "replacement", "recovery-off", "rule-stopped"} {
+	for _, mode := range []string{"runtime-update", "token-refresh", "recovery-off", "rule-stopped"} {
 		t.Run(mode, func(t *testing.T) {
 			f := managementTestFixture(t)
 			r := f.rule(t, disableCredential, false, true)
@@ -435,11 +446,11 @@ func TestManagedRecoveryRetainsEntryOwnershipAndChecksRulePermissions(t *testing
 			}
 			f.answers["a"] = "4"
 			switch mode {
-			case "operator-disable":
+			case "runtime-update":
 				a := f.entries["one"]
 				a.UpdatedAt = a.UpdatedAt.Add(time.Second)
 				f.entries["one"] = a
-			case "replacement":
+			case "token-refresh":
 				f.changedContent = true
 			case "recovery-off":
 				edit := *f.engine.rules[r.ID]
@@ -455,7 +466,7 @@ func TestManagedRecoveryRetainsEntryOwnershipAndChecksRulePermissions(t *testing
 				}
 			}
 			before := f.probes
-			if mode == "operator-disable" || mode == "replacement" {
+			if mode == "runtime-update" || mode == "token-refresh" {
 				runs, err := f.round(t, r)
 				if err != nil || len(runs) != 1 || runs[0].ActionStatus != "credential_restored" || f.probes != before+2 || len(f.patches) != 2 || f.entries["one"].Disabled {
 					t.Fatal("same-entry update invalidated answer recovery ownership", runs, err)
@@ -468,11 +479,7 @@ func TestManagedRecoveryRetainsEntryOwnershipAndChecksRulePermissions(t *testing
 					t.Fatal("stopped rule produced another round", receipt, err)
 				}
 			} else {
-				want := "snapshot_changed"
-				if mode == "recovery-off" {
-					want = "recovery_disabled"
-				}
-				if err != nil || receipt.Count != 0 || receipt.Skipped != 1 || len(receipt.SkipDetails) != 1 || receipt.SkipDetails[0].Code != want ||
+				if err != nil || receipt.Count != 0 || receipt.Skipped != 1 || len(receipt.SkipDetails) != 1 || receipt.SkipDetails[0].Code != "recovery_disabled" ||
 					receipt.RunID == "" || receipt.SkipDetails[0].RunID != receipt.RunID || f.engine.runs[receipt.RunID].Status != "skipped" || len(f.engine.queue) != 0 {
 					t.Fatal("recovery refusal missing from history", receipt, err)
 				}
@@ -635,11 +642,7 @@ type manualEditHost struct {
 func (h *manualEditHost) Execute(ctx context.Context, e Execution) Sample {
 	s := h.NativeHost.Execute(ctx, e)
 	if e.Model == "b" {
-		h.fixture.mu.Lock()
-		entry := h.fixture.entries[e.AuthID]
-		entry.UpdatedAt = entry.UpdatedAt.Add(time.Second)
-		h.fixture.entries[e.AuthID] = entry
-		h.fixture.mu.Unlock()
+		h.fixture.renameFile(e.AuthID, "renamed.json")
 	}
 	return s
 }

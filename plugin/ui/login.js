@@ -771,7 +771,6 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   }
   function updateAccountControls() {
     const unavailable = !state.open || !connected();
-    $('login-workbench').toggleAttribute('data-initializing', unavailable || loading || !state.accountsLoaded);
     $('account-history-open').disabled = unavailable;
     $('account-settings-open').disabled = unavailable;
     $('account-search').disabled = $('account-status-filter').disabled = unavailable || !state.accountsLoaded;
@@ -871,7 +870,13 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-list-summary').textContent = message;
     $('account-list-summary').hidden = !message;
     $('account-table-wrap').classList.toggle('hidden', !filtered.length);
-    $('account-empty').classList.toggle('hidden', count > 0);
+    const guide = $('account-empty');
+    guide.hidden = count > 0 || state.readErrors.has('账号列表');
+    if (!guide.hidden) {
+      const title = $('account-empty-title');
+      const label = state.accountsLoaded ? '尚未添加登录账号' : connected() ? '正在读取账号列表' : '连接 CPA，查看登录账号';
+      if (title.textContent !== label) title.textContent = label;
+    }
     $('account-no-results').hidden = !state.accountsLoaded || !count || filtered.length > 0;
     $('account-filter-count').textContent = state.accountQuery || state.accountFilter !== 'all' ? `${filtered.length} 个匹配` : '';
     $('account-page-label').textContent = filtered.length ? `${state.accountPage * 20 + 1}–${Math.min((state.accountPage + 1) * 20, filtered.length)} / ${filtered.length}` : '0 个账号';
@@ -1876,6 +1881,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     state.open = true;
     const epoch = ++state.epoch;
     loading = !state.accountsLoaded;
+    if (loading) renderAccounts();
     clearTimeout(state.timer);
     if (focus) $('login-title').focus({ preventScroll: true });
     feedback();
