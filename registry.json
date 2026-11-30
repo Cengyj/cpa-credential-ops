@@ -6,7 +6,7 @@
       "name": "Credential Ops",
       "description": "Account management, model evaluation, and scheduled credential operations with embedded Go/Sobek 2.3.0 for official CPA. Linux amd64, glibc 2.34+.",
       "author": "Cengyj",
-      "version": "0.35.1",
+      "version": "0.35.2",
       "repository": "https://github.com/Cengyj/cpa-credential-ops",
       "install": {
         "type": "direct",
@@ -14,9 +14,9 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/Cengyj/cpa-credential-ops/releases/download/v0.35.1/credential-ops_0.35.1_linux_amd64.zip",
-            "sha256": "9f4e5a75763c2df536205ab69898fb162e2ebe1b3781d4feaaa3b48507a7ceca",
-            "size": 14484313
+            "url": "https://github.com/Cengyj/cpa-credential-ops/releases/download/v0.35.2/credential-ops_0.35.2_linux_amd64.zip",
+            "sha256": "1e5cfad7da624f8b8b55e1eb307dde05075beb8678d1f763f446f3b74585f399",
+            "size": 14523998
           }
         ]
       }

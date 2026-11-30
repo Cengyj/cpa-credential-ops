@@ -1,11 +1,11 @@
 # Credential Ops 安装
 
-当前完整包为 **插件 0.35.1 / UI 15.2.0**，包含 Go/Sobek 2.3.0 登录引擎，只需安装一个原生库。当前命名从 0.35.0 / UI 15.0.0 起生效。
+当前完整包为 **插件 0.35.2 / UI 15.2.1**，包含 Go/Sobek 2.3.0 登录引擎，只需安装一个原生库。当前命名从 0.35.0 / UI 15.0.0 起生效。
 
 ## 平台与安装包
 
 - 系统：Linux amd64（x86_64），glibc 2.34 或更高。
-- 包名：`credential-ops_0.35.1_linux_amd64.zip`。
+- 包名：`credential-ops_0.35.2_linux_amd64.zip`。
 - 校验：同一发行版本的 `checksums.txt`。
 - ZIP 根目录：唯一动态库 `credential-ops.so`。
 - GitHub 自动构建验证宿主：未修改的官方 CPA 8.0.76。
@@ -24,8 +24,8 @@ GitHub Actions 的下载是外层 artifact ZIP，需先解压一次，取得上�
 2. 解压 ZIP，再运行 `sha256sum -c checksums.txt`。校验文件同时包含 ZIP 和库，二者必须均通过。
 3. 根据上面的官方列表定位当前库，然后停止 CPA，备份现有配置、插件和完整私有数据目录。
 4. 手动升级时，把同一插件 ID 的旧库移出所有插件扫描目录，包括根目录的未版本化库和平台子目录里的 `credential-ops-v<旧版本>.so`；首次切换还须移出旧 ID 的库。保留这些备份，不删除业务数据。
-5. 把 ZIP 中的 `credential-ops.so` 放入 CPA 的 `plugins.dir`，使当前平台只留下这一份新库，并合并下列配置。使用此未版本化库时，移除 `plugins.configs.credential-ops.store.version` 和 `store.release-tag` 中原来的版本固定值。若需要固定版本，则将新库命名为 `credential-ops-v0.35.1.so`，只保留这一份，并设置 `store.version: "0.35.1"`、清理不一致的 `store.release-tag`。
-6. 启动 CPA，再用已鉴权的 `GET /v8/management/plugins` 核对加载路径 `path`，确认 `metadata.version` 为 `0.35.1`，且 `registered` 和 `effective_enabled` 均为 `true`。下列示例使用未版本化库，路径替换为部署环境的绝对路径。
+5. 把 ZIP 中的 `credential-ops.so` 放入 CPA 的 `plugins.dir`，使当前平台只留下这一份新库，并合并下列配置。使用此未版本化库时，移除 `plugins.configs.credential-ops.store.version` 和 `store.release-tag` 中原来的版本固定值。若需要固定版本，则将新库命名为 `credential-ops-v0.35.2.so`，只保留这一份，并设置 `store.version: "0.35.2"`、清理不一致的 `store.release-tag`。
+6. 启动 CPA，再用已鉴权的 `GET /v8/management/plugins` 核对加载路径 `path`，确认 `metadata.version` 为 `0.35.2`，且 `registered` 和 `effective_enabled` 均为 `true`。下列示例使用未版本化库，路径替换为部署环境的绝对路径。
 
 ```yaml
 plugins:
