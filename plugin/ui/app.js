@@ -1321,6 +1321,7 @@ function runConfig(prefix = '') {
     question_id: get('question'),
     samples,
     parameters: {
+      max_tokens: number('rule-output-tokens'),
       stream: state.rules.find(r => r.id === value('rule-id'))?.parameters?.stream ?? true,
     },
     judge,
@@ -2926,12 +2927,15 @@ function editRule(rule = {}) {
   for (const radio of efforts) radio.checked = radio.value === (legacyEffort ? '' : effort);
   const legacyRetention = !!rule.id && !rule.max_results && rule.retention_days > 0;
   $('rule-retention-mode').querySelector('[value="legacy"]').hidden = !legacyRetention;
+  const tokenCeiling = state.settings.max_output_tokens || 4096;
+  $('rule-output-tokens').max = tokenCeiling;
   const values = {
     id: rule.id || '',
     revision: rule.revision || '',
     name: rule.name || '',
     question: config.question_id || 'logic-candy',
     samples: config.samples || 1,
+    'output-tokens': config.parameters?.max_tokens || tokenCeiling,
     prompt: config.prompt || '',
     'review-standard': config.review_standard || '',
     'judge-mode': config.judge?.mode || 'deterministic',

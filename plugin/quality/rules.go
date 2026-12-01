@@ -164,6 +164,9 @@ func (en *Engine) saveRuleLocked(ctx context.Context, in Rule, update bool, acti
 			return nil, fmt.Errorf("invalid_request: unsupported rule reasoning_effort")
 		}
 	}
+	if in.Parameters.MaxTokens == 0 {
+		in.Parameters.MaxTokens = en.cfg.MaxOutputTokens
+	}
 	if e := en.validateConfig(&in.RunConfig, scoped); e != nil {
 		return nil, e
 	}

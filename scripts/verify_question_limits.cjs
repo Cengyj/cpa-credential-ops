@@ -96,6 +96,8 @@ async function main() {
     }
     await ui.locator('[data-page=operations]').click();
     await field('rule-new').click();
+    assert.equal(await field('rule-output-tokens').inputValue(), '4096');
+    await field('rule-output-tokens').fill('3072');
     await field('rule-question').selectOption('custom');
     const save = ui.locator('#rule-form button[type=submit]');
     await field('rule-name').fill('规'.repeat(43));
@@ -123,6 +125,7 @@ async function main() {
     await save.click();
     await field('rule-dialog').waitFor({ state: 'hidden' });
     const storedRule = writes.at(-1).body;
+    assert.equal(storedRule.parameters.max_tokens, 3072);
     const validManual = writes.filter(w => w.api === 'runs').slice(invalidRuns).map(w => w.body);
     const report = { version, checks, invalidRuns, invalidRules, invalidStandards, promptFocusedAfterSave, standardFocusedAfterSave,
       acceptedManualBytes: validManual.map(body => Buffer.byteLength(body.prompt)),

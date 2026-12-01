@@ -302,6 +302,31 @@ assert.match(partial.metaHTML, /1 \/ 2 样本已结束/);
 assert.match(partial.metaHTML, /整轮判定依据不足，未处理凭证/);
 assert.doesNotMatch(partial.samplesHTML, /证据不足/);
 
+const truncatedRun = { ...run, source: 'scheduled_probe', action_status: 'insufficient_evidence',
+  config: { ...run.config, models: ['gpt-6.1-sol'], judge: { mode: 'deterministic' }, parameters: { max_tokens: 1024 } },
+  samples: [{ model: 'gpt-6.1-sol', index: 0, execution_status: 'incomplete', quality_verdict: 'unknown',
+    reason: 'response output token limit reached', output: '', usage: { output_tokens: 1024 } }],
+};
+const gaps = record => renderQualityDetail(record, []).match(/<section class="quality-evidence-gaps"[\s\S]*?<\/section>/)?.[0] || '';
+assert.match(gaps(truncatedRun), /gpt-6\.1-sol · 样本 1[\s\S]*已用 1024，请求上限 1024 token[\s\S]*未收到回答正文/);
+assert.equal(gaps({ ...truncatedRun, action_status: 'observe_only' }), '');
+const mixedGaps = gaps({ ...truncatedRun, config: { ...truncatedRun.config, samples: 3 }, samples: [
+  { model: 'gpt-6.1-sol', index: 0, execution_status: 'completed', quality_verdict: 'correct' },
+  { model: 'gpt-6.1-sol', index: 2, execution_status: 'completed', quality_verdict: 'unknown', reason: '<invalid>' },
+] });
+assert.match(mixedGaps, /样本 3[\s\S]*&lt;invalid&gt;/);
+assert.match(mixedGaps, /样本 2[\s\S]*缺少这份计划样本/);
+assert.doesNotMatch(mixedGaps, /样本 1|<invalid>/);
+assert.doesNotMatch(gaps({ ...truncatedRun, samples: [], pruned_samples: 1 }), /缺少这份计划样本/);
+const routedSample = { ...truncatedRun.samples[0], reason: 'exact answer', execution_status: 'completed',
+  quality_verdict: 'correct', comparable: false, evidence: { verified: false, path: 'provider_config_probe',
+    requested_model: 'gpt-6.1-sol', resolved_model: 'gpt-6.1-sol', auth_id: 'fake-route', payload_fingerprint: 'fixture' } };
+const routedRun = { ...truncatedRun, config: { ...truncatedRun.config, samples: 2, auth_id: 'fake-route',
+  managed_probe: { provider_mechanism: 'excluded_models' } }, samples: [routedSample] };
+assert.doesNotMatch(gaps(routedRun), /样本 1/);
+assert.match(gaps({ ...routedRun, samples: [{ ...routedSample, evidence: { ...routedSample.evidence, conditions_changed: true } }] }),
+  /样本 1[\s\S]*执行条件在探测期间发生变化/);
+
 // A provider flag identifies the run, not the rule's permission to act or restore.
 const managedProviderRun = { ...run, id: 'provider-round', source: 'scheduled_probe', action_status: 'observe_only',
   config: { ...run.config, auth_id: 'fake-provider', provider: 'codex', provider_name: 'Synthetic provider', subject_auth_index: 'fake-route',

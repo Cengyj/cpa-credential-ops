@@ -257,14 +257,14 @@ func TestPelicanManualDefaultReceiptAfterSettingsAndDeletion(t *testing.T) {
 	}
 }
 
-func TestPelicanRuleBudgetUnchanged(t *testing.T) {
+func TestRuleDefaultOutputBudget(t *testing.T) {
 	en, _ := lifeFixture(t)
 	rule, err := en.SaveRule(t.Context(), Rule{RunConfig: manualPelicanConfig(0), Action: "observe_only", Enabled: true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run, err := en.RunRule(t.Context(), rule.ID)
-	if err != nil || run.Config.Parameters.MaxTokens != 1024 || run.Source != "scheduled_probe" {
-		t.Fatal("a rule adopted the manual HTML budget", err)
+	if err != nil || run.Config.Parameters.MaxTokens != en.Config().MaxOutputTokens || run.Source != "scheduled_probe" {
+		t.Fatal("rule did not use the instance output ceiling", err)
 	}
 }

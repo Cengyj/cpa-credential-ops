@@ -998,6 +998,72 @@ export function renderRunEvidence(run = {}, { qualityDetail = false, sampleOffse
   };
 }
 
+function sampleEvidenceGap(sample, config) {
+  if (sampleReachedOutputTokenLimit(sample)) {
+    const tokens = [];
+    if (sample.usage_known !== false && Number.isSafeInteger(sample.usage?.output_tokens)) tokens.push(`已用 ${sample.usage.output_tokens}`);
+    if (Number.isSafeInteger(config.parameters?.max_tokens)) tokens.push(`请求上限 ${config.parameters.max_tokens}`);
+    return '回答达到输出 token 上限' + (tokens.length ? `（${tokens.join('，')} token）` : '') +
+      (sample.output?.trim() ? '，仅收到部分正文。' : '，未收到回答正文。');
+  }
+  const status = sampleExecutionStatus(sample);
+  if (status !== 'completed' || !['correct', 'incorrect'].includes(sample.quality_verdict)) {
+    return upstreamResponse(sample.upstream_condition, sample.error) ||
+      (sample.error || sample.reason ? reasonLabel(sample.error || sample.reason) : '') ||
+      (status === 'completed' ? '判题未得出明确结论。' : statusLabels[status] || '未记录完整执行结果。');
+  }
+  if (!config.managed_probe) return '';
+  const evidence = sample.evidence || {};
+  const path = config.managed_probe.provider_mechanism ? 'provider_config_probe' : 'cpa_management_probe';
+  if (evidence.path !== path) return '无法确认样本使用了本轮指定的探测路径。';
+  if (evidence.conditions_changed) return '执行条件在探测期间发生变化。';
+  if (!evidence.auth_id || evidence.auth_id !== config.auth_id) return '无法核实执行凭证与本轮目标一致。';
+  if (evidence.requested_model !== sample.model || !evidence.resolved_model) return '无法核实请求模型与实际解析模型。';
+  if (!evidence.payload_fingerprint) return '缺少最终请求的载荷指纹。';
+  return '';
+}
+
+function renderEvidenceGaps(run) {
+  if (run.action_status !== 'insufficient_evidence') return '';
+  const config = run.config || {};
+  const findings = [];
+  const slots = new Map((config.models || []).map(model => [model, new Set()]));
+  const count = config.samples;
+  for (const sample of run.samples || []) {
+    const label = sampleModel(sample);
+    const position = Number.isSafeInteger(sample.index) && sample.index >= 0 ? `样本 ${sample.index + 1}` : '序号未知';
+    const reasons = [];
+    const indices = slots.get(sample.model);
+    if (slots.size && Number.isSafeInteger(count)) {
+      if (!indices || !Number.isSafeInteger(sample.index) || sample.index < 0 || sample.index >= count) reasons.push('记录不在本轮样本计划内。');
+      else if (indices.has(sample.index)) reasons.push('同一位置有重复记录。');
+      else indices.add(sample.index);
+    }
+    const gap = sampleEvidenceGap(sample, config);
+    if (gap) reasons.push(gap);
+    if (reasons.length) findings.push([`${label} · ${position}`, reasons.join(' ')]);
+  }
+  if (run.pruned_samples) {
+    findings.push(['历史记录', `${run.pruned_samples} 份样本已裁剪，无法追溯其判定原因。`]);
+  } else if (Number.isSafeInteger(count)) {
+    for (const [model, indices] of slots) {
+      if (indices.size >= count) continue;
+      let first = 0;
+      while (indices.has(first)) first++;
+      const missing = count - indices.size;
+      findings.push([`${model} · 样本 ${first + 1}`, missing === 1 ? '缺少这份计划样本。' : `此处是首个缺失位置，共缺少 ${missing} 份计划样本。`]);
+    }
+  }
+  if (run.cancel_requested) findings.push(['运行', '本轮已请求取消。']);
+  if (config.judge?.mode && config.judge.mode !== 'deterministic') findings.push(['判题方式', '本轮处置要求使用标准答案判定。']);
+  if (!findings.length) findings.push(['运行记录', reasonLabel(run.error || run.block_reason || run.upstream_condition || '留存记录不足以定位具体原因。')]);
+  const row = ([location, reason]) => `<li><strong>${escapeHTML(location)}</strong><span>${escapeHTML(reason)}</span></li>`;
+  const more = findings.slice(3);
+  return `<section class="quality-evidence-gaps" aria-label="判定依据不足的位置" data-key="evidence-gaps">
+    <h3>判定依据不足的位置</h3><p>${escapeHTML(questionTitle(config.question, config.question_id))}</p><ul>${findings.slice(0, 3).map(row).join('')}</ul>
+    ${more.length ? `<details><summary>其余 ${more.length} 条</summary><ul>${more.map(row).join('')}</ul></details>` : ''}</section>`;
+}
+
 export function renderQualityDetail(run, rules, { sampleOffset = 0 } = {}) {
   const config = run.config || {};
   const ruleID = run.rule_id || config.rule_id;
@@ -1058,7 +1124,7 @@ export function renderQualityDetail(run, rules, { sampleOffset = 0 } = {}) {
   return header + `<dl class="quality-detail-facts" data-key="summary">
       <div><dt>${run.pruned_samples ? '留存答案判定' : '答案判定'}</dt><dd>${verdict || (active(run) ? '等待判定' : '暂无判定')}</dd></div>
       <div><dt>运行状态</dt><dd>${statusTag(run.status)}${progress ? `<small>${escapeHTML(progress)}</small>` : ''}${executionIssues ? `<small>${escapeHTML(executionIssues)}</small>` : ''}</dd></div>
-      ${handling}${problem}</dl>
+      ${handling}${problem}</dl>${renderEvidenceGaps(run)}
     <section class="quality-detail-answers" aria-label="模型回答" data-key="answers">
       <div class="quality-detail-question"><h3>${escapeHTML(questionTitle(config.question, config.question_id))}</h3>${referenceHTML}</div>
       ${samplesHTML}</section>${conditions}`;

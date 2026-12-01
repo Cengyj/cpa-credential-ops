@@ -104,7 +104,9 @@
 
 `samples` 指每模型的份数，默认 1。手动测试、定时和立即执行的规则均可指定正整数。每个对象计划的份数（模型数 × 每模型份数，带对照时再乘 2）须能在 Go 和 JSON 客户端精确表示。模型数、temperature、reasoning_effort、每次请求的输出 token 上限均由服务端检查。custom 题可提供 prompt、review_standard，二者共同冻结；不得改内建题面后继承原答案。视觉/自定义题默认没有确定性 oracle。
 
-直接提交人工评阅任务（`judge.mode=manual` 或不指定 `judge.mode`）时，若 `parameters.max_tokens` 缺省或为零，内置 `visual-pelican-html` 按当前实例 `max_output_tokens` 冻结每份回答的额度（默认 4096，可配置为 16–32768）。`GET /questions` 在这道题上返回 `manual_output_tokens`。其他人工题使用 `min(2048, max_output_tokens)`，非手动模式默认使用 `min(1024, max_output_tokens)`。省略 `temperature` 不等于传入 0。显式 `parameters.max_tokens` 超出实例允许范围时会被拒绝；规则、旧记录和显式同配置重跑不改写已有参数。
+新建质量规则时，每份样本的输出上限默认取当前实例的 `max_output_tokens`（默认 4096，可配置为 16–32768）。已有规则沿用保存的数值，可在规则编辑器的「每份输出上限（token）」中调整。保存后，新启动的轮次使用新额度，已有运行记录保留原额度。
+
+直接提交任务时，若 `parameters.max_tokens` 缺省或为零，人工评阅（`judge.mode=manual` 或不指定）下的内置 `visual-pelican-html` 使用实例上限，`GET /questions` 在这道题上返回 `manual_output_tokens`。其他人工题使用 `min(2048, max_output_tokens)`，直接提交的非人工评阅任务使用 `min(1024, max_output_tokens)`。省略 `temperature` 不等于传入 0。显式 `parameters.max_tokens` 超出实例允许范围时会被拒绝。
 
 原生模型流式回调按解码后的 UTF-8 正文字节执行 `max_response_bytes` 限制。每个响应帧和整条流另设有限的接收额度，覆盖 JSON 包装及 SSE 元数据。回答超限、响应帧超限、累计传输超限均保留此前收到的正文并报告各自原因。上游明确返回 `finish_reason=length` 或 Responses 的 `response.incomplete` 终态确认 `max_output_tokens` 时，样本状态为 `incomplete`。定向 Codex 路由可保留经核实的终态助手正文及用量，单独的增量或推理内容不会计为回答。
 
