@@ -3,6 +3,7 @@ package quality
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/MoeForge/moego/json"
@@ -146,6 +147,27 @@ func TestManualDisabledBlocksChangedOrUncertainSelections(t *testing.T) {
 				t.Fatal("a state change did not stop before the next sample", err, result)
 			}
 		})
+	}
+}
+
+func TestManualDisabledRuntimeRestrictionReason(t *testing.T) {
+	for _, tc := range []struct {
+		reasons []string
+		want    string
+	}{
+		{[]string{"operator_disabled", "native_unavailable"}, "暂不可用"},
+		{[]string{"operator_disabled", "native_unavailable", "native_cooldown"}, "正在冷却"},
+	} {
+		en, h, c := disabledManualFixture(t)
+		h.target.Reasons = tc.reasons
+		en.describeManualProbe(&h.target)
+		if h.target.ManualProbeAvailable || !strings.Contains(h.target.ManualProbeReason, tc.want) {
+			t.Fatalf("directory reason = %q", h.target.ManualProbeReason)
+		}
+		_, err := en.Submit(t.Context(), c)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || len(h.calls) != 0 || len(en.queue) != 0 {
+			t.Fatalf("submit reason = %v", err)
+		}
 	}
 }
 

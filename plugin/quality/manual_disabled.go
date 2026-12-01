@@ -58,12 +58,21 @@ func (en *Engine) manualProbeGuardLocked(c RunConfig, t Target) error {
 	if !disabled || !t.identityVerified || t.identityConflict || t.AuthID == "" || t.AuthIndex == "" || t.Provider == "" || objectType(t) == objectUnknown {
 		return errors.New("blocked: 无法核实停用测试对象的来源、标识与状态。")
 	}
+	if slices.Contains(t.Reasons, "native_cooldown") {
+		return errors.New("blocked: CPA 正在冷却此凭证。冷却结束后，点击「刷新」再测试。")
+	}
 	for _, reason := range t.Reasons {
 		if reason == "operator_disabled" || reason == "manual_disabled" ||
 			t.IsProvider && (reason == "provider_group_disabled" || reason == "provider_models_excluded") {
 			continue
 		}
-		return errors.New("blocked: 该对象还有其他运行限制，待限制解除后才可测试。")
+		if reason == "native_unavailable" {
+			return errors.New("blocked: CPA 将此凭证标记为暂不可用。请在 CPA 凭证详情中查看运行状态，恢复后点击「刷新」。")
+		}
+		if reason == "handling_state_unverified" && t.HandlingStateReason != "" {
+			return errors.New("blocked: " + t.HandlingStateReason)
+		}
+		return errors.New("blocked: " + runtimeSkip(t).Reason)
 	}
 	if t.IsProvider {
 		if err := providerBindingProblem(t); err != nil {

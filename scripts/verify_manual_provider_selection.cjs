@@ -340,6 +340,12 @@ async function test() {
     const route = { ...northTwo, ...disabled, credential_handling: 'disabled', manual_probe_models: ['mapped-route-model', shared],
       reasons: ['operator_disabled', 'provider_group_disabled'], provider_probe_reason: '此提供商没有可核实的配置模型映射。' };
     const errorSource = { code: 'error_policy_disabled', reason: 'Synthetic upstream error' };
+    const cooling = { ...file, reasons: ['operator_disabled', 'native_unavailable', 'native_cooldown'],
+      manual_probe_reason: 'blocked: CPA 正在冷却此凭证。冷却结束后，点击「刷新」再测试。', manual_probe_available: false };
+    targets = [cooling, northOne, route, west]; await refresh(); await select(cooling);
+    assert.match(await el('#target-summary').textContent(), /正在冷却/);
+    assert.equal(await el('#model-note').textContent(), '');
+    assert(await el('#run-submit').isDisabled());
     targets = [file, northOne, route, west]; await refresh(); await select(file);
     const modelID = el('#manual-model-id');
     assert(await modelID.isVisible()); assert(await el('#models').isHidden());

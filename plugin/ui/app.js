@@ -1166,12 +1166,13 @@ function renderTarget(selectModel = false) {
   const provider = manualTargetDraft.binding?.expected_object_type === 'provider';
   const probe = manualDisabledProbe(target), modelInput = manualModelInput(target);
   const models = manualModels(target);
+  const probeBlocked = !!(target?.manual_disabled || target?.runtime_status === 'disabled') && !probe;
   const previous = manualTargetDraft.models.get(manualModelKey());
   const unavailable = !modelInput && !!previous && !models.includes(previous);
   const selected = previous || models[0] || '';
   if (target && selected) manualTargetDraft.models.set(manualModelKey(), selected);
   const subject = provider ? '供应商' : '凭证';
-  const placeholder = !target ? '先选择测试对象' : `此${subject}暂无已注册模型`;
+  const placeholder = !target ? '先选择测试对象' : probeBlocked ? '当前无法测试' : `此${subject}暂无已注册模型`;
   const options = (unavailable ? `<option value="${escapeHTML(previous)}" disabled>${escapeHTML(previous)}（已不可用）</option>` : '') + (models.length ? models.map((model) => `<option value="${escapeHTML(model)}">${escapeHTML(model)}</option>`).join('') : `<option value="">${placeholder}</option>`);
   if ($('models').innerHTML !== options) $('models').innerHTML = options;
   $('models').value = selected;
@@ -1186,7 +1187,7 @@ function renderTarget(selectModel = false) {
     renderManualModelInputNote();
   } else {
     input.value = '';
-    $('model-note').textContent = unavailable ? canRefreshManualState({ ...manualTargetDraft.binding, models: [previous] })
+    $('model-note').textContent = probeBlocked ? '' : unavailable ? canRefreshManualState({ ...manualTargetDraft.binding, models: [previous] })
       ? '当前缓存未提供此模型，开始测试时将刷新核对。' : '原模型已从目录移除，请重新选择模型。'
       : target && !models.length && !provider ? '未发现已注册模型，请在 CPA 检查配置后刷新数据。' : '';
     $('model-note').classList.toggle('error-note', !!target && (!models.length || unavailable));

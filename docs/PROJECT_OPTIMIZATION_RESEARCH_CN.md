@@ -1,6 +1,6 @@
 # 项目优化调研：后台运行、连接恢复与用户体验
 
-调研日期：2026-11-28（Asia/Shanghai）。本文是优化提示词的事实依据，不是实施完成报告。完整实施提示词见 [后台架构与用户体验优化提示词](BACKGROUND_ARCHITECTURE_UX_PROMPT_CN.md)。
+调研日期：2026-11-28（Asia/Shanghai）。本文是优化提示词的事实依据，不是实施完成报告。完整实施提示词见 [后台架构与用户体验优化提示词](https://github.com/Cengyj/cpa-credential-ops/blob/298b3cc65fa170f3cef577c0f6a62645f5d39c95/docs/BACKGROUND_ARCHITECTURE_UX_PROMPT_CN.md)。
 
 ## 1. 本次需求与范围
 
