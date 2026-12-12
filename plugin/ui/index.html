@@ -50,14 +50,15 @@
     <div class="manual-workbench">
 
     <section id="manual-setup" class="card" aria-label="题目测试">
-      <header class="setup-heading"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><h2>新测试草稿</h2><span id="manual-draft-source" class="draft-source">尚未提交</span></header>
+      <header class="setup-heading"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><h2>新测试草稿</h2><span id="manual-draft-source" class="draft-source" data-new>尚未提交</span></header>
       <form id="run-form">
         <div class="test-configuration">
           <div class="test-model-config">
               <div class="credential-strip">
                 <label id="manual-target-label" for="target">测试对象</label>
-                <select id="target" required disabled aria-describedby="target-summary"><option value="">选择测试对象</option></select>
-                <div id="target-summary" class="target-summary"></div>
+                <select id="target" required disabled aria-describedby="target-summary"><option value="">选择 Codex 测试对象</option></select>
+                <div id="target-summary" class="target-summary" role="status"></div>
+                <div id="target-full-name" class="field-note" aria-hidden="true" hidden></div>
               </div>
           <fieldset class="test-target">
             <legend class="sr-only">模型与测试选项</legend>
@@ -69,14 +70,24 @@
             </div>
             <div class="option-row">
               <label>思考强度<select id="reasoning" disabled aria-describedby="reasoning-note"><option value="">默认</option></select></label>
-              <label>回答数量<input id="samples" type="number" inputmode="numeric" min="1" step="1" value="1" required></label>
+              <div class="manual-quantity">
+                <label for="samples">回答数量</label>
+                <div class="rule-stepper">
+                  <button type="button" data-sample-step="-1" aria-label="减少回答数量" title="减少回答数量" disabled><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                  <input id="samples" type="number" inputmode="numeric" min="1" step="1" value="1" required>
+                  <button type="button" data-sample-step="1" aria-label="增加回答数量" title="增加回答数量"><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                </div>
+              </div>
             </div>
             <p id="reasoning-note" class="field-note" hidden></p>
           </fieldset>
           </div>
           <div class="question-paper">
             <label class="question-heading" for="question">测试题目<select id="question" disabled><option value="">选择题目</option></select></label>
-            <label class="prompt-label" for="prompt">题目内容</label>
+            <div class="prompt-heading">
+              <label class="prompt-label" for="prompt">题目内容</label>
+              <button type="button" class="text-button small" id="restore-prompt" hidden><svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 9 9 9.75 9.75 0 0 1-6.74-2.74L3 16m0 5v-5h5"/></svg>恢复原题</button>
+            </div>
             <textarea id="prompt" aria-describedby="question-version prompt-note" rows="7" required placeholder="选择内置题目，或编写你想测试的问题"></textarea>
             <div class="prompt-caption"><small id="question-version"></small><p id="prompt-note" class="field-note" hidden></p><p id="question-read-note" class="field-note error-note" role="status" hidden>题库读取失败，请刷新后再测试。</p></div>
           </div>
@@ -103,7 +114,7 @@
 
       <div id="run-empty" class="empty-state question-empty">
         <svg class="control-icon answer-empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9l-5 3v-3a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M7.5 9.5h9m-9 4h6"/></svg>
-        <h3 id="run-empty-title">暂无回答</h3><p>模型回答将在这里逐份显示。</p>
+        <h3 id="run-empty-title">暂无回答</h3><p id="run-empty-note"></p>
       </div>
       <div id="run-feedback" class="notice hidden" role="status" aria-live="polite"></div>
       <div id="run-content" class="hidden">
@@ -656,5 +667,5 @@
         ></iframe>
       </div>
     </dialog>
-<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.2"}</script>
+<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.3"}</script>
 </body></html>

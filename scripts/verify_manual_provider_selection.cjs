@@ -20,7 +20,11 @@ function provider(id, index, executor, name, models) {
 const northOne = provider('codex:apikey:000000000001', 'north-01', 'codex', '北辰云', [shared, 'north-first']);
 const northTwo = provider('codex:apikey:000000000002', 'north-02', 'codex', '北辰云', ['north-second', shared]);
 const west = provider('codex:apikey:000000000003', 'west-03', 'codex', '西岭云', [shared, 'west-only']);
+const claudeAccount = { ...account, auth_id: 'claude-file', auth_index: 'claude-index', provider: 'claude' };
 const unsupported = [
+  claudeAccount,
+  { ...account, auth_id: 'gemini-file', auth_index: 'gemini-index', provider: 'gemini', email: 'codex@example.test' },
+  { ...account, auth_id: 'openai-file', auth_index: 'openai-index', provider: 'openai', manual_disabled: true, manual_probe_available: true },
   { ...northOne, auth_id: 'openai-compatibility:codex:000000000010', auth_index: 'compat-codex', provider: 'openai-compatible-codex', provider_family: 'openai-compatibility', provider_name: 'Codex' },
   { ...northOne, auth_id: 'openai-compatibility:codex:000000000004', auth_index: 'compat', provider_family: 'openai-compatibility', provider_name: 'Codex' },
   { ...northOne, auth_id: 'openai-compatibility:codex:000000000011', auth_index: 'contradictory-family', provider_name: 'Codex' },
@@ -159,9 +163,31 @@ async function test() {
     if(out)await fs.mkdir(out,{recursive:true});
     await el('body.connected').waitFor();await el('[data-page=manual]').click();
     await el('#target:enabled').waitFor();
-    assert.deepEqual(await el('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['OAuth 账户', 'Codex AI 供应商 · 单条路由']);
+    assert.deepEqual(await el('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['Codex OAuth 账户', 'Codex AI 供应商 · 单条路由']);
     assert.deepEqual((await choices('#target')).sort(), [account.auth_id,northOne.auth_id,northTwo.auth_id,west.auth_id].sort());
+    assert.equal(await el('#target option[value="fixture-file"]').textContent(), account.email);
+    assert((await choices('#rule-target')).includes(claudeAccount.auth_id), 'Operations keeps non-Codex accounts');
+    const mixedTargets = targets;
+    targets = unsupported; await refresh();
+    assert.equal(await el('#target option').count(), 1);
+    assert.equal(await el('#target optgroup').count(), 0);
+    assert.match(await el('#target option:checked').textContent(), /暂无 Codex/);
+    assert(await el('#target').isDisabled()); assert(await el('#run-submit').isDisabled());
+    targets = mixedTargets; await refresh();
+    assert.match(await el('#manual-config-summary').textContent(), /请选择测试对象/);
     await el('#target').selectOption(account.auth_id);await el('#models').selectOption('regular-only');await el('#question').selectOption(question.id);await ready();
+    const fewer = el('#run-form [data-sample-step="-1"]'), more = el('#run-form [data-sample-step="1"]');
+    const ruleCount = await el('#rule-samples').inputValue();
+    assert(await fewer.isDisabled());
+    await more.click(); assert.equal(await el('#samples').inputValue(), '2');
+    assert.equal(await el('#manual-config-summary').textContent(), '2 份回答');
+    assert.equal(await el('#rule-samples').inputValue(), ruleCount);
+    await fewer.click(); assert(await fewer.isDisabled());
+    await el('#prompt').fill('临时题面');
+    await el('#restore-prompt').click();
+    assert.equal(await el('#prompt').inputValue(), question.prompt);
+    assert(await el('#restore-prompt').isHidden());
+    assert.equal(posted.length, 0);
     const replaceAccount = current => { targets = targets.map(target => target.auth_id === account.auth_id ? current : target); };
     replaceAccount(reindexedAccount);
     await refresh();
@@ -305,7 +331,7 @@ async function test() {
     assert(namesakes.find(option => option.id===namesake.auth_id).label.includes(namesake.auth_index));
     await select(namesake);assert.equal(await el('#target').inputValue(),namesake.auth_id);
     await select(otherGroup);assert.equal(await el('#target').inputValue(),otherGroup.auth_id);
-    const legacyRoute = unsupported[0];
+    const legacyRoute = unsupported.find(target => target.auth_index === 'compat');
     runs.unshift({ ...first, id: 'historical-non-codex', config: { ...first.config, auth_id: legacyRoute.auth_id,
       provider: legacyRoute.provider, subject_auth_index: legacyRoute.auth_index, provider_name: '旧兼容供应商' } });
     await el('[data-manual-view=history]').click();
@@ -313,6 +339,13 @@ async function test() {
     await el('#run-meta .answer-run-supplier').filter({hasText:'旧兼容供应商'}).waitFor();
     assert((await el('#run-meta .answer-run-supplier').innerText()).includes(legacyRoute.auth_index));
     assert(await el('#run-rerun').isDisabled(), 'An unsupported historical supplier stays read-only');
+    assert(await el('#run-load-config').isHidden());
+    runs.unshift({ ...third, id: 'historical-claude', config: { ...third.config, auth_id: claudeAccount.auth_id,
+      provider: claudeAccount.provider, expected_auth_index: claudeAccount.auth_index } });
+    await el('[data-manual-view=history]').click();
+    await el('#history-list [data-run="historical-claude"]').click();
+    await el('#run-identifier, #run-frozen-data .run-identifier').filter({ hasText: 'historical-claude' }).waitFor({ state: 'attached' });
+    assert(await el('#run-rerun').isDisabled()); assert(await el('#run-load-config').isHidden());
     assert.equal(posted.length,5);
     settingsFail=false;targets=[account,northOne,northTwo,west];await refresh();
     await select(northTwo);await el('#models').selectOption(shared);await ready();

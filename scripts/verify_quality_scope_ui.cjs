@@ -109,6 +109,7 @@ async function main() {
     };
     assert(readOffsets.has(100));assert(await el('#rule-scope-all').isChecked());assert(await el('#rule-target-field').isHidden());
     assert.equal(await el('#rule-max-tokens,#settings-open,#settings-dialog').count(),0);
+    assert.equal(await el('#rule-output-tokens').inputValue(),'4096');
     const defaultCron='*/30 * * * *';
     const efforts=['low','medium','high','xhigh','max'];
     const pick = level => el(`.effort-scale input[value="${level}"]`);
@@ -178,7 +179,7 @@ async function main() {
     await page.keyboard.press('ArrowRight');assert(await pick('max').isChecked());
     await page.keyboard.press('ArrowLeft');assert(await pick('xhigh').isChecked());
     await page.keyboard.press('ArrowLeft');assert(await pick('high').isChecked());await cleanDraft();
-    assert(await el('[data-sample-step="-1"]').isDisabled());await click('[data-sample-step="1"]');assert.equal(await el('#rule-samples').inputValue(),'2');await click('[data-sample-step="-1"]');await cleanDraft();
+    assert(await el('#rule-form [data-sample-step="-1"]').isDisabled());await click('#rule-form [data-sample-step="1"]');assert.equal(await el('#rule-samples').inputValue(),'2');await click('#rule-form [data-sample-step="-1"]');await cleanDraft();
     assert.equal(previewReads,0);assert(await el('#rule-preview').isHidden());await el('#rule-preview-toggle').press('Space');await text('#rule-preview-answer','合成参考答案');assert.equal(previewReads,1);
     await el('#rule-question').selectOption('random-linear');await text('#rule-preview-answer','本地求解器');assert.equal(previewReads,1);
     await el('#rule-question').selectOption('custom');assert(await el('#rule-preview-toggle').isHidden());assert(await el('#rule-preview').isHidden());assert(await el('#rule-prompt-field').isVisible());assert.equal(await el('#rule-judge-mode').inputValue(),'manual');
@@ -199,7 +200,7 @@ async function main() {
     assert(await el('.deck-empty').isVisible()); await focused('rule-models');
     await el('#rule-model-catalog').selectOption('new-only');assert.doesNotMatch(await el('#rule-scope-note').innerText(),/暂无匹配/);
     await el('#rule-models').fill('shared\nnew-only，shared;shared');await el('#rule-models').press('Enter');assert.deepEqual(await selected(),['new-only','shared']);
-    await el('#rule-name').fill('日常观察');await el('#rule-samples').fill('256');await click('[data-sample-step="1"]');assert.equal(await el('#rule-samples').inputValue(),'257');await pick('max').check();await configOnly();await text('#rule-model-count','已选 2');
+    await el('#rule-name').fill('日常观察');await el('#rule-samples').fill('256');await click('#rule-form [data-sample-step="1"]');assert.equal(await el('#rule-samples').inputValue(),'257');await pick('max').check();await configOnly();await text('#rule-model-count','已选 2');
     for (const select of await el('#rule-upstream-options select').all()) await select.selectOption('observe_only');
     await el('#rule-timer').check();await text('#rule-schedule-note','仅运行本条规则');await el('#rule-timer').uncheck();
     await el('#rule-cron').fill('');assert(await el('#rule-cron').evaluate(n=>n.validity.valueMissing));await click('#rule-form button[type=submit]');await focused('rule-cron');assert(await el('#rule-plan-title').isVisible());assert.equal(writes.length,0);
@@ -226,7 +227,7 @@ async function main() {
       for (const level of efforts) { await pick(level).check();assert(await pick(level).isChecked());assert(await pick(level).locator('+ span').evaluate(n=>n.scrollWidth<=n.clientWidth+1)); }
     }
     await click('#rule-form button[type=submit]'); await el('[data-rule-run="rule-1"]').waitFor();assert.equal(writes.length,1);
-    assert.equal(rules[0].target_scope,'all_enabled');assert(!rules[0].auth_id && !rules[0].provider);assert.equal(rules[0].parameters.max_tokens,undefined);assert.deepEqual(rules[0].models,['new-only','shared']);assert.equal(rules[0].parameters.reasoning_effort,'max');
+    assert.equal(rules[0].target_scope,'all_enabled');assert(!rules[0].auth_id && !rules[0].provider);assert.equal(rules[0].parameters.max_tokens,4096);assert.deepEqual(rules[0].models,['new-only','shared']);assert.equal(rules[0].parameters.reasoning_effort,'max');
     assert.equal(writes[0].b.samples, 257);assert.equal(writes[0].b.max_results, 100);
     assert.equal(await el('#rules-list summary').count(),0);await click('[data-rule-edit="rule-1"]');assert(await pick('max').isChecked());assert(await el('#rule-legacy-effort').isHidden());await click('#rule-form .editor-footer [data-close]');
     assert.equal(rules[0].cron,defaultCron);assert.equal(rules[0].max_results,100);assert.equal(rules[0].timer_active,false);assert(!['interval_seconds','timezone','retention_days','auth_id','provider'].some(k=>k in writes[0].b));assert(!('temperature' in writes[0].b.parameters));
@@ -322,11 +323,12 @@ async function main() {
     for(const effort of ['', 'auto','none','minimal']) {
       const old={...rules[1], id:'old-'+(effort||'default'),revision:3,models:originalModels,interval_seconds:750,timezone:'Asia/Kathmandu',retention_days:37,cron:effort?'0 9 * * *':'',parameters:{stream:false,max_tokens:256,temperature:0.7,...(effort?{reasoning_effort:effort}:{})}};delete old.max_results;
       delete old.target_scope;rules.push(old);await click('#refresh');await click(`[data-rule-edit="${old.id}"]`);
+      assert.equal(await el('#rule-output-tokens').inputValue(),'256');
       assert(await el('#rule-scope-single').isChecked());assert.deepEqual(await selected(),originalModels);assert(await el('#rule-legacy-effort input').isChecked());assert.equal(await el('#rule-legacy-effort span').textContent(),effort||'未指定');
       await pick('low').check();await el('#rule-legacy-effort input').check();await cleanDraft();
       assert(await el('#rule-cron').isHidden());await text('#rule-original-plan',effort?'Asia/Kathmandu':'750');assert.equal(await el('#rule-retention-mode').inputValue(),'legacy');assert(await el('#rule-max-results').isHidden());
       await el('#rule-name').fill('旧规则改名');await click('#rule-form button[type=submit]');await el('#rule-dialog').waitFor({state:'hidden'});
-      const submitted=writes.at(-1).b;assert.deepEqual(submitted.models,originalModels);assert.equal(submitted.parameters.reasoning_effort,undefined);assert.equal(submitted.parameters.stream,false);assert(!('max_tokens' in submitted.parameters || 'temperature' in submitted.parameters));assert(!['interval_seconds','timezone','cron','retention_days','max_results'].some(k=>k in submitted));
+      const submitted=writes.at(-1).b;assert.deepEqual(submitted.models,originalModels);assert.equal(submitted.parameters.reasoning_effort,undefined);assert.equal(submitted.parameters.stream,false);assert.equal(submitted.parameters.max_tokens,256);assert(!('temperature' in submitted.parameters));assert(!['interval_seconds','timezone','cron','retention_days','max_results'].some(k=>k in submitted));
     }
     await click('[data-rule-edit="old-auto"]');await el('#rule-convert-cron').check();assert.equal(await el('#rule-cron').inputValue(),'0 9 * * *');await el('#rule-cron').fill('65 * * * *');await click('#rule-form button[type=submit]');await text('#rule-cron-error','无效');await focused('rule-cron');
     await el('#rule-cron').fill('15 10 * * *');await el('#rule-timer').check();await el('#rule-retention-mode').selectOption('count');await el('#rule-max-results').fill('1');await text('#rule-retention-note','最近 1 份结果');await pick('medium').check();

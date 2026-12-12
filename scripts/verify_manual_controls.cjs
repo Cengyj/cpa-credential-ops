@@ -67,7 +67,7 @@ async function main() {
     await page.click('[data-page=manual]'); await page.waitForSelector('#target:enabled');
     assert.equal(await page.locator('#manual-kind-credential,#manual-kind-provider,#manual-provider').count(), 0);
     assert(await page.locator('#reasoning').isDisabled());
-    assert.deepEqual(await page.locator('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['OAuth 账户', 'Codex AI 供应商 · 单条路由']);
+    assert.deepEqual(await page.locator('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['Codex OAuth 账户', 'Codex AI 供应商 · 单条路由']);
     assert.equal(await page.locator('#reasoning').evaluate(node => node.tagName), 'SELECT');
     const choices = () => page.locator('#reasoning option').evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node => node.value));
     const effort = () => page.locator('#reasoning').inputValue();

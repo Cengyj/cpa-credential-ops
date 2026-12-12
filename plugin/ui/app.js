@@ -11,6 +11,7 @@ import {
   sampleWindow,
   copyRunConfig,
   credentialBlock,
+  isCodexSubject,
   manualDisabledProbe,
   manualHandlingUncertain,
   manualIssueLabel,
@@ -621,6 +622,7 @@ function disconnect(
   taskCenter.reset();
   openedDomainRoute = '';
   $('manual-draft-source').textContent = '尚未提交';
+  $('manual-draft-source').toggleAttribute('data-new', true);
   state.targetsFresh = false;
   state.providerDirectoryVerified = true;
   clearTimeout(state.poll);
@@ -711,7 +713,7 @@ function disconnect(
 
 const workspaces = {
   login: ['账号管理', $('page-description').textContent],
-  manual: ['智商测试', '选择凭证与模型，测试并比较回答。'],
+  manual: ['智商测试', 'Codex 账户与供应商路由'],
   operations: ['质量运维', '管理检测规则，查看模型质量与运行记录。'],
   tasks: ['后台任务', '查找后台执行中的任务、结果与待处理事项。'],
 };
@@ -1051,14 +1053,14 @@ function manualProbeNote(target) {
 
 function renderManualTargetSelectors(resetReasoning = false) {
   const labels = new Map(), counts = new Map();
-  const available = state.targets.filter(target => ruleTargetType(target) !== 'unknown');
+  const available = state.targets.filter(target => isCodexSubject(target) && ruleTargetType(target) !== 'unknown');
   for (const target of available) {
     const label = target.is_provider ? `${target.provider_name || target.provider} · ${target.auth_index}` : target.email || targetID(target);
     counts.set(label, (counts.get(label) || 0) + 1);
     labels.set(targetID(target), label);
   }
-  const options = [`<option value="">${state.connected && !available.length ? '暂无测试对象' : '选择测试对象'}</option>`];
-  for (const [kind, label] of [['oauth', 'OAuth 账户'], ['provider', 'Codex AI 供应商 · 单条路由']]) {
+  const options = [`<option value="">${state.connected && !available.length ? '暂无 Codex 测试对象' : '选择 Codex 测试对象'}</option>`];
+  for (const [kind, label] of [['oauth', 'Codex OAuth 账户'], ['provider', 'Codex AI 供应商 · 单条路由']]) {
     const targets = available.filter(target => ruleTargetType(target) === kind);
     if (!targets.length) continue;
     options.push(`<optgroup label="${label}">${targets.map(target => {
@@ -1161,6 +1163,22 @@ function renderManualModelInputNote() {
   $('model-note').classList.toggle('error-note', !!error);
 }
 
+function showClippedTargetName() {
+  const field = $('target'), full = $('target-full-name');
+  const name = field.value ? field.selectedOptions[0]?.textContent : '';
+  full.textContent = name || '';
+  if (!name || !field.clientWidth) {
+    full.hidden = true;
+    return;
+  }
+  const style = getComputedStyle(field);
+  const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  full.hidden = false;
+  const range = document.createRange();
+  range.selectNodeContents(full);
+  full.hidden = range.getBoundingClientRect().width <= available && range.getClientRects().length === 1;
+}
+
 function renderTarget(selectModel = false) {
   const target = selectedManualTarget(), id = manualTargetDraft.binding?.auth_id;
   const provider = manualTargetDraft.binding?.expected_object_type === 'provider';
@@ -1197,7 +1215,7 @@ function renderTarget(selectModel = false) {
     $('target-summary').classList.remove('field-state');
     const missing = provider ? '原选供应商或密钥索引已离开当前目录，请重新选择。' : '原选凭证已离开当前目录，请重新选择。';
     const missingSelection = id;
-    const empty = 'CPA 当前没有可选择的测试对象。';
+    const empty = 'CPA 当前没有可选择的 Codex 账户或供应商路由。';
     $('target-summary').textContent = resourceMessage('targets', `测试${subject}`) ||
       (missingSelection ? missing : $('target').disabled ? empty : '');
   } else {
@@ -1206,6 +1224,7 @@ function renderTarget(selectModel = false) {
     $('target-summary').classList.toggle('field-state', !reason && !provider && !probe);
     patchView($('target-summary'), reason ? `<span class="error-note">${escapeHTML(reason)}</span>` : probe ? manualProbeNote(target) : provider ? '通过 Codex 供应商的 Responses 接口测试' : '凭证可用');
   }
+  showClippedTargetName();
   renderReasoning(selectModel);
   renderAdmission();
 }
@@ -1245,6 +1264,7 @@ function updateQuestionNote() {
   const question = state.questions.find((entry) => entry.id === value('question'));
   const selected = questionTestSelection(question, $('prompt').value);
   const changed = !!question && question.id !== 'custom' && selected.question_id === 'custom';
+  $('restore-prompt').hidden = !changed;
   const limit = manualDraftExtras.parameters?.max_tokens || question?.manual_output_tokens;
   $('question-version').textContent = changed ? '已修改' : selected.question_id === 'visual-pelican-html' && limit ? `每份回答的请求上限为 ${limit} token` : '';
   const note = $('prompt-note');
@@ -1354,6 +1374,7 @@ function blockedConfig(config, options) {
 
 function manualBindingProblem(config, target) {
   if (!config.auth_id) return '';
+  if (!isCodexSubject(config)) return '智商测试仅支持 Codex 账户或供应商路由。';
   const kind = config.provider_name || config.provider_observation ? 'provider' : config.expected_object_type;
   const index = config.subject_auth_index || config.expected_auth_index;
   if (!['oauth', 'provider'].includes(kind) || !config.provider || !index) return '原测试未记录完整的对象类型与索引，请重新选择测试对象。';
@@ -1411,10 +1432,17 @@ function renderAdmission() {
   const retrySubmission = state.connected && !testing && !!manualReceiptKey;
   const summary = $('manual-config-summary');
   const phaseText = { queued: '排队中', running: '测试中', cancelling: '停止中', checking_receipt: '正在核对上次提交' }[phase] || '提交中';
-  const count = sampleCount(value('samples'));
-  const summaryText = testing ? phaseText : retrySubmission ? '未查到上次任务' : count ? `${count} 份回答` : '请输入回答数量';
+  const count = updateSampleStepper($('samples'));
+  const missing = !state.connected ? '尚未连接' : !target ? $('target').disabled ? '暂无测试对象' : '请选择测试对象'
+    : !count ? '请输入有效数量' : !model ? '请选择或输入模型' : !$('prompt').validity.valid ? '请检查题目内容'
+    : blocked && !refreshable ? '当前配置不可用' : '';
+  const summaryText = testing ? phaseText : retrySubmission ? '未查到上次任务' : missing || `${count} 份回答`;
   if (summary.textContent !== summaryText) summary.textContent = summaryText;
-  if (!state.run) $('run-empty-title').textContent = testing ? '等待测试结果' : '暂无回答';
+  if (!state.run) {
+    $('run-empty-title').textContent = testing ? '等待测试结果' : '暂无回答';
+    $('run-empty-note').textContent = testing ? phaseText : target && model && !missing
+      ? `${model} · ${count} 份回答` : '等待提交';
+  }
   if (!testing) $('run-submit-label').textContent = retrySubmission ? '重新提交' : '开始测试';
   $('run-submit').setAttribute('aria-busy', String(testing));
   $('run-submit').disabled = testing || !count || !config.auth_id || (!!blocked && !refreshable) || !$('prompt').validity.valid;
@@ -1779,7 +1807,8 @@ $('quality-detail-cancel').addEventListener('click', event => {
 });
 
 function repeatableManualRun(run) {
-  return run?.source === 'manual_test' && run.config?.models?.length === 1 && run.config.judge?.mode === 'manual' && !run.config.control_auth_id;
+  return run?.source === 'manual_test' && isCodexSubject(run.config) && run.config.models?.length === 1 &&
+    run.config.judge?.mode === 'manual' && !run.config.control_auth_id;
 }
 
 function higherPelicanLimit(run) {
@@ -1900,6 +1929,7 @@ async function loadRunIntoDraft() {
   $('prompt').value = prompt;
   $('samples').value = config.samples;
   $('manual-draft-source').textContent = '已载入原任务配置';
+  $('manual-draft-source').toggleAttribute('data-new', false);
   updateQuestionNote(); renderAdmission();
   setManualView('setup', true);
   notice('配置已载入草稿。修改后点击“开始测试”才会提交新任务；原任务记录保持不变。');
@@ -2880,10 +2910,7 @@ function updateRuleFields() {
   picker.disabled = !models.length || selected.length >= ruleModelLimit();
   picker.title = !models.length ? '所选对象目录暂无模型' : picker.disabled ? '已达检测模型上限' : '从所选对象目录添加模型';
   renderRuleModelControls();
-  const samples = sampleCount(value('rule-samples'));
-  for (const button of $('rule-form').querySelectorAll('[data-sample-step]')) {
-    button.disabled = button.dataset.sampleStep === '1' ? samples === Number.MAX_SAFE_INTEGER : samples === 1;
-  }
+  const samples = updateSampleStepper($('rule-samples'));
   const byCount = value('rule-retention-mode') === 'count';
   const countField = $('rule-max-results');
   countField.hidden = countField.disabled = !byCount;
@@ -3576,6 +3603,10 @@ $('reasoning').addEventListener('change', event => {
 });
 $('samples').addEventListener('input', renderAdmission);
 $('question').addEventListener('change', renderQuestion);
+$('restore-prompt').addEventListener('click', () => {
+  renderQuestion();
+  $('prompt').focus();
+});
 for (const input of $('rule-form').querySelectorAll('[name="rule-object"]')) input.addEventListener('change', () => {
   const kinds = selectedObjectTypes(), option = $('rule-target').selectedOptions[0];
   if ((option?.dataset.group && !kinds.includes('provider')) || (option?.dataset.kind && !kinds.includes(option.dataset.kind))) $('rule-target').value = '';
@@ -3597,9 +3628,16 @@ for (const input of $('rule-form').querySelectorAll('[name="rule-action"]')) inp
 $('rule-upstream-options').addEventListener('change', updateRuleFields);
 for (const id of ['rule-target','rule-question','rule-scope-all','rule-scope-directory','rule-scope-single','rule-auto-restore','rule-judge-mode','rule-judge-target','rule-judge-model','rule-models','rule-samples','rule-control-target','rule-max-results','rule-retention-mode']) $(id).addEventListener('input', updateRuleFields);
 for (const id of ['rule-timer','rule-convert-cron','rule-cron']) $(id).addEventListener('input', updateRuleSchedule);
-for (const button of $('rule-form').querySelectorAll('[data-sample-step]')) {
+function updateSampleStepper(field) {
+  const count = sampleCount(field.value);
+  for (const button of field.parentElement.querySelectorAll('[data-sample-step]')) {
+    button.disabled = button.dataset.sampleStep === '1' ? count === Number.MAX_SAFE_INTEGER : count === 1;
+  }
+  return count;
+}
+for (const button of document.querySelectorAll('.rule-stepper [data-sample-step]')) {
   button.addEventListener('click', () => {
-    const field = $('rule-samples'), count = sampleCount(field.value);
+    const field = button.parentElement.querySelector('input'), count = sampleCount(field.value);
     field.value = count === null ? 1 : Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, count + Number(button.dataset.sampleStep)));
     field.dispatchEvent(new Event('input', { bubbles: true }));
     if (button.disabled) field.focus({ preventScroll: true });
@@ -3938,6 +3976,10 @@ $('preview-dialog').addEventListener('close', () => { $('safe-preview').srcdoc =
 $('release-dialog').addEventListener('close', () => { state.reads.preview++; state.releaseBlocked = true; });
 window.addEventListener('hashchange', () => setPage(location.hash.slice(1)));
 window.addEventListener('resize', scheduleWorkspaceLayout);
+new ResizeObserver(showClippedTargetName).observe($('target'));
+$('manual-setup').addEventListener('focusin', () => {
+  if (window.matchMedia('(min-width: 960px)').matches) setManualPane('setup');
+});
 const workspaceLayoutObserver = new ResizeObserver(scheduleWorkspaceLayout);
 for (const selector of ['.app-header', '.primary-nav', '.quality-heading', '.quality-overview', '.manual-pane-switch', '#notice']) workspaceLayoutObserver.observe(document.querySelector(selector));
 renderMetrics();

@@ -121,6 +121,13 @@ export function ruleTargetType(target) {
   return 'unknown';
 }
 
+// A saved compatibility route may have used "codex" as its provider name.
+export function isCodexSubject(subject) {
+  if (subject?.provider !== 'codex') return false;
+  const origin = configuredRouteID.exec(subject.auth_id)?.[1];
+  return !origin || origin === 'codex:apikey';
+}
+
 export function ruleObjectTypes(rule) {
   if (Array.isArray(rule.object_types)) return rule.object_types;
   return [rule.target_group || rule.target_object_type === 'provider' ? 'provider' : 'oauth'];

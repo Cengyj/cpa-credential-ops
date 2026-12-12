@@ -97,7 +97,7 @@ function seed() {
 
 function seedQuality() {
   const target = (id, label, extra = {}) => ({
-    auth_id: id, auth_index: label, provider: 'openai', object_type: 'oauth', type: 'oauth',
+    auth_id: id, auth_index: label, provider: 'codex', object_type: 'oauth', type: 'oauth',
     models: ['fixture-reasoner', 'fixture-visual'],
     reasoning: { 'fixture-reasoner': { zero_allowed: true, levels: ['none', 'low', 'medium', 'high', 'max'] }, 'fixture-visual': null },
     identity_version: `synthetic-${id}`, payload_config_version: 'fixture-v1',
@@ -118,7 +118,7 @@ function seedQuality() {
     { id: 'random-linear', title: '可复现随机约束题', kind: 'random', prompt: '根据冻结的整数约束解方程，并解释推导。此处为离线展示题面，不会生成或执行实际模型请求。', version: 'fixture-1' },
   ];
   const config = (questionID = 'logic-candy', model = 'fixture-reasoner', extra = {}) => ({
-    auth_id: 'fixture-quality-primary', provider: 'openai', models: [model], question_id: questionID,
+    auth_id: 'fixture-quality-primary', provider: 'codex', models: [model], question_id: questionID,
     question: clone(questions.find(question => question.id === questionID)), samples: 1,
     parameters: { max_tokens: 2048, stream: true, reasoning_effort: 'medium' },
     judge: { mode: 'manual', template_version: '' }, identity_version: 'synthetic-fixture-quality-primary',
