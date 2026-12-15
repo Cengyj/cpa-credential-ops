@@ -10,7 +10,7 @@ import (
 	"text/template"
 )
 
-//go:embed index.html theme.js app.js client.js view.js style.css workspace.js commands.js conversion.js markup.js tasks.js run-state.js host_oauth/accounts.html host_oauth/login.js
+//go:embed index.html theme.js app.js client.js view.js style.css workspace.js commands.js conversion.js markup.js tasks.js run-state.js manual-state.js directory-index.js rule-list.js evaluation.js format.js accounts.css subjects.js manual-commands.js rule-reads.js logo.svg host_oauth/accounts.html host_oauth/account-view.js host_oauth/login.js
 var assets embed.FS
 
 // HTML comment delimiters keep index.html usable as the full edition's static page.
@@ -36,8 +36,8 @@ func (hostOAuthFiles) ReadFile(name string) ([]byte, error) {
 	case "index.html":
 		page, err := hostIndex()
 		return []byte(page), err
-	case "login.js":
-		return assets.ReadFile("host_oauth/login.js")
+	case "login.js", "account-view.js":
+		return assets.ReadFile("host_oauth/" + name)
 	default:
 		return assets.ReadFile(name)
 	}

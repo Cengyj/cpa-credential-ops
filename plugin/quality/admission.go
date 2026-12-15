@@ -68,7 +68,7 @@ func (en *Engine) runByReceipt(key string) (*Run, error) {
 }
 
 func (en *Engine) validateManual(c *RunConfig) error {
-	if c.ExpectedObjectType != "" && c.ExpectedObjectType != objectOAuth && c.ExpectedObjectType != objectProvider || len(c.ExpectedAuthIndex) > 512 {
+	if c.ExpectedObjectType != "" && c.ExpectedObjectType != objectOAuth && c.ExpectedObjectType != objectProvider || len(c.ExpectedAuthIndex) > 512 || len(c.ExpectedIdentityVersion) > 512 {
 		return fmt.Errorf("invalid_request: invalid manual target binding")
 	}
 	if len(c.Models) > maxManualModels {
@@ -78,7 +78,7 @@ func (en *Engine) validateManual(c *RunConfig) error {
 }
 
 func (c RunConfig) verifyManualSubject(targets []Target, kind, index string) error {
-	if kind == "" && index == "" {
+	if kind == "" && index == "" && c.ExpectedIdentityVersion == "" {
 		return nil
 	}
 	found := false
@@ -86,7 +86,8 @@ func (c RunConfig) verifyManualSubject(targets []Target, kind, index string) err
 		if t.AuthID != c.AuthID {
 			continue
 		}
-		if found || t.identityConflict || t.Provider != c.Provider || kind != "" && objectType(t) != kind || index != "" && t.AuthIndex != index {
+		if found || t.identityConflict || t.Provider != c.Provider || kind != "" && objectType(t) != kind || index != "" && t.AuthIndex != index ||
+			c.ExpectedIdentityVersion != "" && t.IdentityVersion != c.ExpectedIdentityVersion {
 			found = false
 			break
 		}
@@ -142,6 +143,10 @@ func (en *Engine) validateConfig(c *RunConfig, scoped bool) error {
 	}
 	switch c.Parameters.ReasoningEffort {
 	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "auto":
+	case persistentEffort:
+		if scoped || c.Judge.Mode != "manual" || c.ControlAuthID != "" || c.Provider != "codex" || len(c.Models) != 1 || c.Models[0] != persistentModel {
+			return fmt.Errorf("invalid_request: 持续工作（Persistent）仅适用于 GPT-6.3-Astra 的 Codex 手动智商测试。")
+		}
 	default:
 		return fmt.Errorf("invalid reasoning_effort")
 	}
@@ -220,6 +225,8 @@ func (en *Engine) submitLocked(ctx context.Context, c RunConfig, ruleID string, 
 	var validationErr error
 	if rule == nil {
 		validationErr = en.validateManual(&c)
+	} else if c.Parameters.ReasoningEffort == persistentEffort {
+		return nil, fmt.Errorf("invalid_request: 持续工作（Persistent）不适用于质量规则。")
 	} else {
 		validationErr = en.validateConfig(&c, false)
 	}

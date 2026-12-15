@@ -207,28 +207,54 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 	return
 }
 
+// Persistent is a Codex Responses mode. Check the resolved model too, since
+// an alias can look like Astra while routing to an unrelated upstream model.
+func wireReasoningEffort(e Execution, wire string, codexResponses bool) (string, error) {
+	switch e.Parameters.ReasoningEffort {
+	case persistentEffort:
+		if codexResponses && e.Source == "manual_test" && !e.Judge && e.AuthID != "" && e.AuthIndex != "" &&
+			e.Provider == "codex" && e.Model == persistentModel && wire == persistentModel {
+			return "disabled", nil
+		}
+		return "", errors.New("持续工作模式需要手动测试并绑定 GPT-6.3-Astra 的 Codex Responses 路由。")
+	case "disabled":
+		return "", errors.New("不能直接指定持续工作模式的传输参数。")
+	default:
+		return e.Parameters.ReasoningEffort, nil
+	}
+}
+
+func codexResponsesFields(e Execution, wire string, stream bool, effort string) map[string]any {
+	fields := map[string]any{
+		"model": wire, "stream": stream, "store": false, "max_output_tokens": e.Parameters.MaxTokens,
+		"input": []any{map[string]any{"role": "user", "content": []any{map[string]string{"type": "input_text", "text": e.Prompt}}}},
+	}
+	if e.System != "" {
+		fields["instructions"] = e.System
+	}
+	if effort != "" {
+		fields["reasoning"] = map[string]string{"effort": effort}
+	}
+	if e.Parameters.Temperature != nil {
+		fields["temperature"] = *e.Parameters.Temperature
+	}
+	return fields
+}
+
 func (r providerRoute) probeRequest(ctx context.Context, e Execution, wire string) (*http.Request, map[string]any, error) {
 	if r.family != "codex" {
 		return nil, nil, fmt.Errorf("当前只支持 Codex AI 供应商配置的定向探测。")
+	}
+	effort, err := wireReasoningEffort(e, wire, true)
+	if err != nil {
+		return nil, nil, err
 	}
 	endpoint := strings.TrimRight(r.base, "/") + "/responses"
 	headers := http.Header{"Content-Type": {"application/json"}, "Accept": {"text/event-stream"}}
 	if key := configText(r.key["api-key"]); key != "" {
 		headers.Set("Authorization", "Bearer "+key)
 	}
-	fields := map[string]any{
-		"model": wire, "stream": true, "store": false, "max_output_tokens": e.Parameters.MaxTokens,
-		"input": []any{map[string]any{"role": "user", "content": []any{map[string]string{"type": "input_text", "text": e.Prompt}}}},
-	}
-	if e.System != "" {
-		fields["instructions"] = e.System
-	}
-	if e.Parameters.ReasoningEffort != "" {
-		fields["reasoning"] = map[string]string{"effort": e.Parameters.ReasoningEffort}
-	}
-	if e.Parameters.Temperature != nil {
-		fields["temperature"] = *e.Parameters.Temperature
-	}
+	fields := codexResponsesFields(e, wire, true, effort)
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		return nil, nil, fmt.Errorf("无法构造定向探测请求。")

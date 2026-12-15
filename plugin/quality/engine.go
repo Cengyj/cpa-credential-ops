@@ -24,6 +24,7 @@ type Engine struct {
 	commandAdmissions     map[string]string
 	summary               metricsProjection
 	directory             directoryPages
+	ruleViews             ruleViews
 	loginHolds            map[string]*credentialLoginHold
 	loginGeneration       uint64
 	managed               map[string]*CredentialDisposition
@@ -290,6 +291,9 @@ func (en *Engine) updateConfig(c Config, keepProviderTargets bool) error {
 	}
 	if e := en.writeScheduleSettings(c, en.cfg.SchedulingEnabled && !c.SchedulingEnabled); e != nil {
 		return e
+	}
+	if c.IncludeProviderTargets != en.cfg.IncludeProviderTargets {
+		en.directory.policy.Add(1)
 	}
 	en.cfg = c
 	return nil

@@ -3,11 +3,14 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer"><title>Credential Ops</title>
+  <!--{{block "account-edition" .}}--><!--{{end}}-->
   <script src="./theme.js"></script>
-  <link rel="stylesheet" href="./style.css">
-  <link rel="modulepreload" href="./login.js">
+  <noscript><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./accounts.css"></noscript>
   <link rel="modulepreload" href="./client.js">
-  <link rel="modulepreload" href="./view.js">
+  <link rel="modulepreload" href="./workspace.js">
+  <link rel="modulepreload" href="./commands.js">
+  <link rel="modulepreload" href="./markup.js">
+  <link rel="modulepreload" href="./format.js">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -25,7 +28,7 @@
     <button id="connection-open" class="connection-button" title="输入管理密钥" aria-haspopup="dialog" aria-controls="connection-dialog">
       <span class="connection-dot" aria-hidden="true"></span><span id="login-connect">未连接</span>
     </button>
-    <button id="connection-top" class="connection-button" aria-haspopup="dialog" aria-controls="connection-dialog">
+    <button id="connection-top" hidden class="connection-button" aria-haspopup="dialog" aria-controls="connection-dialog">
       <span class="connection-dot" aria-hidden="true"></span><span id="connection-state">未连接</span>
     </button>
   </div>
@@ -40,7 +43,7 @@
   </nav>
 <main id="main" tabindex="-1">
   <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
-  <section id="page-manual" class="hidden" aria-labelledby="manual-title">
+  <section id="page-manual" class="hidden" aria-labelledby="manual-title" data-description="Codex 账户与供应商路由">
     <h2 id="manual-title" class="sr-only">智商测试</h2>
     <div class="manual-pane-switch" role="group" aria-label="测试视图">
       <button type="button" data-manual-pane="setup" aria-pressed="true" aria-controls="manual-setup">测试设置</button>
@@ -160,7 +163,7 @@
     <footer class="button-row end"><button id="run-config-done" type="button" class="subtle">关闭</button></footer>
   </dialog>
 
-  <section id="page-tasks" class="hidden" aria-labelledby="tasks-title">
+  <section id="page-tasks" class="hidden" aria-labelledby="tasks-title" data-description="查找后台执行中的任务、结果与待处理事项。">
     <header class="tasks-heading"><div><h2 id="tasks-title" class="sr-only">后台任务</h2><p>关闭页面后，后台仍按原有权限与恢复策略运行。</p></div><button id="tasks-refresh" type="button" class="subtle small" disabled>刷新任务</button></header>
     <p id="tasks-read-note" class="task-freshness" role="status" aria-live="polite"></p>
     <div id="tasks-list-panel">
@@ -177,7 +180,7 @@
     <div id="tasks-detail-panel" hidden><a class="task-back" href="#tasks">← 返回后台任务</a><div id="tasks-detail-content" class="task-detail"></div></div>
     <nav id="tasks-pager" class="tasks-pager" aria-label="后台任务分页" hidden><button id="tasks-prev" type="button" class="subtle small" disabled>上一页</button><span id="tasks-page">第 1 页</span><button id="tasks-next" type="button" class="subtle small" disabled>下一页</button></nav>
   </section>
-  <section id="page-operations" class="hidden" aria-labelledby="operations-title">
+  <section id="page-operations" class="hidden" aria-labelledby="operations-title" data-description="管理检测规则，查看模型质量与运行记录。">
     <div id="operations-main">
       <header class="quality-heading"><div><h2 id="operations-title">检测概况</h2><p>统计全部手动与规则答题，已裁剪样本和未答题的目录检查除外。</p></div><button class="primary" id="rule-new"><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>新建规则</button></header>
       <section class="quality-overview" aria-label="检测统计"><p id="metrics-read-note" class="quality-read-note" role="status" hidden></p><div id="metrics" class="metrics-grid"></div></section>
@@ -574,7 +577,7 @@
                 <label class="check switch account-setting-switch preference-divider"><span><strong>允许自动 2FA 登录</strong><small>同时受“全局设置”的巡检开关控制</small></span><input id="account-auto-relogin" type="checkbox"></label>
               </div>
               <div class="profile-binding"><span>CPA 绑定</span><p id="account-editor-note" class="field-note"></p></div>
-              <details id="account-login-options" class="account-login-options"><summary>登录到已有凭证</summary><label>凭证保存位置<select id="account-login-target"><option value="">创建新的 CPA 凭证</option></select></label><div class="account-login-option-actions"><p class="field-note">登录成功后自动保存并启用所选凭证。更新前会核对账号与工作区。</p><button id="account-login-start" type="button" class="subtle small">使用此目标登录</button></div></details>
+              <details id="account-login-options" class="account-login-options"><summary>登录到已有凭证</summary><label>凭证保存位置<select id="account-login-target" aria-describedby="account-login-note"><option value="">创建新的 CPA 凭证</option></select></label><div class="account-login-option-actions"><p class="field-note" id="account-login-note" role="status">登录成功后自动保存并启用所选凭证。更新前会核对账号与工作区。</p><button id="account-login-start" type="button" class="subtle small">使用此目标登录</button></div></details>
             </section>
           </div>
           <div class="account-editor-footer account-surface-footer"><button id="account-delete-open" type="button" class="text-button small" aria-haspopup="dialog" aria-controls="account-delete-confirm">删除账号</button><div class="button-row"><button id="account-editor-cancel" type="button" class="subtle">关闭</button><button id="account-editor-save" type="submit" class="primary">保存账号</button></div></div>

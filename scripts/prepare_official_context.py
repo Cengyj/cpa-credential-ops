@@ -37,7 +37,8 @@ def prepare(destination, source=None, baseline_path=None):
             relative = path.relative_to(ROOT)
             if path.is_symlink() or not path.is_file():
                 continue
-            if path.suffix not in {'.go', '.mod', '.sum', '.json', '.js', '.css', '.html', '.py', '.md', '.txt'} and path.name not in {'LICENSE', 'NOTICE'}:
+            if (path.suffix not in {'.go', '.mod', '.sum', '.json', '.js', '.css', '.html', '.py', '.md', '.txt'}
+                    and path.name not in {'LICENSE', 'NOTICE'} and relative != Path('plugin/ui/logo.svg')):
                 continue
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)

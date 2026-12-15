@@ -8,6 +8,10 @@ export class DiscardedRequest extends Error {
 
 export const isDiscarded = (error) => error instanceof DiscardedRequest || error?.name === 'AbortError';
 
+// Metadata is carried out of band so JSON from an old service cannot forge a proof.
+export const accountValidation = Symbol('accountValidation');
+const accountHeader = 'X-Credential-Ops-Accounts';
+
 function retryDelay(headers) {
   const value = headers?.get('Retry-After');
   if (!value) return 0;
@@ -20,6 +24,7 @@ export class ManagementClient {
   #epoch = 0;
   #pending = new Set();
   #reads = new Map();
+  #admitting = new Map();
   #readLimit = null;
 
   constructor(prefix, onUnauthorized) {
@@ -42,14 +47,30 @@ export class ManagementClient {
     for (const controller of this.#pending) controller.abort();
     this.#pending.clear();
     this.#reads.clear();
+    this.#admitting.clear();
     this.#readLimit = null;
+  }
+
+  // Retire only the coalescing keys. Other consumers and writes keep their
+  // original promises, timeouts, admission limits and session identity.
+  leaveDisplay(admission) {
+    // While a cold admission is still pending, serialize repeat reads of
+    // the same resource. New workspaces never consume the retired response.
+    if (admission) for (const [url, read] of this.#reads) {
+      if (url === this.prefix + '/connection' || this.#admitting.has(url)) continue;
+      const drained = Promise.allSettled([admission, read]).then(() => {
+        if (this.#admitting.get(url) === drained) this.#admitting.delete(url);
+      });
+      this.#admitting.set(url, drained);
+    }
+    this.#reads.clear();
   }
 
   request(path, method = 'GET', body, { fresh = false } = {}) {
     return this.#dispatch(this.prefix, path, method, body, undefined, fresh);
   }
 
-  async requestHostLogin(path, method = 'GET', body, idempotencyKey) {
+  async requestHostLogin(path, method = 'GET', body, idempotencyKey, { fresh = false, accountBasis = '' } = {}) {
     const allowed = {
       '/capabilities': ['GET'], '/targets': ['GET'],
       '/jobs': ['GET', 'DELETE'], '/commands': ['GET'], '/detail': ['GET'], '/logs': ['GET'], '/candidate': ['GET'],
@@ -67,22 +88,31 @@ export class ManagementClient {
       throw new Error('不支持的登录管理操作。');
     }
     if (method !== 'GET' && !idempotencyKey) throw new Error('登录操作缺少请求标识。');
-    return this.#dispatch(`${this.prefix}/login`, parsed.pathname + parsed.search, method, body, idempotencyKey);
+    return this.#dispatch(`${this.prefix}/login`, parsed.pathname + parsed.search, method, body, idempotencyKey, fresh, accountBasis);
   }
 
-  #dispatch(prefix, path, method, body, idempotencyKey, fresh = false) {
+  #dispatch(prefix, path, method, body, idempotencyKey, fresh = false, accountBasis = '') {
     const epoch = this.#epoch;
     if (method !== 'GET') {
       this.#reads.clear();
+      this.#admitting.clear();
       return this.#send(prefix, path, method, body, idempotencyKey).finally(() => {
         if (epoch === this.#epoch) this.#reads.clear();
       });
     }
     if (this.#readLimit && Date.now() < this.#readLimit.until) return Promise.reject(this.#readLimit.error);
-    const url = prefix + path;
+    const accounts = prefix + path === this.prefix + '/login/accounts';
+    const proof = accounts && /^[a-f0-9]{64}$/.test(accountBasis) ? accountBasis : '';
+    const url = prefix + path + (proof ? '\n' + proof : '');
     if (fresh) this.#reads.delete(url);
     else if (this.#reads.has(url)) return this.#reads.get(url);
-    const read = this.#send(prefix, path, method, body, idempotencyKey).finally(() => {
+    const send = () => this.#send(prefix, path, method, body, idempotencyKey, accounts ? proof : undefined);
+    const prior = !fresh && this.#admitting.get(url);
+    const read = (prior ? prior.then(() => {
+      if (epoch !== this.#epoch || this.#reads.get(url) !== read) throw new DiscardedRequest();
+      if (this.#readLimit && Date.now() < this.#readLimit.until) throw this.#readLimit.error;
+      return send();
+    }) : send()).finally(() => {
       if (this.#reads.get(url) === read) this.#reads.delete(url);
     });
     // A pre-submission snapshot cannot satisfy a later, independent display refresh.
@@ -106,7 +136,7 @@ export class ManagementClient {
     return error;
   }
 
-  async #send(prefix, path, method, body, idempotencyKey) {
+  async #send(prefix, path, method, body, idempotencyKey, accountBasis) {
     if (!this.#key) throw new Error('请先连接管理接口。');
     const epoch = this.#epoch;
     const controller = new AbortController();
@@ -117,6 +147,7 @@ export class ManagementClient {
     // Bound the wait for an acknowledgement, including its body. A write may already be durable.
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, reading ? 15000 : 60000);
     const headers = { Authorization: `Bearer ${this.#key}`, Accept: 'application/json' };
+    if (accountBasis !== undefined) headers[accountHeader] = 'accounts-v1' + (accountBasis ? '=' + accountBasis : '');
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     if (method === 'POST' && prefix === this.prefix + '/login' && ['/conversion/upload', '/accounts/inspect'].includes(path)) headers.Prefer = 'respond-async';
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -163,6 +194,14 @@ export class ManagementClient {
         error.source = source;
         error.outcomeUnknown = data?.outcome_unknown === true || data?.error?.outcome_unknown === true;
         throw this.#admissionError(error, retryAfter);
+      }
+      if (accountBasis !== undefined) {
+        const value = response.headers?.get(accountHeader);
+        if (value != null) {
+          const proof = /^accounts-v1=([a-f0-9]{64})$/.exec(value);
+          if (!proof || !data || typeof data !== 'object') throw new Error('账号列表核对信息无效。');
+          Object.defineProperty(data,accountValidation,{value:proof[1]});
+        }
       }
       return data;
     } catch (error) {

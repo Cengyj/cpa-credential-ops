@@ -19,7 +19,10 @@ async function visit(context, indexURL, assets) {
     if (url.origin === indexURL.origin) {
       assert.equal(request.method, 'GET');
       const name = url.pathname.slice(indexURL.pathname.lastIndexOf('/') + 1);
-      if (url.pathname === new URL(name, indexURL).pathname && Object.hasOwn(assets, name)) requests.set(name, requestId);
+      if (url.pathname === new URL(name, indexURL).pathname && Object.hasOwn(assets, name)) {
+        if (requests.has(name)) errors.push('Duplicate static request: ' + name);
+        requests.set(name, requestId);
+      }
     }
   });
   session.on('Network.requestWillBeSentExtraInfo', ({ requestId, headers }) => {
@@ -34,12 +37,22 @@ async function visit(context, indexURL, assets) {
     await page.waitForLoadState('networkidle');
     assert.deepEqual(errors, []);
     const version = await page.locator('#build-info').evaluate(node => JSON.parse(node.textContent).ui_version);
+    const initialAssets = [...requests.keys()].sort();
+    // Exercise all deferred assets without opening a business route or installing authorization.
+    const deferred = Object.keys(assets).filter(name => !requests.has(name));
+    await page.evaluate(names => Promise.all(names.map(async name => {
+      const response = await fetch('./' + name, { credentials: 'omit' });
+      if (!response.ok) throw new Error('Could not read ' + name);
+      await response.arrayBuffer();
+    })), deferred);
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(errors, []);
     assert.deepEqual([...requests.keys()].sort(), Object.keys(assets).sort());
     const records = Object.fromEntries([...requests].map(([name, id]) => [name, {
       networkStatus: networkStatus.get(id), validator: validators.get(id),
     }]));
     assert.equal(authenticatedRequests, 0);
-    return { version, records, authenticatedRequests };
+    return { version, initialAssets, deferred, records, authenticatedRequests };
   } finally {
     await page.close();
   }

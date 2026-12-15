@@ -49,6 +49,10 @@ func serveStaticResource(name string, req pluginapi.ManagementRequest) (pluginap
 		"X-Content-Type-Options":  {"nosniff"},
 		"Content-Security-Policy": {"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"},
 	}
+	if name == "logo.svg" {
+		// The logo is a passive image even when opened as a top-level document.
+		headers.Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox")
+	}
 	headers.Set("ETag", asset.etag)
 	// If-Match is checked first and requires strong comparison. Our validator
 	// spans CPA's content encodings, so only the existence wildcard can match.

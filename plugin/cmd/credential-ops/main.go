@@ -80,13 +80,24 @@ var staticResources = []struct{ name, contentType string }{
 	{"client.js", "application/javascript; charset=utf-8"},
 	{"view.js", "application/javascript; charset=utf-8"},
 	{"login.js", "application/javascript; charset=utf-8"},
+	{"style.css", "text/css; charset=utf-8"},
 	{"workspace.js", "application/javascript; charset=utf-8"},
 	{"commands.js", "application/javascript; charset=utf-8"},
 	{"conversion.js", "application/javascript; charset=utf-8"},
 	{"markup.js", "application/javascript; charset=utf-8"},
 	{"tasks.js", "application/javascript; charset=utf-8"},
 	{"run-state.js", "application/javascript; charset=utf-8"},
-	{"style.css", "text/css; charset=utf-8"},
+	{"manual-state.js", "application/javascript; charset=utf-8"},
+	{"directory-index.js", "application/javascript; charset=utf-8"},
+	{"rule-list.js", "application/javascript; charset=utf-8"},
+	{"evaluation.js", "application/javascript; charset=utf-8"},
+	{"format.js", "application/javascript; charset=utf-8"},
+	{"accounts.css", "text/css; charset=utf-8"},
+	{"subjects.js", "application/javascript; charset=utf-8"},
+	{"manual-commands.js", "application/javascript; charset=utf-8"},
+	{"account-view.js", "application/javascript; charset=utf-8"},
+	{"rule-reads.js", "application/javascript; charset=utf-8"},
+	{"logo.svg", "image/svg+xml; charset=utf-8"},
 }
 
 func main() {}
@@ -189,6 +200,7 @@ func registration() any {
 		"schema_version": pluginabi.SchemaVersion,
 		"metadata": pluginapi.Metadata{
 			Name: "Credential Ops", Version: quality.Version, Author: "Cengyj", GitHubRepository: "https://github.com/Cengyj/cpa-credential-ops",
+			Logo: "/v0/resource/plugins/credential-ops/logo.svg",
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "data_dir", Type: pluginapi.ConfigFieldTypeString, Default: "credential-ops-data", Description: "Dedicated persistent plugin database directory"},
 				{Name: "scheduling_enabled", Type: pluginapi.ConfigFieldTypeBoolean, Default: false, Description: "Enable scheduled observation"},

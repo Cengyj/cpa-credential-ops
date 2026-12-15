@@ -55,6 +55,17 @@ func cloneRun(run *Run) *Run {
 }
 
 func cloneRule(rule *Rule) *Rule {
+	out := cloneRuleForDisplay(rule)
+	if out != nil && out.PendingSchedule != nil {
+		out.PendingSchedule.Accepted = slices.Clone(rule.PendingSchedule.Accepted)
+		out.PendingSchedule.WaitingLogins = maps.Clone(rule.PendingSchedule.WaitingLogins)
+	}
+	return out
+}
+
+// Never allocate copies of private scheduler queues that the public view
+// immediately drops. The scheduler and all mutations still use cloneRule.
+func cloneRuleForDisplay(rule *Rule) *Rule {
 	if rule == nil {
 		return nil
 	}
@@ -67,8 +78,8 @@ func cloneRule(rule *Rule) *Rule {
 	out.LastScopeDispatch = cloneScopeDispatch(rule.LastScopeDispatch)
 	if rule.PendingSchedule != nil {
 		pending := *rule.PendingSchedule
-		pending.Accepted = slices.Clone(pending.Accepted)
-		pending.WaitingLogins = maps.Clone(pending.WaitingLogins)
+		pending.Accepted = nil
+		pending.WaitingLogins = nil
 		out.PendingSchedule = &pending
 	}
 	return &out

@@ -204,57 +204,83 @@ export function safePreview(raw, features) {
   return `<!doctype html><html${htmlAttributes}><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; img-src data:; media-src 'none'; style-src 'unsafe-inline'; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{margin:16px;font-family:system-ui}svg{max-width:100%}</style></head><body${bodyAttributes}>${template.innerHTML}${layout}</body></html>`;
 }
 
-// Reconcile trusted view templates without replacing stable reading and editing nodes.
+// Reconcile trusted templates. Queues keep duplicate keys and unkeyed siblings
+// deterministic without rescanning the parent for each incoming child.
+function nodeKey(node) {
+  if (node.nodeType !== 1) return '';
+  if (node.localName === 'option') return node.value;
+  if (node.localName === 'optgroup') return node.label;
+  return node.dataset.key || node.dataset.part || (node.matches('input,select') &&
+    node.closest('.sample-review') ? node.localName : node.id) || '';
+}
+
+export function placeNode(parent, node, cursor) {
+  if (node === cursor) return;
+  if (node.parentNode === parent && parent.moveBefore) parent.moveBefore(node, cursor);
+  else parent.insertBefore(node, cursor);
+}
+
+function patchChildren(parent, incoming) {
+  const compare = parent.nodeType === 1 && parent.classList.contains('comparison-grid');
+  const queues = new Map(), positions = compare && new Map();
+  const signature = (node, key) => node.nodeName + (key ? ':' + key : '');
+  for (const node of parent.childNodes) {
+    const key = nodeKey(node), id = signature(node, key);
+    if (compare && !positions.has(key)) positions.set(key, positions.size);
+    let queue = queues.get(id);
+    if (!queue) queues.set(id, queue = { nodes: [], offset: 0 });
+    queue.nodes.push(node);
+  }
+  const nextNodes = Array.from(incoming.childNodes, node => ({ node, key: nodeKey(node) }));
+  if (compare) nextNodes.sort((a, b) =>
+    (positions.get(a.key) ?? positions.size) - (positions.get(b.key) ?? positions.size));
+  let cursor = parent.firstChild;
+  for (const {node, key} of nextNodes) {
+    const queue = queues.get(signature(node, key));
+    const current = queue?.nodes[queue.offset++];
+    if (!current) { parent.insertBefore(node.cloneNode(true), cursor); continue; }
+    placeNode(parent, current, cursor);
+    cursor = current.nextSibling;
+    if (current.nodeType === 3) {
+      if (current.nodeValue !== node.nodeValue) current.nodeValue = node.nodeValue;
+    } else if (current.nodeType === 1) patchElement(current, node);
+  }
+  while (cursor) {
+    const next = cursor.nextSibling;
+    cursor.remove();
+    cursor = next;
+  }
+}
+
+export function patchElement(current, next) {
+  const field = current.matches('input,select,textarea');
+  const fieldValue = field ? current.value : null;
+  const expanded = current.classList.contains('expanded');
+  const hidden = current.classList.contains('hidden') && current.matches('.model-result,.sample');
+  if (expanded && !next.classList.contains('expanded')) next.classList.add('expanded');
+  if (hidden && !next.classList.contains('hidden')) next.classList.add('hidden');
+  for (const attribute of [...current.attributes]) {
+    if (['open', 'style', 'aria-busy'].includes(attribute.name)) continue;
+    if (attribute.name === 'srcdoc' && current.matches('iframe[data-inline-preview]')) continue;
+    if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+  }
+  for (const attribute of next.attributes) {
+    if (attribute.name === 'open') continue;
+    if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+  }
+  const expandedButton = current.hasAttribute('data-expand-sample') && current.closest('.sample')?.querySelector('.answer-text.expanded');
+  if (expandedButton) {
+    if (current.getAttribute('aria-expanded') !== 'true') current.setAttribute('aria-expanded', 'true');
+  } else if (current.firstChild || next.firstChild) patchChildren(current, next);
+  if (field && current.value !== fieldValue) current.value = fieldValue;
+}
+
 export function patchView(target, html) {
   const template = document.createElement('template');
   template.innerHTML = html;
-  const key = (node) => node.nodeType === 1 ? node.dataset.key || node.dataset.part ||
-    (node.matches('input,select') && node.closest('.sample-review') ? node.localName : node.id) || '' : '';
-  function patchChildren(parent, incoming) {
-    const existing = [...parent.childNodes];
-    const used = new Set();
-    let cursor = parent.firstChild;
-    const nextNodes = [...incoming.childNodes];
-    if (parent.nodeType === 1 && parent.matches('.comparison-grid')) {
-      nextNodes.sort((a, b) => {
-        const position = (node) => { const index = existing.findIndex((old) => key(old) === key(node)); return index < 0 ? existing.length : index; };
-        return position(a) - position(b);
-      });
-    }
-    for (const next of nextNodes) {
-      const nextKey = key(next);
-      const current = existing.find((node) => !used.has(node) && node.nodeType === next.nodeType &&
-        (nextKey ? key(node) === nextKey : !key(node) && node.nodeName === next.nodeName));
-      if (!current) { parent.insertBefore(next.cloneNode(true), cursor); continue; }
-      used.add(current);
-      if (current !== cursor) parent.insertBefore(current, cursor);
-      cursor = current.nextSibling;
-      if (current.nodeType === 3) {
-        if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
-        continue;
-      }
-      if (current.nodeType !== 1) continue;
-      const field = current.matches('input,select,textarea');
-      const fieldValue = field ? current.value : null;
-      const preservedClasses = ['expanded', ...(current.matches('.model-result,.sample') ? ['hidden'] : [])].filter((name) => current.classList.contains(name));
-      for (const attribute of [...current.attributes]) {
-        if (['open', 'style', 'aria-busy'].includes(attribute.name)) continue;
-        if (attribute.name === 'srcdoc' && current.matches('iframe[data-inline-preview]')) continue;
-        if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
-      }
-      for (const attribute of [...next.attributes]) {
-        if (attribute.name === 'open') continue;
-        if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
-      }
-      current.classList.add(...preservedClasses);
-      const expandedButton = current.matches('[data-expand-sample]') && current.closest('.sample')?.querySelector('.answer-text.expanded');
-      if (expandedButton) current.setAttribute('aria-expanded', 'true');
-      else patchChildren(current, next);
-      if (field) current.value = fieldValue;
-    }
-    existing.filter((node) => !used.has(node)).forEach((node) => node.remove());
-  }
+  const active = target.contains(document.activeElement) ? document.activeElement : null;
   patchChildren(target, template.content);
+  if (active && active !== document.activeElement && target.contains(active) && !active.matches(':disabled')) active.focus({preventScroll:true});
 }
 
 export function applyPreviewDimensions(element, features) {

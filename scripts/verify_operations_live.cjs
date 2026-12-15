@@ -39,7 +39,7 @@ async function main() {
       if (req.method() !== 'GET') { writes.push(p); return route.fulfill({status:405,json:{error:'fixture_read_only'}}); }
       reads.push(p + u.search);
       if (p === '/targets') {
-        if (failTargets) { failTargets = false; return route.fulfill({status:503,json:{error:'synthetic target failure'}}); }
+        if (failTargets) return route.fulfill({status:503,json:{error:'synthetic target failure'}});
         return route.fulfill({json:{items:[target],total:1}});
       }
       if (p === '/rules') return route.fulfill({json:{items:[rule],total:1}});
@@ -73,9 +73,21 @@ async function main() {
     await connect();
     await el('[data-page=manual]').click();
     await el('#target').selectOption(target.auth_id);
-    await el('#target-summary').getByText('目标供应商路由当前仍在 CPA 停用', {exact:false}).waitFor();
+    await el('#target-summary').getByText('目标供应商路由已在 CPA 停用，当前无法核实定向测试能力。', {exact:true}).waitFor();
     assert(await el('#run-submit').isEnabled());
+    const initialReads = reads.length;
+    await el('#run-submit').click();
+    await el('#run-submit[aria-busy=false]').waitFor();
+    const recheck = reads.slice(initialReads).filter(q => q.startsWith('/targets?'));
+    assert.equal(recheck.length, 1);
+    assert.equal(new URLSearchParams(recheck[0].split('?')[1]).get('fresh'), '1');
+    assert.deepEqual(writes, []);
     await el('[data-page=operations]').click(); await displays('#ops-batch-summary', '1–20 / 22');
+    await el('#target').evaluate(field => {
+      window.hiddenChanges = 0;
+      window.hiddenPicker = new MutationObserver(entries => window.hiddenChanges += entries.length);
+      window.hiddenPicker.observe(field, {childList:true,attributes:true,subtree:true,characterData:true});
+    });
     const start = reads.length;
     await el('[data-run=row-0]').focus();
     rows.unshift(run('admitted-after-timer', rule.id, 'batch-new'));
@@ -91,8 +103,14 @@ async function main() {
     assert(await el('[data-run=row-0]').evaluate(node => node === document.activeElement));
     const liveEndpoints = [...new Set(reads.slice(start).map(url => url.split('?')[0]))].sort();
     assert.deepEqual(liveEndpoints, ['/metrics', '/rules', '/runs', '/targets']);
+    // Observe the refreshed state where the user sees it, after returning from operations.
+    assert.equal(await el('#target').evaluate(() => { window.hiddenPicker.disconnect(); return window.hiddenChanges; }), 0);
+    await el('[data-page=manual]').click();
+    await el('#target-summary').waitFor();
+    assert.equal(await el('#target').inputValue(), target.auth_id);
     assert.equal(await el('#target-summary').textContent(), '通过 Codex 供应商的 Responses 接口测试');
     assert(await el('#run-submit').isEnabled());
+    await el('[data-page=operations]').click();
     await el('[data-rule-select=live-rule]').click();
     await displays('#ops-batch-summary', '1–20 / 22');
     await el('[data-skip-rule=live-rule] > summary').click();
@@ -159,10 +177,16 @@ async function main() {
     const resumed = query().length;
     await tick(15100); assert.equal(query().length, resumed + 1);
     failTargets = true; await tick(15100);
+    await el('[data-page=manual]').click();
+    await el('#target-summary').filter({hasText:/读取失败/}).waitFor();
     assert(await el('#run-submit').isDisabled());
     assert.match(await el('#target-summary').textContent(), /读取失败/);
     assert.doesNotMatch(await el('#target-summary').textContent(), /停用|错误策略/);
-    await tick(12500);
+    await el('[data-page=operations]').click();
+    failTargets = false;
+    await tick(15100);
+    await el('[data-page=manual]').click();
+    await el('#target:enabled').waitFor();
     assert.doesNotMatch(await el('#target-summary').textContent(), /读取失败/);
     assert.deepEqual(writes, []); assert.deepEqual(errors, []);
     const result = {liveEndpoints, scopeAndPagination:true, preservedFocus:true, preservedDetail:true, readsWhileHidden:0,

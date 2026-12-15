@@ -1,7 +1,6 @@
 import { escapeHTML, patchView } from './markup.js';
 import { isDiscarded } from './client.js';
-import { elapsedLabel } from './run-state.js';
-import { retainedPauseLabel, statusLabels } from './view.js';
+import { elapsedLabel, retainedPauseLabel, statusLabels } from './run-state.js';
 
 /** @typedef {{ref:string,id:string,domain:string,kind:string,status:string,stage?:string,disposition?:string,summary:string,object?:{id:string,label:string},source?:string,created_at?:string,started_at?:string,updated_at?:string,elapsed_ms?:number,progress?:{completed:number,total?:number,succeeded:number,failed:number,unknown:number,cancelled?:number},needs_attention?:boolean,outcome_unknown?:boolean,allowed_actions?:string[],href?:string,parent_ref?:string,related_refs?:string[]}} TaskSummary */
 /** @typedef {{items:TaskSummary[],next_cursor?:string,has_more:boolean,counts:{active:number,attention:number,total:number},partial?:boolean}} TaskPage */
@@ -39,16 +38,7 @@ const sourceLabel = source => ({ manual: '手动提交', scheduled: '定时执�
 const detailPath = (ref, offset = 0) => `/tasks/detail?ref=${encodeURIComponent(ref)}` +
   (ref.startsWith('account_batch:') ? `&result_offset=${offset}&result_limit=30` : '');
 
-export function parseWorkspaceRoute(hash = '') {
-  const raw = hash.replace(/^#/, '');
-  if (raw.startsWith('tasks/')) {
-    try { return { page: 'tasks', ref: decodeURIComponent(raw.slice(6)), query: new URLSearchParams() }; }
-    catch { return { page: 'tasks', ref: '', query: new URLSearchParams() }; }
-  }
-  const at = raw.indexOf('?'), page = at < 0 ? raw : raw.slice(0, at);
-  return { page: ['login', 'manual', 'operations', 'tasks'].includes(page) ? page : 'login', ref: '',
-    query: new URLSearchParams(at < 0 ? '' : raw.slice(at + 1)) };
-}
+export { parseWorkspaceRoute } from './workspace.js';
 
 /** Restrict server-projected navigation to the plugin's existing workspaces. */
 export function taskDetailHref(task) {
@@ -188,10 +178,12 @@ export function createTaskCenter({ request, connected, visible, epoch, onFreshne
         $('tasks-read-note').classList.add('error-note');
         onFreshness?.(true, false);
       } finally {
-        if (state.reading === cycle) state.reading = null;
-        if (state.ref && state.detail) patchView($('tasks-detail-content'), taskDetail(state.detail));
-        controls();
-        if (current(generation, identity)) schedule();
+        if (state.reading === cycle) {
+          state.reading = null;
+          if (state.ref && state.detail) patchView($('tasks-detail-content'), taskDetail(state.detail));
+          controls();
+          if (current(generation, identity)) schedule();
+        }
       }
     })();
     state.reading = cycle; controls(); return cycle;
@@ -210,7 +202,7 @@ export function createTaskCenter({ request, connected, visible, epoch, onFreshne
   }
   function close() {
     state.open = false; state.generation++; state.reading = null;
-    clearTimeout(state.timer); clearTimeout(state.searchTimer);
+    clearTimeout(state.timer); clearTimeout(state.searchTimer); state.searchTimer = null;
   }
   function clearList() {
     state.cursor = ''; state.previous = []; state.next = ''; state.items = []; state.counts = null; state.loaded = false; state.listReadAt = 0;
@@ -218,7 +210,7 @@ export function createTaskCenter({ request, connected, visible, epoch, onFreshne
   }
   function invalidate() {
     state.generation++; state.reading = null; state.detail = null; state.lastRead = 0;
-    clearTimeout(state.timer); clearTimeout(state.searchTimer); clearList();
+    clearTimeout(state.timer); clearTimeout(state.searchTimer); state.searchTimer = null; clearList();
     $('tasks-detail-content').replaceChildren(); $('tasks-read-note').textContent = '';
     if (state.open && visible() && connected()) void refresh();
   }
@@ -228,12 +220,20 @@ export function createTaskCenter({ request, connected, visible, epoch, onFreshne
     $('tasks-detail-content').replaceChildren(); $('tasks-counts').textContent = ''; $('tasks-read-note').textContent = '';
   }
   function filter() {
+    state.searchTimer = null;
     state.generation++; state.reading = null; state.cursor = ''; state.previous = []; state.next = '';
     void refresh();
   }
   for (const id of ['tasks-domain','tasks-kind','tasks-state','tasks-source']) $(id).addEventListener('change', filter);
   document.querySelector('.tasks-filters').addEventListener('submit', event => { event.preventDefault(); clearTimeout(state.searchTimer); filter(); });
-  $('tasks-search').addEventListener('input', () => { clearTimeout(state.searchTimer); state.searchTimer = setTimeout(filter, 250); });
+  let composing = false;
+  function search(event) {
+    clearTimeout(state.searchTimer);
+    if (!composing && !event.isComposing && state.open && visible()) state.searchTimer = setTimeout(filter, 250);
+  }
+  $('tasks-search').addEventListener('compositionstart', () => { composing = true; clearTimeout(state.searchTimer); });
+  $('tasks-search').addEventListener('compositionend', event => { composing = false; search(event); });
+  $('tasks-search').addEventListener('input', search);
   $('tasks-refresh').addEventListener('click', () => void refresh());
   $('tasks-next').addEventListener('click', () => { if (!state.next || state.reading) return; state.previous.push(state.cursor); state.cursor = state.next; state.next = ''; void refresh(); });
   $('tasks-prev').addEventListener('click', () => { if (!state.previous.length || state.reading) return; state.cursor = state.previous.pop(); state.next = ''; void refresh(); });
@@ -248,7 +248,14 @@ export function createTaskCenter({ request, connected, visible, epoch, onFreshne
     syncVisibility() {
       clearTimeout(state.timer);
       if (!state.open) return;
-      if (!visible()) { state.generation++; state.reading = null; clearTimeout(state.searchTimer); return; }
+      if (!visible()) {
+        if (state.reading || state.searchTimer) state.lastRead = 0;
+        state.generation++;
+        state.reading = null;
+        clearTimeout(state.searchTimer);
+        state.searchTimer = null;
+        return;
+      }
       if (Date.now() - state.lastRead > 3000) void refresh(); else schedule();
     } };
 }

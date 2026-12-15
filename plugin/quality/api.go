@@ -120,7 +120,11 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 	case "GET /rules/commands":
 		result, err = en.ruleCommandStatus(req.Query.Get("idempotency_key"))
 	case "GET /rules":
-		result = en.queryRules(req.Query)
+		if req.Query.Get("view") == ruleViewVersion {
+			result, err = en.readRuleView(ctx, req.Query)
+		} else {
+			result = en.queryRules(req.Query)
+		}
 	case "POST /rules/handling/acknowledge":
 		var body struct {
 			RuleID   string `json:"rule_id"`

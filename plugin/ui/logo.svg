@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="silk" x1="18" y1="92" x2="79" y2="4" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5126c5"/>
+      <stop offset=".31" stop-color="#8241ee"/>
+      <stop offset=".55" stop-color="#c748d2"/>
+      <stop offset=".83" stop-color="#ff6478"/>
+      <stop offset="1" stop-color="#ffb35b"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="76" y1="25" x2="102" y2="51" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#85154f"/>
+      <stop offset=".65" stop-color="#ec3267"/>
+      <stop offset="1" stop-color="#ff695d"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="33" y1="116" x2="105" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4a33d0"/>
+      <stop offset=".41" stop-color="#5858f5"/>
+      <stop offset=".74" stop-color="#478bff"/>
+      <stop offset="1" stop-color="#36bdea"/>
+    </linearGradient>
+    <linearGradient id="depth" x1="21" y1="63" x2="34" y2="93" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#251184" stop-opacity="0"/>
+      <stop offset="1" stop-color="#251184" stop-opacity=".85"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#fold)" d="M53 39C73 16 101 12 117 25C120.5 29.3 121 33 117 37L105 49Q100 54 95 49L89 43C80 34 67 31 53 39Z"/>
+  <path fill="url(#silk)" d="M117 25C103 12 80 20 62 34L47 48C33 61 34 77 45 87L63 103 32 113C15 103 6 88 6 70C6 55 12 40 25 27C48 4 90-8 117 25Z"/>
+  <path fill="url(#depth)" d="M32 113C15 103 6 88 6 70C6 55 12 40 25 27L47 48C33 61 34 77 45 87L63 103Z"/>
+  <path fill="url(#wave)" d="M6 70C8 87 24 96 43 93C60 90 74 82 88 68L93 63Q98 58 103 63L118 78Q123 83 118 88L107 99C80 126 40 131 17 104C10 95 6 83 6 70Z"/>
+</svg>

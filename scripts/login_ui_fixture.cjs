@@ -332,7 +332,8 @@ const server = http.createServer(async (req, res) => {
       }
       const name = url.pathname === '/' ? 'index.html' : url.pathname.startsWith('/v0/resource/plugins/credential-ops/') ? url.pathname.slice('/v0/resource/plugins/credential-ops/'.length) : url.pathname.slice(1);
       if (req.method !== 'GET' || !staticFiles.has(name)) return send(res, { error: 'not_found' }, 404);
-      res.writeHead(200, { 'Content-Type': name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "connect-src 'self'; object-src 'none'; base-uri 'self'" });
+      const media = name === 'logo.svg' ? 'image/svg+xml' : name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8';
+      res.writeHead(200, { 'Content-Type': media, 'Cache-Control': 'no-store', 'Content-Security-Policy': "connect-src 'self'; object-src 'none'; base-uri 'self'" });
       return res.end(fs.readFileSync(path.join(root, 'plugin/ui', name)));
     }
     if (req.headers.authorization !== `Bearer ${managementKey}`) return send(res, { code: 'unauthorized' }, 401);
@@ -371,7 +372,8 @@ const server = http.createServer(async (req, res) => {
           skipped:blocked.length,recovery_count:0,skip_details:blocked.map(t => ({auth_id:t.auth_id,code:'quality_paused',reason:'历史独立质量暂停。'}))});
       }
       if (req.method !== 'GET') return reply({ code: 'fixture_model_execution_disabled', error: '离线视觉 fixture 禁止执行模型、规则及质量管理写入。请从历史记录查看预置合成回答。' }, 409);
-      if (route === '/targets') return reply(pageOf(qualityTargets, url));
+      // Match targetPage so synthetic run receipts carry the identity selected by the user.
+      if (route === '/targets') return reply({ ...pageOf(qualityTargets, url), manual_binding_version: 1 });
       if (route === '/questions') return reply(pageOf(questions.map(q => q.id === 'visual-pelican-html' ? { ...q, manual_output_tokens: 4096 } : q), url));
       if (route === '/rules/question-preview') {
         const q = questions.find(q => q.kind === 'logic' && q.id === url.searchParams.get('id'));

@@ -469,6 +469,9 @@ func (en *Engine) checkExecutionTargets(ctx context.Context, runID string, f Fro
 			return err
 		}
 	}
+	if err := en.verifyPersistent(ctx, f.RunConfig, targets); err != nil {
+		return err
+	}
 	en.mu.Lock()
 	stateErr := currentTargetError(en.reconcileDirectoryLocked(ctx, targets, dependencies(f.RunConfig)), dependencies(f.RunConfig))
 	if stateErr == nil {

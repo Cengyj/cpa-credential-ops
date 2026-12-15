@@ -8,6 +8,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_UI_NAMES = ('index.html', 'app.js', 'client.js', 'view.js', 'login.js', 'style.css')
 WORKSPACE_UI_NAMES = (*LEGACY_UI_NAMES, 'workspace.js', 'commands.js', 'conversion.js', 'markup.js', 'tasks.js', 'run-state.js')
+THEMED_UI_NAMES = (*WORKSPACE_UI_NAMES, 'theme.js')
 UI_NAMES = tuple(json.loads((ROOT / 'plugin/ui/public_assets.json').read_text()))
 
 
@@ -62,6 +63,8 @@ def validate_package_ui(manifest, root):
         names = LEGACY_UI_NAMES
     elif release < (0, 35, 2):
         names = WORKSPACE_UI_NAMES
+    elif (0, 35, 2) <= release <= (0, 35, 4) and set(assets) == set(THEMED_UI_NAMES):
+        names = THEMED_UI_NAMES
     else:
         names = UI_NAMES
     if set(assets) != set(names) or not all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v) for v in assets.values()):
@@ -70,6 +73,8 @@ def validate_package_ui(manifest, root):
     if not checkout:
         raise ValueError('cannot determine checkout plugin version')
     if checkout[1] == version:
+        if release >= (0, 35, 2) and set(names) != set(UI_NAMES):
+            raise ValueError('current UI differs from built package: asset inventory')
         for name, expected in assets.items():
             if digest(root / 'plugin/ui' / name) != expected:
                 raise ValueError('current UI differs from built package: ' + name)
@@ -88,7 +93,7 @@ def verify_public_assets(assets, revalidates, get):
             if status != 200 or hashlib.sha256(body).hexdigest() != expected or headers.get('Cache-Control') != policy:
                 raise ValueError('served plugin asset differs: ' + name)
             if revalidates:
-                types = {'index.html': ('text/html',), 'style.css': ('text/css',)}.get(name, ('application/javascript', 'text/javascript'))
+                types = {'.html': ('text/html',), '.css': ('text/css',), '.svg': ('image/svg+xml',)}.get(Path(name).suffix, ('application/javascript', 'text/javascript'))
                 if headers.get('Content-Type', '').split(';')[0].strip().lower() not in types:
                     raise ValueError('served plugin asset has an unusable content type: ' + name)
                 if headers.get('ETag') != tag:
@@ -140,7 +145,8 @@ def source_files(directory):
     allowed = {'.go', '.mod', '.sum', '.html', '.js', '.css', '.md', '.json', '.yaml', '.yml', '.sh', '.py', '.cjs', '.mjs', '.txt', '.h', '.c', '.patch'}
     excluded = {'__pycache__', '.git', 'auths', 'node_modules', 'plugin-data', '.cache', 'playwright-report', 'test-results'}
     return [p for p in source_candidates(directory, excluded) if not p.is_symlink() and p.is_file()
-            and (p.suffix in allowed or p.name in {'LICENSE', 'NOTICE', 'CPA_LICENSE'})]
+            and (p.suffix in allowed or p.name in {'LICENSE', 'NOTICE', 'CPA_LICENSE'}
+                 or p == directory / 'ui/logo.svg')]
 
 
 def snapshot(scope, root=ROOT):

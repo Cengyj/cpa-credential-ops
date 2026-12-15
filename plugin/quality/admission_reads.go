@@ -68,7 +68,13 @@ func admissionReadLocked[T any](en *Engine, ctx context.Context, config RunConfi
 }
 
 func (en *Engine) readAdmissionTargetsLocked(ctx context.Context, read func(context.Context) ([]Target, error), config RunConfig, rule *Rule) ([]Target, error) {
-	return admissionReadLocked(en, ctx, config, rule, func() ([]Target, error) { return read(ctx) })
+	return admissionReadLocked(en, ctx, config, rule, func() ([]Target, error) {
+		targets, err := read(ctx)
+		if err == nil {
+			err = en.verifyPersistent(ctx, config, targets)
+		}
+		return targets, err
+	})
 }
 
 func (en *Engine) decisionCurrentLocked(run *Run, rule *Rule) bool {

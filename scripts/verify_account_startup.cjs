@@ -289,16 +289,23 @@ async function main() {
     }
 
     await scenario('legacy migration runs once across iframe rebuilds and a backend clear', async (page, hold, reads, writes) => {
+      // The account list is deliberately usable before the independent backend read.
+      // Verify both milestones, including the absence of a write before eligibility.
+      const releaseStatus = hold('/connection');
       await rememberKey(page, key);
       await page.goto(origin + hostPage);
       const frame = page.frameLocator('#fixture-plugin');
       await frame.locator('#account-import-open:enabled').waitFor();
+      assert.deepEqual(writes, [], 'listing accounts cannot authorize migration');
+      releaseStatus();
+      await frame.locator('#connection-top[data-backend=ready]').waitFor();
       assert.deepEqual(writes, [{ method: 'PUT', mode: 'migrate', revision: 0 }], 'legacy browser key should configure a pristine backend once');
       for (let n = 0; n < 2; n++) {
         await page.getByRole('link', { name: '认证文件' }).click();
         await page.locator('#fixture-plugin').waitFor({ state: 'detached' });
         await page.getByRole('link', { name: 'Credential Ops' }).click();
         await frame.locator('#account-import-open:enabled').waitFor();
+        await frame.locator('#connection-top[data-backend=ready]').waitFor();
       }
       assert.equal(writes.length, 1);
       await frame.locator('#connection-top').click();
@@ -309,6 +316,7 @@ async function main() {
       assert.deepEqual(writes[1], { method: 'DELETE', revision: 1 });
       await page.reload();
       await frame.locator('#account-import-open:enabled').waitFor();
+      await frame.locator('#connection-top[data-backend=unconfigured]').waitFor();
       assert.equal(writes.length, 2);
       assert.equal(await page.evaluate(name => localStorage.getItem(name), storedKey), key);
       return { iframeRebuilds: 3, migrationWrites: 1, clearWrites: 1, reads: reads.length };
@@ -318,7 +326,7 @@ async function main() {
       await page.goto(origin);
       await page.click('#connection-open'); await page.fill('#management-key', alternateKey);
       await page.click('#connection-submit');
-      await page.locator('#connection-state').filter({ hasText: '已连接' }).waitFor();
+      await page.locator('#connection-top[data-backend=ready] #connection-state').filter({ hasText: '已连接' }).waitFor();
       assert.deepEqual(writes, [{ method: 'PUT', revision: 7, mode: 'configure' }]);
       await page.reload(); await page.locator('#account-import-open:enabled').waitFor();
       await page.click('#connection-top'); await page.click('#disconnect');
@@ -339,7 +347,7 @@ async function main() {
       await page.locator('#fixture-plugin').waitFor({ state: 'detached' });
       await page.clock.fastForward(3000);
       await page.getByRole('link', { name: 'Credential Ops' }).click();
-      await frame.locator('#connection-state').filter({ hasText: '已连接' }).waitFor();
+      await frame.locator('#connection-top[data-backend=ready] #connection-state').filter({ hasText: '已连接' }).waitFor();
       assert.deepEqual(writes, Array(2).fill({ method: 'PUT', revision: 9, mode: 'migrate' }));
       await page.reload(); await frame.locator('#account-import-open:enabled').waitFor();
       assert.equal(writes.length, 2);
@@ -356,6 +364,7 @@ async function main() {
         await page.reload(); await page.locator('#account-import-open:enabled').waitFor();
         assert.equal(writes.length, 1);
         assert.equal(await page.evaluate(name => localStorage.getItem(name), storedKey), key);
+        await page.locator('#connection-top[data-backend=' + (failure === 'storage' ? 'unconfigured' : 'ready') + ']').waitFor();
         assert.equal(await page.locator('#connection-state').innerText(), failure === 'storage' ? '后台未配置' : '已连接');
         return { writes: 1, replays: 0, accountsAvailable: true };
       }, { connection: { state: 'unconfigured', revision: 9, configured: false, can_migrate: true },
@@ -972,14 +981,17 @@ async function main() {
       for (const selector of ['#rule-new', '[data-rule-edit="fixture-rule-observe"]', '[data-rule-run="fixture-rule-observe"]', '#run-submit']) {
         assert(await view.locator(selector).isDisabled(), selector + ' requires its current catalogs');
       }
+      const targetReply = page.waitForResponse(response => new URL(response.url()).pathname === api + '/targets');
       targets();
-      await view.locator('#target option[value="fixture-quality-primary"]').waitFor({ state: 'attached' });
+      assert.equal((await targetReply).status(), 200);
+      // The manual picker belongs to a different page. Check the actual editor below.
       assert(await view.locator('[data-rule-edit="fixture-rule-observe"]').isDisabled());
       questions();
       await view.locator('[data-rule-edit="fixture-rule-observe"]:enabled').waitFor();
       await view.locator('[data-rule-edit="fixture-rule-observe"]').click();
       await view.locator('#rule-dialog[open]').waitFor();
       assert(await view.locator('#rule-question').inputValue());
+      await view.locator('#rule-target option[value="fixture-quality-primary"]').waitFor({ state: 'attached' });
       assert.equal(reads.filter(resource => resource === '/questions').length, 1);
       return { ruleHistoryAvailableBeforeCatalogs: true, editorWaitedForBothCatalogs: true };
     });
@@ -1094,7 +1106,8 @@ async function main() {
         assert.equal(whilePending.filter(path => path === '/metrics').length, section === 'manual' ? 0 : 1);
         assert(whilePending.includes('/questions') && whilePending.includes('/targets') && whilePending.includes('/runs'));
         release();
-        await frame.locator('#target option[value="fixture-quality-primary"]').waitFor({ state: 'attached' });
+        if (section === 'manual') await frame.locator('#target option[value="fixture-quality-primary"]').waitFor({ state: 'attached' });
+        else await frame.locator('[data-rule-run="fixture-rule-observe"]:enabled').waitFor();
         await checkNoCachedAccountData(page);
 
         const fresh = await page.context().newPage();

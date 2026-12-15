@@ -8,9 +8,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/MoeForge/moego/json"
 )
 
 func TestHostOAuthAssets(t *testing.T) {
+	overlay, err := Files.ReadFile("account-view.js")
+	if err != nil || !bytes.Contains(overlay, []byte("export {};")) || bytes.Contains(overlay, []byte("renderLogEntries")) {
+		t.Fatal("host OAuth edition embedded the full account view")
+	}
 	page, err := Files.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +40,12 @@ func TestHostOAuthBrowser(t *testing.T) {
 		t.Skip("set HOST_OAUTH_UI_TEST_NODE to a Node executable with Playwright to run the browser check")
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"index.html", "theme.js", "app.js", "client.js", "view.js", "login.js", "style.css", "workspace.js", "commands.js", "markup.js", "conversion.js", "tasks.js", "run-state.js"} {
+	manifest, err := os.ReadFile("public_assets.json")
+	var names []string
+	if err != nil || json.Unmarshal(manifest, &names) != nil || len(names) == 0 {
+		t.Fatal("invalid public asset manifest")
+	}
+	for _, name := range names {
 		data, err := Files.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

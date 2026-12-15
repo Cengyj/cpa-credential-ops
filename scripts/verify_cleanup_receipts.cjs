@@ -203,6 +203,15 @@ async function main() {
         const result = await interact({ page, control, confirm, snapshot, screenshot, reads, writes, receiptStorage });
         assert.deepEqual(errors, []); assert.deepEqual(unexpectedWrites,[]);
         if (!report.served) {
+          // Account and quality scenarios leave the read-only task module deferred.
+          report.deferred = Object.keys(report.source).filter(file => !served.has(file));
+          for (const file of report.deferred) {
+            assert.equal(await page.evaluate(async name => {
+              const response = await fetch('./' + name, { credentials: 'omit' });
+              await response.arrayBuffer();
+              return response.status;
+            }, file), 200);
+          }
           report.served=Object.fromEntries(await Promise.all([...served].map(async ([file,hash])=>[file,await hash])));
           assert.deepEqual(report.served,report.source);
         }

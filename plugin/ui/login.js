@@ -1,152 +1,12 @@
+import { AccountList, accountMetadata, readAccountPage, AccountTargets, sameAccountBinding, activeStates, cancellableStates, reasons, planType, planLabel, idOf, isSecurityJob, operationLabel, securityResult, jobLabel, messageFor, phaseLabel, diagnosticStage, jobDiagnostic, diagnosticAdvice, securityProgress, reasonLabel, healthLabel, healthReason, automaticError, compactDate, taskTone, filterTaskJobs, projectLogEntry, renderLogEntries, downloadLogReport, accountIcon, logTime, logTiming, logRetention, logEntryIsIssue, filterLogEntries, buildLogReport, logReportText } from './account-view.js';
 import { CommandReceipts, commandStatus, commandFinished, commandSlot, receiptLine, notAccepted } from './commands.js';
 import { createConversion } from './conversion.js';
-import { escapeHTML, date } from './view.js';
-import { DiscardedRequest, isDiscarded } from './client.js';
+import { escapeHTML } from './markup.js';
+import { date } from './format.js';
+import { accountValidation, DiscardedRequest, isDiscarded } from './client.js';
 
-const labels = {
-  queued: '排队中', running: '登录中', waiting_browser: '等待浏览器授权', exchanging: '兑换授权',
-  validating: '核验身份', awaiting_commit: '等待确认导入', committing: '保存中', committed: '已保存',
-  saved_not_adopted: '已保存，尚未采用', commit_unknown: '提交结果待核对', interaction_required: '登录未完成',
-  failed: '登录失败', conflict: '身份或状态冲突', cancelled: '已取消', cancelling: '正在取消',
-  discarded: '已放弃保存', expired: '已过期', interrupted: '已中断', succeeded: '操作完成', security_uncertain: '安全操作待核对',
-};
-const activeStates = new Set(['queued', 'running', 'waiting_browser', 'exchanging', 'validating', 'committing', 'cancelling']);
-const cancellableStates = new Set(['queued', 'running', 'waiting_browser', 'exchanging', 'validating']);
-const reasons = {
-  invalid_request: '请求格式不正确，请核对输入后重新操作。',
-  cpa_plan_excluded: '套餐命中 CPA 上传排除设置，授权已保留，未写入 CPA。调整设置后可在本次会话中手动确认上传。',
-  invalid_proxy: '代理地址无效。请填写 HTTP、HTTPS、SOCKS5、SOCKS5H 地址，或 direct 直连；不要包含路径、查询参数或片段。',
-  proxy_auth_unsupported: '登录服务无法完成代理认证，请核对代理用户名、密码和插件版本。',
-  invalid_credentials: '请填写邮箱、密码和 2FA 长期密钥。',
-  credentials_rejected: '密码被拒绝，请核对后手动创建新的登录任务。',
-  unsupported_login_target: '此凭证来源不支持重新授权。',
-  unsupported_login_store: '当前 CPA 不支持保存此类凭证。',
-  quality_authority_unavailable: 'CPA 状态尚未就绪，暂时无法导入凭证。',
-  quality_reconciliation_pending: '凭证提交已确认，规则等待本地回执核对。',
-  retained_quality_pause: '此凭证保留历史独立质量暂停，当前授权写入受保护。',
-  credential_handling_pending: '此凭证仍有待核对的处置写入，请先核对原处置结果。',
-  quality_credential_restricted: 'CPA 当前条目仍受质量处置限制，请查看凭证状态和处置记录。',
-  home_controlled: '当前 Home 管理模式不支持此操作。',
-  runtime_invalid: '登录服务校验失败，请检查插件安装。',
-  runtime_failed: '登录请求未完成，请查看最后一个请求的结果。',
-  runtime_timeout: '登录等待超时，未自动重试。',
-  runtime_protocol_error: '登录服务返回的结果无效，未保存授权。',
-  rate_limited: '此账号已达到手动登录频率限制，请稍后再试。',
-  identity_conflict: '本次登录身份与目标凭证不一致，未更新凭证。',
-  login_commit_pending: '此凭证有尚未确认的保存结果，请先核对 CPA 中的凭证状态。',
-  invalid_callback: 'OAuth 回调校验未通过，未交换或保存凭证。请查看任务中的具体原因。',
-  already_consumed: '此授权回调已经处理，请刷新任务核对结果。',
-  exchange_failed: '官方授权兑换未完成，未自动重试。',
-  storage_unavailable: '无法保存登录记录，请检查 CPA 状态。',
-  storage_capacity: '登录记录已满，请联系管理员整理记录后重试。',
-  vault_conflict: '保存资料正在使用或版本已变化，请等待任务完成后刷新。',
-  vault_corrupt: '登录资料无法读取，请检查账号存储和备份。',
-  vault_identity_changed: '保存资料对应的凭证身份已变化，请更新资料后再使用。',
-  idempotency_conflict: '请求标识已用于不同操作，请刷新任务核对。',
-  idempotency_unknown: '上次请求结果尚未确认，请刷新任务核对，避免重复登录。',
-  interrupted: 'CPA 重启后任务已中断，未自动重试。',
-  runtime_unavailable: '登录服务尚未就绪，请检查插件安装。',
-  runtime_hash_mismatch: '登录服务校验失败，请检查插件安装。',
-  runtime_unsupported: '当前平台不支持此登录服务。',
-  unsupported_method: '当前 CPA 不支持此登录方式。',
-  unsupported_credential_source: '此凭证来源不支持重新授权。',
-  unsupported_source: '此凭证来源不支持重新授权。',
-  unsupported_provider: '此凭证不是受支持的 Codex OAuth 凭证。',
-  credential_source: '此凭证来源不支持重新授权。',
-  home_unsupported: '当前 Home 管理模式不支持此操作。',
-  plugin_unavailable: '插件暂不可用，请重新连接后核对。',
-  capability_unavailable: '登录服务暂不可用，请检查插件安装和配置。',
-  password_rejected: '密码被拒绝，请核对后手动创建新的登录任务。',
-  totp_rejected: '二次验证被拒绝，请核对 2FA 长期密钥和本机时间。',
-  invalid_totp: 'TOTP 密钥格式或参数不受支持。请使用 Base32 或标准 SHA1 / 六位 / 30 秒的 TOTP URI。',
-  malformed: '输入格式不正确，请核对后重试。',
-  interaction_required: '自动登录未完成，请根据任务记录核对停止步骤。',
-  identity_changed: '登录期间凭证身份已变化，请重新读取并核对目标。',
-  policy_changed: '登录期间凭证设置已变化，未覆盖修改。请核对 CPA 状态后重新登录。',
-  credential_enable_conflict: '授权文件已保存，但 CPA 尚未确认启用。请核对凭证状态，勿重复登录或导入。',
-  duplicate_identity: '该身份已有凭证，请选择已有凭证重新授权。',
-  identity_mismatch: '本次登录身份与目标凭证不一致，未更新凭证。',
-  identity_unverifiable: '授权未提供足够的身份信息，无法安全导入。',
-  workspace_mismatch: '授权工作区与目标凭证不一致。',
-  commit_in_progress: '凭证正在提交，请刷新任务核对结果。',
-  revision_conflict: '任务状态已更新，请刷新后重新核对。',
-  conflict: '状态已变化，请刷新任务并重新预览。',
-  queue_full: '登录队列已满，请稍后手动重试。',
-  login_budget: '此账号已达到手动登录频率限制，请稍后再试。',
-  already_running: '此账号已有登录任务，请查看现有任务。',
-  vault_locked: '本机登录资料不可用，请检查存储文件和访问权限。',
-  vault_unavailable: '登录资料暂不可用，请检查 CPA 存储。',
-  vault_not_initialized: '当前 CPA 不支持保存登录资料，请更新 CPA。',
-  vault_save_failed: '授权已提交，但登录资料保存失败。不要重复登录，请核对资料库。',
-  store_unavailable: '无法保存凭证，请检查 CPA 存储。',
-  callback_invalid: '回调地址不符合本次授权会话，请复制完整回调地址。',
-  state_mismatch: '回调与本次授权会话不一致。',
-  expired: '会话已过期，请创建新的登录任务。',
-  cancelled: '登录任务已取消。',
-  network_error: '认证网络请求失败，未自动重试。',
-  management_network_error: '无法连接 CPA 管理接口，请检查连接后刷新状态。',
-  management_offline: '浏览器已离线。恢复连接并刷新状态后再操作。',
-  authorization_failed: '官方授权未完成，请核对账号状态后手动重试。',
-  timeout: '登录等待超时，未自动重试。',
-  account_exists: '此账号已保存，请在账号列表中更新资料。',
-  duplicate_account: '导入内容含重复账号，或账号已经存在，请核对后再保存。',
-  account_limit: '已达到账号数量上限，请先整理不再使用的账号。',
-  account_busy: '此账号正在登录或提交，请等待任务结束后再修改。',
-  account_unbound: '此账号尚未绑定 CPA 凭证，请先点击 2FA 登录。',
-  account_not_linked: '此账号尚未绑定 CPA 凭证，请先点击 2FA 登录。',
-  cpa_credential_missing: '此账号绑定的 CPA 凭证已找不到。请核对 CPA 凭证列表。',
-  cpa_credential_unavailable: '无法读取 CPA 凭证，已停止上传。',
-  not_found: '该记录已不存在，请刷新列表后核对。',
-  automation_disabled: '自动授权已关闭，本次自动任务不再继续。',
-  security_failed: '安全操作未完成，请根据停止步骤核对原因。',
-  security_journal_invalid: '本地安全操作记录无法核实。请保留现有记录和备份，勿重复修改账号。',
-  security_unavailable: '当前插件不支持账号安全操作，请更新插件。',
-  security_storage_failed: '安全操作记录未能可靠保存，已停止后续步骤。',
-  security_outcome_unknown: '安全操作可能已生效，但结果尚未确认；不会自动重试。',
-  security_rejected: '官方接口拒绝了本次安全操作。',
-  security_state_unconfirmed: '无法确认账号当前的 2FA 状态，已停止修改。',
-  security_pending: '此账号有未确认的安全操作。请先查看任务和账号资料中的核对信息，勿重复重置或登录。',
-  security_uncertain: '安全操作可能已生效，但结果尚未确认。请查看任务与账号资料中的核对信息，勿重复操作。',
-  security_action_unsupported: '当前插件不支持此安全操作，请更新后重试。',
-  security_identity_mismatch: '安全会话身份与当前账号不一致，已停止操作。',
-  security_identity_unverified: '无法核实安全会话对应的账号，未继续修改。',
-  security_checkpoint_failed: '安全操作的本地记录未能可靠保存，已停止后续步骤。',
-  totp_save_failed: '新 2FA 尚未可靠保存。请查看账号资料中的待核对密钥与任务结果，勿重复重置。',
-  totp_factor_ambiguous: '无法确认要重置的 2FA 验证方式，未执行重置。',
-  logout_failed: '退出所有设备未完成，请查看任务记录。',
-
-};
-const planLabels = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', prolite: 'Pro Lite', business_premium: 'Business Premium', team: 'Team', enterprise: 'Enterprise', edu: 'Edu', unknown: '未知套餐' };
-const planType = value => Object.hasOwn(planLabels, value) ? value : 'unknown';
-const planLabel = value => planLabels[planType(value)];
-const idOf = job => String(job?.id || job?.job_id || '');
-const isSecurityJob = job => ['reset_totp', 'logout_all'].includes(job?.action);
-const operationLabel = job => job?.action === 'reset_totp' ? '重置 2FA' : job?.action === 'logout_all' ? '退出所有设备' : job?.intent === 'reauthorize' ? '重新授权' : job?.intent === 'import' ? '首次授权' : '登录授权';
-const securityResult = job => [job?.totp_reset ? '新 2FA 已保存' : '', job?.devices_logged_out ? '已退出所有设备' : ''].filter(Boolean).join(' · ');
-const jobLabel = job => job?.error_code === 'cpa_plan_excluded' && job.status === 'awaiting_commit' ? '套餐已排除'
-  : job?.status === 'awaiting_commit' && job.account_id ? '待上传'
-  : job?.status === 'committed' && job.credential_enabled ? '已保存并启用'
-  : job?.status === 'committing' && job.enable_credential ? '保存并启用中'
-  : job?.status === 'succeeded' && isSecurityJob(job) ? '安全操作已完成'
-  : job?.status === 'running' && isSecurityJob(job) ? '安全操作中'
-  : ['failed', 'interrupted'].includes(job?.status) && isSecurityJob(job) ? securityResult(job) ? '后续步骤未完成' : '安全操作未完成'
-  : labels[job?.status] || '待核对';
-const callbackReasons = {
-  callback_url_invalid: 'OAuth 回调地址与本次授权不一致或格式无效',
-  callback_parameters_invalid: 'OAuth 回调参数格式无效或关键参数重复',
-  callback_state_mismatch: 'OAuth 回调的 state 与本次授权不匹配',
-  callback_code_invalid: 'OAuth 回调缺少有效授权码',
-  callback_authorization_denied: '授权服务拒绝了本次 OAuth 授权',
-};
-const networkReasons = {
-  proxy_auth_rejected: '代理认证被拒绝（407）', proxy_loopback_unreachable: '容器无法连接回环代理',
-  proxy_tls_failed: '代理 TLS 连接失败', proxy_dns_failed: '代理地址无法解析', network_dns_failed: '认证服务域名无法解析',
-  proxy_connection_refused: '代理拒绝连接', network_connection_refused: '认证服务拒绝连接',
-  proxy_connection_timeout: '连接代理超时', network_timeout: '认证网络请求超时', network_tls_failed: '认证服务 TLS 连接失败',
-};
 // getRandomValues is also available on remotely hosted HTTP management panels.
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-const messageFor = code => reasons[code] || '登录操作未完成，请刷新任务核对状态。';
 const safeAuthorizationURL = value => {
   try {
     const url = new URL(value);
@@ -173,9 +33,9 @@ function saveWorkflowPreference(workflow, choices) {
 }
 
 // Authentication inputs remain in this workbench only until its request is sent.
-export function createLoginWorkbench({ request, connected, visible = () => !document.hidden && navigator.onLine !== false, onCommitted, onFreshness }) {
+export function createLoginWorkbench({ request, connected, listen, visible = () => !document.hidden && navigator.onLine !== false, onCommitted, onFreshness }) {
   const $ = id => document.getElementById(id);
-  const state = { open: false, epoch: 0, capabilities: null, targets: [], jobs: [], selected: '', job: null, candidate: null, vault: null, timer: null, busy: new Set(), detailSignature: '', storageRead: 0, detailRead: 0, jobsRead: 0, view: 'accounts', accounts: [], accountSettings: null, accountRead: 0, accountsAvailable: false, accountSignature: '', accountEditing: null, accountStarting: '', accountDetailFailed: false, settingsDirty: false, settingsDraftRevision: null, accountDetailRead: 0, accountDetailLoading: false, accountQuery: '', accountFilter: 'all', accountPage: 0, jobSignature: '', revealJob: false, accountsLoaded: false, jobsAvailable: false, bootstrapReady: false, readErrors: new Map(), nextReadAt: 0, readFailures: 0 };
+  const state = { open: false, epoch: 0, capabilities: null, jobs: [], selected: '', job: null, candidate: null, vault: null, timer: null, busy: new Set(), detailSignature: '', storageRead: 0, detailRead: 0, jobsRead: 0, view: 'accounts', accountIndex: new AccountList(), get accounts() { return this.accountIndex.rows; }, accountSettings: null, accountRead: 0, accountsAvailable: false, accountEditing: null, accountStarting: '', accountDetailFailed: false, settingsDirty: false, settingsDraftRevision: null, accountDetailRead: 0, accountDetailLoading: false, accountQuery: '', accountFilter: 'all', accountPage: 0, jobSignature: '', revealJob: false, accountsLoaded: false, jobsAvailable: false, bootstrapReady: false, readErrors: new Map(), nextReadAt: 0, readFailures: 0 };
   let displayReadDeferred = false;
   function canReadDisplay() {
     if (!state.open || !connected()) return false;
@@ -185,18 +45,49 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   }
   // Recheck at dispatch because another read in the same poll may have
   // finished after the host hid the iframe or the browser hid the tab.
-  const get = path => canReadDisplay() ? request(path) : Promise.reject(new DiscardedRequest());
-  let snapshotReads = new Map();
-  function snapshotRead(path) {
-    if (snapshotReads.has(path)) return snapshotReads.get(path);
-    const pending = get(path).finally(() => {
-      if (snapshotReads.get(path) === pending) snapshotReads.delete(path);
+  let displayGeneration = 0, displayRequests = 0;
+  async function get(path, options) {
+    if (!canReadDisplay()) throw new DiscardedRequest();
+    const generation = displayGeneration;
+    displayRequests++;
+    try {
+      const result = await request(path, 'GET', undefined, undefined, options);
+      if (generation !== displayGeneration || !canReadDisplay()) throw new DiscardedRequest();
+      return result;
+    } catch (error) {
+      if (generation !== displayGeneration) throw new DiscardedRequest();
+      throw error;
+    } finally { displayRequests--; }
+  }
+  let snapshotReads = new Map(), fullListInFlight;
+  let accountBasis = '';
+  function snapshotRead(path, basis = '') {
+    const key = path + (basis ? '\n' + basis : '');
+    if (snapshotReads.has(key)) return snapshotReads.get(key);
+    const generation = displayGeneration;
+    async function read() {
+      // Do not fan out expensive SDK walks when a legacy full-list poll
+      // straddles several visits. Drain it, then read again for the live view.
+      if (key !== '/accounts') return get(path, {accountBasis:basis});
+      if (fullListInFlight) {
+        await fullListInFlight.catch(() => {});
+        if (generation !== displayGeneration || snapshotReads.get(key) !== pending) throw new DiscardedRequest();
+      }
+      const result = fullListInFlight = get(path);
+      try { return await result; }
+      finally { if (fullListInFlight === result) fullListInFlight = null; }
+    }
+    const pending = read().finally(() => {
+      if (snapshotReads.get(key) === pending) snapshotReads.delete(key);
     });
-    snapshotReads.set(path, pending);
+    snapshotReads.set(key, pending);
     return pending;
   }
   function invalidateSnapshot() {
     state.nextReadAt = 0;
+    state.accountRead++;
+    state.jobsRead++;
+    accountBasis = '';
     snapshotReads.clear();
   }
   const write = async (path, body, method = 'POST', id = key()) => {
@@ -211,9 +102,9 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     finally { if (snapshotReads === session) invalidateSnapshot(); }
   };
   const current = epoch => state.open && state.epoch === epoch && connected();
-  const accountLoginAvailable = () => state.capabilities?.account_login_available ?? (state.capabilities?.methods?.password_totp?.available === true && state.capabilities?.available !== false);
-  const localStorageReady = vault => vault.available !== false && vault.initialized === true && vault.storage_mode === 'plaintext';
-  const storageMessage = vault => vault.available === false ? messageFor(vault.reason || 'vault_unavailable') : '当前 CPA 不支持保存账号资料，请更新后重试。';
+  const accountLoginAvailable = () => !state.readErrors.has('登录能力') && (state.capabilities?.account_login_available ?? (state.capabilities?.methods?.password_totp?.available === true && state.capabilities?.available !== false));
+  const localStorageReady = vault => !state.readErrors.has('账号存储') && vault.available !== false && vault.initialized === true && vault.storage_mode === 'plaintext';
+  const storageMessage = vault => state.readErrors.has('账号存储') ? '账号存储状态待核实，请刷新后再试。' : vault.available === false ? messageFor(vault.reason || 'vault_unavailable') : '当前 CPA 不支持保存账号资料，请更新后重试。';
   let loading = false;
   let jobSummaryStale = false;
   let refreshCycle = null;
@@ -497,6 +388,106 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     const button = [...$('account-list').querySelectorAll('[data-account-action]')].find(node => node.dataset.accountId === id && node.dataset.accountAction === action);
     (button && !button.disabled ? button : $('account-import-open')).focus({ preventScroll: true });
   }
+  const pickerField = $('account-login-target'), pickerDetails = $('account-login-options');
+  const pickerNote = $('account-login-note'), defaultPickerNote = pickerNote.textContent;
+  const optionRows = new WeakMap();
+  let picker, pickerRequest, pickerTimer, renderedOptions, renderedInvalid;
+  function resetPicker() {
+    clearTimeout(pickerTimer);
+    picker = pickerRequest = renderedOptions = null;
+    renderedInvalid = false;
+    pickerDetails.open = false;
+    if (pickerField.options.length > 1) pickerField.options.length = 1;
+    pickerField.selectedIndex = 0;
+    pickerField.removeAttribute('aria-invalid');
+    pickerField.removeAttribute('aria-busy');
+    pickerNote.textContent = defaultPickerNote;
+    pickerNote.classList.remove('error-note');
+  }
+  function pickerAccount() {
+    const account = state.accountEditing;
+    if (!picker || !account || account.auth_id || state.accountDetailLoading || state.accountDetailFailed ||
+        !state.open || !connected() || !$('account-editor-dialog').open || !state.accountsAvailable) return;
+    const latest = state.accountIndex.get(account.id);
+    if (sameAccountBinding(account,latest)) return latest;
+  }
+  function pickerAllowed(account, id) {
+    return !!account && pickerAccount() === account && pickerDetails.open && visible() &&
+      pickerField.value === id && picker.allowed(id);
+  }
+  function drawPicker() {
+    if (!picker || !pickerDetails.open || !visible()) return;
+    const invalid = picker.invalid, account = pickerAccount();
+    const note = !account ? '账号资料或绑定已变化或暂时无法核实，请刷新并重新打开资料。'
+      : invalid ? '原凭证已失效，请重新选择保存位置。'
+      : picker.phase === 'loading' ? '正在核实已有凭证…'
+      : picker.phase === 'empty' ? '没有可更新的凭证，可创建新的 CPA 凭证。'
+      : picker.phase === 'stale' ? '暂时无法核实已有凭证，保留上次列表。重新展开可重试。'
+      : picker.phase === 'error' ? '暂时无法核实已有凭证，可新建或重新展开重试。'
+      : defaultPickerNote;
+    if (pickerNote.textContent !== note) pickerNote.textContent = note;
+    pickerNote.classList.toggle('error-note', !account || invalid || ['stale','error'].includes(picker.phase));
+    pickerField.setAttribute('aria-busy', String(picker.phase === 'loading'));
+    if (invalid) pickerField.setAttribute('aria-invalid','true');
+    else pickerField.removeAttribute('aria-invalid');
+    if (renderedOptions === picker.options && renderedInvalid === invalid) return;
+    clearTimeout(pickerTimer);
+    // A native menu can stay open beyond several polls. Keep its original
+    // options until it closes, and gate submission on the new data immediately.
+    if (CSS.supports('selector(:open)') && pickerField.matches(':open')) {
+      pickerTimer = setTimeout(drawPicker, 120);
+      return;
+    }
+    renderedOptions = picker.options;
+    renderedInvalid = invalid;
+    const entries = document.createDocumentFragment();
+    for (const row of picker.options) {
+      const option = new Option(row.label,row.id);
+      optionRows.set(option,row);
+      entries.append(option);
+    }
+    if (invalid) {
+      const stale = new Option(picker.selected.label + '（已失效）', picker.selected.id);
+      stale.disabled = true;
+      entries.append(stale);
+    }
+    pickerField.options.length = 1;
+    pickerField.append(entries);
+    if (invalid) pickerField.selectedIndex = pickerField.options.length - 1;
+    else pickerField.value = picker.selected?.id || '';
+  }
+  function refreshPicker(force = false) {
+    if (!pickerDetails.open || !pickerAccount() || !canReadDisplay() || pickerRequest) return;
+    if (!force && ['ready','empty'].includes(picker.phase)) { drawPicker(); return; }
+    const active = picker, epoch = state.epoch;
+    active.begin();
+    const response = pickerRequest = request('/targets','GET',undefined,undefined,{fresh:true});
+    const valid = () => active === picker && current(epoch) && pickerRequest === response && visible();
+    updateAccountControls();
+    void response.then(data => {
+      if (!valid()) return;
+      if (pickerAccount()) active.accept(data?.items);
+      else active.fail();
+    }).catch(() => {
+      if (valid()) active.fail();
+    }).finally(() => {
+      if (response !== pickerRequest) return;
+      pickerRequest = null;
+      if (active === picker && current(epoch)) updateAccountControls();
+    });
+  }
+  pickerDetails.addEventListener('toggle', () => {
+    if (pickerDetails.open) refreshPicker();
+    else clearTimeout(pickerTimer);
+  });
+  pickerField.addEventListener('change', () => {
+    if (!picker) return;
+    const option = pickerField.selectedOptions[0];
+    if (!option || option.disabled || option.value && !optionRows.has(option)) return;
+    picker.choose(optionRows.get(option) || null);
+    updateAccountControls();
+  });
+
   function closeAccountEditor(restoreFocus = false) {
     const id = state.accountEditing?.id || editorOriginID;
     const active = !!id || $('account-editor-dialog').open;
@@ -512,8 +503,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-copy-feedback').textContent = '';
     $('account-label').value = '';
     $('account-editor-retry').hidden = true;
-    $('account-login-options').open = false;
-    $('account-login-target').value = '';
+    resetPicker();
     editorFeedback();
     $('account-security-recovery').hidden = true;
     $('account-security-recovery-secret-label').hidden = true;
@@ -544,7 +534,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     }
   }
   function securityAvailable(action) {
-    return state.capabilities?.security_actions?.[action] === true;
+    return !state.readErrors.has('登录能力') && state.capabilities?.security_actions?.[action] === true;
   }
   function securityProxyIssue(account) {
     return !!account?.proxy_error && account.proxy_source !== 'credential';
@@ -565,17 +555,16 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     menu.style.left = `${Math.max(12, Math.min(bounds.right - menu.offsetWidth, viewport - menu.offsetWidth - 12))}px`;
     menu.style.top = `${Math.max(12, bounds.bottom + menu.offsetHeight + 8 <= innerHeight ? bounds.bottom + 4 : bounds.top - menu.offsetHeight - 4)}px`;
   }
-  let positioningMenu = false;
+  let positioningMenu = 0;
   function scheduleMenuPosition() {
     if (!menuAccountID || positioningMenu) return;
-    positioningMenu = true;
-    requestAnimationFrame(() => {
-      positioningMenu = false;
+    positioningMenu = requestAnimationFrame(() => {
+      positioningMenu = 0;
       if (menuAccountID) positionAccountMenu([...$('account-list').querySelectorAll('[data-account-action="more"]')].find(node => node.dataset.accountId === menuAccountID));
     });
   }
   function showAccountMenu(account, button) {
-    if (!connected() || loading) return;
+    if (!connected() || !state.accountsLoaded) return;
     if (menuAccountID === account.id && $('account-actions-menu').matches(':popover-open')) { closeAccountMenu(true); return; }
     closeAccountMenu();
     menuAccountID = account.id;
@@ -587,16 +576,16 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     (menu.querySelector('button:not(:disabled)') || menu).focus({ preventScroll: true });
   }
   function updateSecurityControls() {
-    const menuAccount = state.accounts.find(account => account.id === menuAccountID);
+    const menuAccount = state.accountIndex.get(menuAccountID);
     const unavailable = accountBusy() || !menuAccount || accountLoginPending(menuAccount);
     $('account-logout-all').disabled = unavailable || !securityAvailable('logout_all') || !!menuAccount?.credentials_error || securityProxyIssue(menuAccount);
     $('account-actions-menu').querySelectorAll('[data-account-menu-action]').forEach(button => {
       const action = button.dataset.accountMenuAction;
       const readOnly = action === 'logs' || action === 'task';
-      button.disabled = !menuAccount || (readOnly ? !connected() || loading : accountBusy()) || action === 'task' && !menuAccount?.last_job_id;
+      button.disabled = !menuAccount || (readOnly ? !connected() || !state.accountsLoaded : accountBusy()) || action === 'task' && !menuAccount?.last_job_id;
     });
     $('account-logout-all').title = securityAvailable('logout_all') ? '' : '当前插件不支持退出所有设备';
-    const latest = state.accounts.find(account => account.id === securityAccount?.id);
+    const latest = state.accountIndex.get(securityAccount?.id);
     const busy = state.busy.has('account');
     const blocked = accountBusy() || !latest || accountLoginPending(latest) || latest.revision !== securityAccount?.revision || !securityAvailable(securityAction) || securitySubmissionUncertain;
     $('account-security-submit').disabled = blocked;
@@ -720,7 +709,9 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     return accountLoginPending(account);
   }
   function applyAccountJob(account, job) {
-    Object.assign(account, { last_job_id: idOf(job), last_job_status: job.status || 'queued', last_job_created_at: job.created_at, last_job_automatic: !!job.automatic, last_job_phase: job.phase, last_job_intent: job.intent, last_job_error_code: job.error_code, last_job_error_stage: job.error_stage, last_job_error_reason: job.error_reason, last_job_auto_commit: !!job.auto_commit, last_job_credential_enabled: !!job.credential_enabled, last_job_action: job.action, last_job_security_status: job.security_status, last_job_totp_reset: !!job.totp_reset, last_job_devices_logged_out: !!job.devices_logged_out });
+    const updated = { ...account, last_job_id: idOf(job), last_job_status: job.status || 'queued', last_job_created_at: job.created_at, last_job_automatic: !!job.automatic, last_job_phase: job.phase, last_job_intent: job.intent, last_job_error_code: job.error_code, last_job_error_stage: job.error_stage, last_job_error_reason: job.error_reason, last_job_auto_commit: !!job.auto_commit, last_job_credential_enabled: !!job.credential_enabled, last_job_action: job.action, last_job_security_status: job.security_status, last_job_totp_reset: !!job.totp_reset, last_job_devices_logged_out: !!job.devices_logged_out };
+    accountBasis = '';
+    state.accountIndex = new AccountList(state.accounts.map(row => row === account ? updated : row),state.accountIndex);
   }
   function accountBusy() { return !state.open || !connected() || navigator.onLine === false || !state.accountsAvailable || state.busy.has('account'); }
   function deleteUnavailable(account) {
@@ -729,7 +720,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   function updateDeleteControls() {
     const target = deleteTarget;
     if (!target) return;
-    const latest = state.accounts.find(item => item.id === target.id);
+    const latest = state.accountIndex.get(target.id);
     const changed = !latest || latest.revision !== target.revision;
     let problem = target.error;
     if (!problem && changed) problem = '账号资料已变化，请关闭后重新核对。';
@@ -763,7 +754,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-delete-error').textContent = '';
     if (!restoreFocus || !state.open || !connected() || state.view !== 'accounts') return;
     if (target.fromEditor && $('account-editor-dialog').open) {
-      if (state.accountsAvailable && !state.accounts.some(item => item.id === target.id)) {
+      if (state.accountsAvailable && !state.accountIndex.get(target.id)) {
         closeAccountEditor(); $('account-search').focus({ preventScroll: true }); return;
       }
       ($('account-delete-open').disabled ? $('account-editor-close') : $('account-delete-open')).focus({ preventScroll: true });
@@ -774,7 +765,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-history-open').disabled = unavailable;
     $('account-settings-open').disabled = unavailable;
     $('account-search').disabled = $('account-status-filter').disabled = unavailable || !state.accountsLoaded;
-    $('account-convert-open').disabled = accountBusy() || !state.capabilities?.credential_conversion;
+    $('account-convert-open').disabled = accountBusy() || state.readErrors.has('登录能力') || !state.capabilities?.credential_conversion;
     const busy = accountBusy();
     for (const id of ['account-inspect', 'account-import-open', 'account-settings-save', 'account-default-proxy', 'account-inspection-enabled', 'account-auto-enabled', 'account-interval', 'account-editor-save', 'account-login-start']) $(id).disabled = busy;
     $('account-upload-plans').disabled = busy;
@@ -795,7 +786,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     for (const id of ['account-import-close', 'account-import-cancel']) $(id).disabled = state.busy.has('account');
     $('account-import-form').setAttribute('aria-busy', String(state.busy.has('account')));
     updateImportCount();
-    const editing = state.accounts.find(account => account.id === state.accountEditing?.id) || state.accountEditing;
+    const editing = state.accountIndex.get(state.accountEditing?.id) || state.accountEditing;
     const editorBusy = busy || state.accountDetailLoading || state.accountDetailFailed || !storageReady || !!editing?.security_pending;
     $('account-editor').setAttribute('aria-busy', String(state.accountDetailLoading || state.busy.has('account')));
     $('account-editor').querySelectorAll('input').forEach(input => { input.disabled = editorBusy; });
@@ -803,8 +794,17 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-security-recovery-secret').disabled = busy || state.accountDetailLoading || state.accountDetailFailed;
     for (const id of ['account-editor-close', 'account-editor-cancel']) $(id).disabled = state.busy.has('account');
     $('account-editor-retry').disabled = busy || state.accountDetailLoading;
-    $('account-login-target').disabled = editorBusy;
-    $('account-login-start').disabled = editorBusy || !editing || manualLoginBlocked(editing) || !accountLoginAvailable() || !!editing.credentials_error || securityProxyIssue(editing);
+    if (picker) drawPicker();
+    pickerField.disabled = editorBusy || !pickerAccount();
+    const loginBlocked = editorBusy || !editing || manualLoginBlocked(editing) || !accountLoginAvailable() ||
+      !!editing.credentials_error || securityProxyIssue(editing);
+    $('account-login-start').disabled = loginBlocked || !pickerAllowed(editing, pickerField.value);
+    if (accountLoginTarget?.picker) {
+      const ready = !loginBlocked && picker === accountLoginTarget.picker && pickerAllowed(editing, accountLoginTarget.targetID);
+      $('account-login-submit').disabled = !ready;
+      const label = accountLoginTarget.label + (ready ? '' : ' · 保存位置待核实，请返回账号资料核对。');
+      if ($('account-login-identity').textContent !== label) $('account-login-identity').textContent = label;
+    }
     $('account-delete-open').disabled = editorBusy || !!editing && accountLoginPending(editing);
     updateDeleteControls();
     $('account-email').readOnly = true;
@@ -816,15 +816,22 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       const action = button.dataset.accountAction;
       const readOnly = ['logs', 'task', 'more'].includes(action);
       let unavailable = button.dataset.unavailable === 'true';
+      if (action === 'start') {
+        const row = state.accountIndex.get(button.dataset.accountId);
+        unavailable = !row || manualLoginBlocked(row) || !accountLoginAvailable() || !!row.credentials_error || securityProxyIssue(row);
+        if (button.dataset.unavailable !== String(unavailable)) button.dataset.unavailable = String(unavailable);
+      }
       if (action === 'reset_totp' || action === 'delete') {
-        const account = state.accounts.find(item => item.id === button.dataset.accountId);
+        const account = state.accountIndex.get(button.dataset.accountId);
         unavailable = action === 'delete' ? deleteUnavailable(account) : !account || accountLoginPending(account);
         if (action === 'reset_totp') {
           unavailable ||= !securityAvailable('reset_totp') || !!account?.credentials_error || securityProxyIssue(account);
-          button.title = securityAvailable('reset_totp') ? '重置 2FA，核对后执行' : '当前插件不支持重置 2FA';
+          const title = securityAvailable('reset_totp') ? '重置 2FA，核对后执行' : '当前插件不支持重置 2FA';
+          if (button.title !== title) button.title = title;
         }
       }
-      button.disabled = (readOnly ? !connected() || loading : busy) || unavailable;
+      const disabled = (readOnly ? !connected() || !state.accountsLoaded : busy) || unavailable;
+      if (button.disabled !== disabled) button.disabled = disabled;
     });
     const pages = Math.max(1, Math.ceil(filteredAccounts().length / 20));
     updateSecurityControls();
@@ -843,14 +850,16 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     }
   }
   function filteredAccounts() {
-    const query = state.accountQuery.trim().toLocaleLowerCase();
-    return state.accounts.filter(account => {
-      if (query && ![account.email, account.label, account.auth_id, planLabel(account.plan_type)].some(value => String(value || '').toLocaleLowerCase().includes(query))) return false;
-      if (state.accountFilter === 'active' && !activeStates.has(account.last_job_status)) return false;
-      if (state.accountFilter === 'linked' && !account.auth_id) return false;
-      if (state.accountFilter === 'attention' && !needsAttention(account)) return false;
-      return true;
-    });
+    return state.accountIndex.filter(state.accountFilter,state.accountQuery);
+  }
+  const paintedRows = new Map();
+  function sameAccountRow(account) {
+    const prior = paintedRows.get(account.id);
+    return prior?.account === account && prior.editing === (state.accountEditing?.id === account.id) &&
+      prior.logs === (accountLogs.account === account.id) && prior.starting === (state.accountStarting === account.id);
+  }
+  function setLabel(node, text) {
+    if (node.textContent !== text) node.textContent = text;
   }
   function renderAccounts() {
     $('login-workbench').toggleAttribute('data-accounts-loaded', state.accountsLoaded);
@@ -859,15 +868,14 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     const pages = Math.max(1, Math.ceil(filtered.length / 20));
     state.accountPage = Math.min(state.accountPage, pages - 1);
     const shown = filtered.slice(state.accountPage * 20, (state.accountPage + 1) * 20);
-    const signature = JSON.stringify([shown, state.jobs, state.bootstrapReady, accountLoginAvailable(), state.accountSettings?.login_proxy_url, state.accountEditing?.id, state.accountsAvailable, state.accountStarting, accountLogs.account]);
-    const totals = { all:count, attention:state.accounts.filter(needsAttention).length, linked:state.accounts.filter(account => account.auth_id).length, active:state.accounts.filter(account => activeStates.has(account.last_job_status)).length };
+    const totals = state.accountIndex.totals;
     const filterLabels = { all:'全部状态', attention:'待处理', linked:'已绑定', active:'进行中' };
-    for (const option of $('account-status-filter').options) option.textContent = `${filterLabels[option.value]} · ${state.accountsLoaded ? totals[option.value] : '—'}`;
-    $('account-status-filter').value = state.accountFilter;
+    for (const option of $('account-status-filter').options) setLabel(option, `${filterLabels[option.value]} · ${state.accountsLoaded ? totals[option.value] : '—'}`);
+    if ($('account-status-filter').value !== state.accountFilter) $('account-status-filter').value = state.accountFilter;
     let message = '';
     if (state.readErrors.has('账号列表')) message = (state.accountsLoaded ? '显示上次读取的账号，正在等待重新读取。' : '账号列表读取失败，正在等待重新读取。') + state.readErrors.get('账号列表');
     else if (state.readErrors.has('巡检设置')) message = '巡检设置暂未刷新，部分操作暂不可用。';
-    $('account-list-summary').textContent = message;
+    setLabel($('account-list-summary'), message);
     $('account-list-summary').hidden = !message;
     $('account-table-wrap').classList.toggle('hidden', !filtered.length);
     const guide = $('account-empty');
@@ -878,32 +886,42 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       if (title.textContent !== label) title.textContent = label;
     }
     $('account-no-results').hidden = !state.accountsLoaded || !count || filtered.length > 0;
-    $('account-filter-count').textContent = state.accountQuery || state.accountFilter !== 'all' ? `${filtered.length} 个匹配` : '';
-    $('account-page-label').textContent = filtered.length ? `${state.accountPage * 20 + 1}–${Math.min((state.accountPage + 1) * 20, filtered.length)} / ${filtered.length}` : '0 个账号';
+    setLabel($('account-filter-count'), state.accountQuery || state.accountFilter !== 'all' ? `${filtered.length} 个匹配` : '');
+    setLabel($('account-page-label'), filtered.length ? `${state.accountPage * 20 + 1}–${Math.min((state.accountPage + 1) * 20, filtered.length)} / ${filtered.length}` : '0 个账号');
     document.querySelector('.account-pagination').hidden = !count || pages <= 1 && !state.accountQuery && state.accountFilter === 'all';
     $('account-page-prev').hidden = pages <= 1;
     $('account-page-next').hidden = pages <= 1;
-    if (signature !== state.accountSignature) {
+    const table = $('account-list');
+    if (shown.length !== paintedRows.size || shown.some((row,i) => !sameAccountRow(row) || paintedRows.get(row.id).position !== i)) {
       const activeElement = document.activeElement;
       const logFocused = accountLogs.row?.contains(activeElement) ? activeElement : null;
       const logFocusedKey = logFocused?.closest('details')?.dataset.logKey;
       const logTop = accountLogs.row?.querySelector('#account-log-viewport')?.scrollTop || 0;
       const focused = activeElement?.dataset;
-      state.accountSignature = signature;
-      accountLogs.row?.remove();
-      $('account-list').innerHTML = shown.map(account => {
+      const changed = shown.filter(row => !sameAccountRow(row));
+      const incoming = new Set(shown.map(row => row.id));
+      for (const [id,prior] of paintedRows) {
+        if (incoming.has(id)) continue;
+        prior.node.remove();
+        paintedRows.delete(id);
+      }
+      if (!incoming.has(accountLogs.account)) accountLogs.row?.remove();
+      const staging = document.createElement('tbody');
+      staging.innerHTML = changed.map(account => {
         const id = escapeHTML(account.id);
-        const job = { ...state.jobs.find(item => idOf(item) === account.last_job_id && item.account_id === account.id), id: account.last_job_id, account_id: account.id, created_at: account.last_job_created_at, automatic: account.last_job_automatic, phase: account.last_job_phase, intent: account.last_job_intent, status: account.last_job_status, error_code: account.last_job_error_code, error_stage: account.last_job_error_stage, error_reason: account.last_job_error_reason, auto_commit: account.last_job_auto_commit, enable_credential: account.last_job_auto_commit, credential_enabled: account.last_job_credential_enabled, action: account.last_job_action, security_status: account.last_job_security_status, totp_reset: account.last_job_totp_reset, devices_logged_out: account.last_job_devices_logged_out };
+        // Account metadata already includes all fields used by the row's job label.
+        const job = { id: account.last_job_id, account_id: account.id, created_at: account.last_job_created_at, automatic: account.last_job_automatic, phase: account.last_job_phase, intent: account.last_job_intent, status: account.last_job_status, error_code: account.last_job_error_code, error_stage: account.last_job_error_stage, error_reason: account.last_job_error_reason, auto_commit: account.last_job_auto_commit, enable_credential: account.last_job_auto_commit, credential_enabled: account.last_job_credential_enabled, action: account.last_job_action, security_status: account.last_job_security_status, totp_reset: account.last_job_totp_reset, devices_logged_out: account.last_job_devices_logged_out };
         const failed = ['failed', 'interaction_required', 'conflict', 'interrupted', 'expired'].includes(account.last_job_status);
-        const healthDetail = account.security_pending ? '安全操作待核对' : account.health_reason && !['no_auth_failure_observed', 'unbound', 'login_required'].includes(account.health_reason) ? healthReason(account.health_reason) : '';
+        const bindingIssue = account.binding_read_error;
+        const healthDetail = account.security_pending ? '安全操作待核对' : bindingIssue ? (bindingIssue === 'identity_conflict' ? '凭证身份冲突' : '无法核实凭证绑定') : account.health_reason && !['no_auth_failure_observed', 'unbound', 'login_required'].includes(account.health_reason) ? healthReason(account.health_reason) : '';
         const last = account.last_job_status ? jobLabel(job) : '暂无记录';
         const unresolved = ['commit_unknown', 'saved_not_adopted', 'security_uncertain'].includes(account.last_job_status);
         const submitting = state.accountStarting === account.id;
         const auto = account.auto_relogin ? (account.attention_required ? '自动登录已暂停' : '允许自动登录') : '';
         const awaitingInspection = account.health_reason === 'awaiting_inspection' && ['unknown', 'not_checked'].includes(account.health_status);
         const unbound = !account.auth_id && ['not_linked', 'unbound', 'unknown', 'not_checked'].includes(account.health_status);
-        const healthText = unbound ? '尚未绑定' : awaitingInspection ? '待巡检' : healthLabel(account.health_status);
-        const healthTone = ['needs_reauth', 'requires_sign_in', 'auth_failed', 'missing', 'identity_changed'].includes(account.health_status) ? 'bad' : ['paused', 'quality_paused', 'disabled', 'manual_disabled', 'cooldown', 'native_cooldown'].includes(account.health_status) ? 'warn' : ['healthy', 'available', 'ok', 'no_auth_failure'].includes(account.health_status) ? 'good' : '';
+        const healthText = bindingIssue ? '状态待核实' : unbound ? '尚未绑定' : awaitingInspection ? '待巡检' : healthLabel(account.health_status);
+        const healthTone = bindingIssue ? 'warn' : ['needs_reauth', 'requires_sign_in', 'auth_failed', 'missing', 'identity_changed'].includes(account.health_status) ? 'bad' : ['paused', 'quality_paused', 'disabled', 'manual_disabled', 'cooldown', 'native_cooldown'].includes(account.health_status) ? 'warn' : ['healthy', 'available', 'ok', 'no_auth_failure'].includes(account.health_status) ? 'good' : '';
         const jobTone = (account.last_job_status === 'committed' && job.credential_enabled || account.last_job_status === 'succeeded') ? 'good' : account.last_job_status === 'interaction_required' ? 'warn' : failed ? 'bad' : unresolved || account.last_job_status === 'awaiting_commit' ? 'warn' : '';
         const loginBusy = submitting || activeStates.has(account.last_job_status);
         const loginProgress = isSecurityJob(job) ? last : ({ queued: '排队中', running: '登录中', waiting_browser: '待授权', exchanging: '授权中', validating: '核验中', committing: '保存中', cancelling: '取消中' })[account.last_job_status] || last;
@@ -943,6 +961,21 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
           </div></td>
         </tr>`;
       }).join('');
+      for (const account of changed) {
+        const node = staging.firstElementChild;
+        node.remove();
+        paintedRows.get(account.id)?.node.replaceWith(node);
+        paintedRows.set(account.id,{account,node,editing:state.accountEditing?.id === account.id,
+          logs:accountLogs.account === account.id,starting:state.accountStarting === account.id});
+      }
+      let cursor = table.firstElementChild;
+      shown.forEach((row,i) => {
+        const paint = paintedRows.get(row.id);
+        paint.position = i;
+        if (cursor && cursor === accountLogs.row) cursor = cursor.nextElementSibling;
+        if (cursor !== paint.node) table.insertBefore(paint.node,cursor);
+        cursor = paint.node.nextElementSibling;
+      });
       mountAccountLogs();
       if (accountLogs.row) accountLogs.row.querySelector('#account-log-viewport').scrollTop = logTop;
       if (logFocused?.isConnected) logFocused.focus({ preventScroll: true });
@@ -952,7 +985,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     updateAccountControls();
   }
   function accountLogJobs() {
-    const account = state.accounts.find(item => item.id === accountLogs.account);
+    const account = state.accountIndex.get(accountLogs.account);
     if (!account) return [];
     const indexed = new Map();
     for (const job of [...state.jobs, ...accountLogs.jobs]) {
@@ -964,7 +997,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   }
   function jobsForAccount() {
     const jobs = accountLogJobs();
-    const account = state.accounts.find(item => item.id === accountLogs.account);
+    const account = state.accountIndex.get(accountLogs.account);
     const selected = accountLogs.scope === 'history' ? accountLogs.selected || idOf(jobs[0]) : account?.last_job_id;
     return jobs.filter(job => idOf(job) === selected).slice(0, 1);
   }
@@ -1021,7 +1054,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
         }
       });
     }
-    anchor.after(accountLogs.row);
+    if (anchor.nextElementSibling !== accountLogs.row) anchor.after(accountLogs.row);
     renderAccountLogs();
   }
   function visibleLogEntries() {
@@ -1123,7 +1156,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       const history = await get(`/jobs?account_id=${encodeURIComponent(accountID)}&limit=200`);
       if (!valid()) return;
       if (!Array.isArray(history.items) || history.items.some(job => !idOf(job) || job.account_id !== accountID)) throw new Error('invalid_job_response');
-      const currentID = scope === 'history' ? accountLogs.selected : state.accounts.find(account => account.id === accountID)?.last_job_id;
+      const currentID = scope === 'history' ? accountLogs.selected : state.accountIndex.get(accountID)?.last_job_id;
       const retainedJob = accountLogJobs().find(job => idOf(job) === currentID);
       accountLogs.jobs = [...history.items, ...(retainedJob && !history.items.some(job => idOf(job) === currentID) ? [retainedJob] : [])];
       accountLogs.hasMore = !!history.has_more;
@@ -1138,7 +1171,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
           throw error;
         }
         if (!valid()) return;
-        if ((scope === 'history' ? accountLogs.selected : state.accounts.find(account => account.id === accountID)?.last_job_id) !== currentID) { cycle.pending = true; return; }
+        if ((scope === 'history' ? accountLogs.selected : state.accountIndex.get(accountID)?.last_job_id) !== currentID) { cycle.pending = true; return; }
         const job = detail.job || detail;
         if (idOf(job) !== currentID || job.account_id !== accountID || typeof job.status !== 'string') throw new Error('invalid_job_response');
         accountLogs.jobs = [...accountLogs.jobs.filter(item => idOf(item) !== currentID), job];
@@ -1209,12 +1242,11 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       $(id).textContent = message;
     }
   }
-  async function readAccountList() {
-    const data = await snapshotRead('/accounts');
-    if (!Array.isArray(data?.items) || !data.items.every(account => account && typeof account.id === 'string' && account.id && Number.isSafeInteger(account.revision))) {
-      throw new Error('管理接口返回了无效的账号列表。');
-    }
-    return data.items;
+  async function readAccountList(initialAccounts) {
+    const previous = state.accountIndex;
+    const basis = initialAccounts || !state.accountsAvailable ? '' : accountBasis;
+    const data = initialAccounts ? {items:initialAccounts} : await snapshotRead('/accounts',basis);
+    return readAccountPage(data,data?.[accountValidation] || '',basis,previous);
   }
   async function loadAccounts(initialAccounts) {
     const epoch = state.epoch;
@@ -1229,7 +1261,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
         return true;
       } catch (error) {
         if (isCurrent() && !isDiscarded(error)) {
-          if (label === '账号列表') state.accountsAvailable = false;
+          if (label === '账号列表') { state.accountsAvailable = false; accountBasis = ''; }
           setReadError(label, error);
         }
         return false;
@@ -1238,9 +1270,12 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       }
     }
     await Promise.all([
-      read(initialAccounts ?? readAccountList(), '账号列表', accounts => {
-        state.accounts = accounts;
+      read(readAccountList(initialAccounts), '账号列表', index => {
+        const recovering = !state.accountsAvailable;
+        state.accountIndex = index;
+        accountBasis = index.validator;
         state.accountsLoaded = state.accountsAvailable = true;
+        if (recovering && picker) refreshPicker();
       }),
       read(snapshotRead('/accounts/settings'), '巡检设置', data => {
         if (!Number.isSafeInteger(data?.revision) || typeof data.inspection_enabled !== 'boolean' || typeof data.auto_relogin_enabled !== 'boolean' || !Number.isFinite(data.interval_minutes)) throw new Error('invalid_settings');
@@ -1280,10 +1315,9 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-editor-retry').hidden = true;
     $('account-editor-identity').textContent = account.email || '';
     $('account-login-options').hidden = !!account.auth_id;
-    $('account-login-target').innerHTML = '<option value="">创建新的 CPA 凭证</option>' + state.targets.filter(target => target.can_update !== false).map(target => `<option value="${escapeHTML(target.auth_id)}">更新 ${escapeHTML(target.email ? `${target.email} · ${target.auth_id}` : target.auth_id)}</option>`).join('');
     $('account-editor-title').textContent = '账号资料';
     $('account-label').value = account.label || '';
-    $('account-proxy-url').value = account.proxy_url || '';
+    $('account-proxy-url').value = '';
     $('account-email').value = account.email || '';
     renderEffectiveProxy(account);
     $('account-auto-relogin').checked = !!account.auto_relogin;
@@ -1296,13 +1330,20 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $('account-editor-dialog').showModal();
     $('account-editor-close').focus({ preventScroll: true });
     try {
-      const detail = await get(`/accounts/detail?id=${encodeURIComponent(account.id)}`);
+      if (!canReadDisplay()) throw new DiscardedRequest();
+      const detail = await request(`/accounts/detail?id=${encodeURIComponent(account.id)}`,'GET',undefined,undefined,{fresh:true});
       if (!current(epoch) || sequence !== state.accountDetailRead || state.view !== 'accounts' || state.accountEditing?.id !== account.id) {
         if (detail.security_recovery) for (const name of Object.keys(detail.security_recovery)) detail.security_recovery[name] = '';
         if (detail.credentials) for (const name of Object.keys(detail.credentials)) detail.credentials[name] = '';
         return;
       }
-      state.accountEditing = { ...detail.account };
+      if (detail.account?.id !== account.id || !Number.isSafeInteger(detail.account.revision)) {
+        for (const fields of [detail.credentials,detail.security_recovery]) if (fields) for (const name of Object.keys(fields)) fields[name] = '';
+        throw TypeError('invalid_account');
+      }
+      state.accountEditing = accountMetadata(detail.account);
+      pickerDetails.hidden = !!detail.account.auth_id;
+      if (!detail.account.auth_id) picker = new AccountTargets();
       renderEffectiveProxy(detail.account);
       $('account-label').value = detail.account.label || '';
       $('account-proxy-url').value = detail.account.proxy_url || '';
@@ -1323,7 +1364,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
         $('account-editor-retry').hidden = false;
       }
     } finally {
-      if (current(epoch) && sequence === state.accountDetailRead) { state.accountDetailLoading = false; updateAccountControls(); }
+      if (current(epoch) && sequence === state.accountDetailRead) { state.accountDetailLoading = false; updateAccountControls(); refreshPicker(); }
     }
   }
   function renderEffectiveProxy(account) {
@@ -1341,8 +1382,12 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   }
   function openAccountLogin(account, targetID = '') {
     if (accountBusy() || manualLoginBlocked(account) || !accountLoginAvailable() || account.credentials_error || securityProxyIssue(account)) return;
-    accountLoginTarget = { id: account.id, targetID, revision: account.revision };
-    $('account-login-identity').textContent = account.email || account.masked_email || '';
+    const fromEditor = $('account-editor-dialog').open;
+    if (fromEditor && !pickerAllowed(account,targetID)) return;
+    const label = account.email || account.masked_email || '';
+    accountLoginTarget = { id: account.id, targetID, revision: account.revision, label, picker:fromEditor ? picker : null };
+    $('account-login-submit').disabled = false;
+    $('account-login-identity').textContent = label;
     $('account-login-upload').checked = readWorkflowPreference('login').upload;
     $('account-login-dialog').showModal();
   }
@@ -1350,13 +1395,14 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     if (accountBusy() || manualLoginBlocked(account) || !accountLoginAvailable() || account.credentials_error || securityProxyIssue(account)) return;
     const epoch = state.epoch;
     const fromEditor = $('account-editor-dialog').open;
+    if (fromEditor && !pickerAllowed(account,targetID)) return;
     state.accountStarting = account.id;
     renderAccounts();
     await accountAction(async requestEpoch => {
       const result = await submitAccountJob('/accounts/start', { id: account.id, revision: account.revision, upload_to_cpa: upload, ...(targetID ? { target_auth_id: targetID } : {}) }, requestEpoch);
       if (!current(requestEpoch)) return;
       const job = result.job || result;
-      const saved = state.accounts.find(item => item.id === account.id);
+      const saved = state.accountIndex.get(account.id);
       if (saved) applyAccountJob(saved, job);
       state.jobs = [job, ...state.jobs.filter(item => idOf(item) !== idOf(job))];
       if (state.view === 'accounts') selectJob(idOf(job));
@@ -1749,16 +1795,17 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     }
   }
   async function refreshBootstrap() {
-    const epoch = state.epoch;
+    const epoch = state.epoch, generation = displayGeneration;
+    const valid = () => current(epoch) && displayGeneration === generation && visible();
     async function resource(path, label, apply) {
       try {
         const data = await snapshotRead(path);
-        if (!current(epoch)) return false;
+        if (!valid()) return false;
         apply(data);
         setReadError(label, null);
         return true;
       } catch (error) {
-        if (current(epoch) && !isDiscarded(error)) setReadError(label, error);
+        if (valid() && !isDiscarded(error)) setReadError(label, error);
         return false;
       }
     }
@@ -1767,16 +1814,12 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
         if (typeof data?.available !== 'boolean' || !data.methods) throw Error('invalid_capabilities');
         state.capabilities = data;
       }),
-      resource('/targets', '绑定目录', data => {
-        if (!Array.isArray(data?.items)) throw Error('invalid_targets');
-        state.targets = data.items;
-      }),
       resource('/vault/status', '账号存储', data => {
         if (typeof data?.available !== 'boolean') throw Error('invalid_storage');
         state.vault = data;
       }),
     ]);
-    if (current(epoch)) state.bootstrapReady = result.every(Boolean);
+    if (valid()) state.bootstrapReady = result.every(Boolean);
   }
   async function refreshSnapshot(initialAccounts) {
     displayReadDeferred = false;
@@ -1784,9 +1827,11 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     const sequence = ++state.jobsRead;
     const detailReadAtStart = state.detailRead;
     const previous = new Map(state.jobs.map(job => [idOf(job), job.status]));
+    refreshPicker(true);
     state.readErrors.delete('网络连接'); state.readErrors.delete('登录状态');
-    const reads = [batches.reconcile(readBatch, showBatch, batchReadError, () => current(epoch) && canReadDisplay()),
-      accountCommands.reconcile(readAccountCommand, showAccountCommand, accountCommandError, () => current(epoch) && canReadDisplay()), loadAccounts(initialAccounts), (async () => {
+    const valid = () => current(epoch) && sequence === state.jobsRead && canReadDisplay();
+    const reads = [batches.reconcile(readBatch, showBatch, batchReadError, valid),
+      accountCommands.reconcile(readAccountCommand, showAccountCommand, accountCommandError, valid), loadAccounts(initialAccounts), (async () => {
       let selectedFirstJob = false;
       try {
         const result = await snapshotRead('/jobs?limit=200');
@@ -1838,12 +1883,14 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     cycle.promise = (async () => {
       try {
         do { cycle.pending = false; await refreshSnapshot(initialAccounts); initialAccounts = undefined; }
-        while (cycle.pending && current(cycle.epoch) && visible());
+        while (cycle.pending && refreshCycle === cycle && current(cycle.epoch) && visible());
       } catch (error) {
-        if (current(cycle.epoch)) setReadError('登录状态', error);
+        if (refreshCycle === cycle && current(cycle.epoch)) setReadError('登录状态', error);
       } finally {
-        if (refreshCycle === cycle) refreshCycle = null;
-        if (current(cycle.epoch)) { updateControls(); renderReadStatus(); schedule(); }
+        if (refreshCycle === cycle) {
+          refreshCycle = null;
+          if (current(cycle.epoch)) { loading = false; updateControls(); renderReadStatus(); schedule(); }
+        }
       }
     })();
     renderReadStatus();
@@ -1892,6 +1939,11 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     if (!state.open && !reset) return;
     if (state.view !== 'accounts' || state.busy.size || conversion.busy || refreshCycle?.epoch === state.epoch) state.nextReadAt = 0;
     state.open = false;
+    displayGeneration++;
+    refreshCycle = null;
+    accountBasis = '';
+    snapshotReads.clear();
+    cancelAnimationFrame(positioningMenu); positioningMenu = 0;
     loading = false;
     state.epoch++;
     clearTimeout(state.timer);
@@ -1908,15 +1960,16 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     if (reset || !missingLinkedJob) $('login-job-detail').innerHTML = '<p class="empty-line">选择任务，查看进度和结果。</p>';
     if (reset) {
       displayReadDeferred = false;
+      fullListInFlight = null;
       $('account-batch-note').textContent = ''; $('account-batch-note').hidden = true;
       $('account-command-note').textContent = ''; $('account-command-note').hidden = true;
       requestedCancellations.clear();
       snapshotReads.clear();
       snapshotReads = new Map();
-      state.capabilities = null; state.targets = []; state.jobs = []; state.selected = ''; state.vault = null;
+      state.capabilities = null; state.jobs = []; state.selected = ''; state.vault = null;
       linkedJob = missingLinkedJob = '';
       taskList.hasMore = false;
-      state.accounts = []; state.accountsLoaded = false; state.readErrors.clear(); state.nextReadAt = 0; state.readFailures = 0; state.bootstrapReady = false; state.jobsAvailable = false; state.accountSettings = null; state.accountsAvailable = false; state.accountSignature = ''; state.settingsDirty = false; state.settingsDraftRevision = null; taskList.query = ''; taskList.filter = 'all'; $('login-task-search').value = ''; state.accountQuery = ''; state.accountFilter = 'all'; state.accountPage = 0; $('account-search').value = '';
+      state.accountIndex = new AccountList(); state.accountsLoaded = false; state.readErrors.clear(); state.nextReadAt = 0; state.readFailures = 0; state.bootstrapReady = false; state.jobsAvailable = false; state.accountSettings = null; state.accountsAvailable = false; paintedRows.clear(); state.settingsDirty = false; state.settingsDraftRevision = null; taskList.query = ''; taskList.filter = 'all'; $('login-task-search').value = ''; state.accountQuery = ''; state.accountFilter = 'all'; state.accountPage = 0; $('account-search').value = '';
       $('account-list').replaceChildren(); $('account-settings-form').reset(); $('account-settings-note').textContent = ''; renderAccountSettings(); renderAccounts();
       renderJobs(); feedback(); renderReadStatus();
     }
@@ -1963,12 +2016,12 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       buttons[next].focus();
     }
   });
-  addEventListener('resize', scheduleMenuPosition);
-  document.addEventListener('scroll', event => {
+  listen(window, 'resize', scheduleMenuPosition);
+  listen(document, 'scroll', event => {
     if (!$('account-actions-menu').contains(event.target)) scheduleMenuPosition();
   }, { capture: true, passive: true });
   $('account-logout-all').addEventListener('click', () => {
-    const account = state.accounts.find(item => item.id === menuAccountID);
+    const account = state.accountIndex.get(menuAccountID);
     if (account && !$('account-logout-all').disabled) showAccountSecurity(account, 'logout_all');
   });
   for (const id of ['account-security-close', 'account-security-cancel']) $(id).addEventListener('click', () => {
@@ -2000,7 +2053,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       if (!current(epoch)) return;
       const job = result.job || result;
       state.jobs = [job, ...state.jobs.filter(item => idOf(item) !== idOf(job))];
-      const saved = state.accounts.find(item => item.id === account.id);
+      const saved = state.accountIndex.get(account.id);
       if (saved) applyAccountJob(saved, job);
       closeAccountSecurity(true);
       renderAccounts();
@@ -2031,7 +2084,37 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     $(id).addEventListener('close', () => { if (!$(id).open && state.view === view) closeAccountSurface(false, true); });
   }
   function syncVisibility() {
-    if (visible()) return resumeReads();
+    if (visible()) {
+      const read = resumeReads();
+      refreshPicker();
+      return read;
+    }
+    if (state.open && connected()) {
+      displayGeneration++;
+      if (state.accountDetailLoading) {
+        // Discard late private detail and require the original explicit retry.
+        state.accountDetailRead++;
+        state.accountDetailLoading = false;
+        state.accountDetailFailed = true;
+        $('account-editor-note').textContent = '';
+        editorFeedback('资料读取已中断。请点击重试重新读取。');
+        $('account-editor-retry').hidden = false;
+        updateAccountControls();
+      }
+      if (displayRequests || refreshCycle) {
+        displayReadDeferred = true;
+        invalidateSnapshot();
+        state.detailRead++;
+        state.storageRead++;
+        refreshCycle = null;
+        state.accountsAvailable = state.jobsAvailable = false;
+      }
+    }
+    clearTimeout(pickerTimer);
+    if (picker) {
+      pickerRequest = null;
+      picker.fail();
+    }
     clearTimeout(state.timer);
     if (state.open && connected() && navigator.onLine === false) setReadError('网络连接', new Error('offline'));
   }
@@ -2075,10 +2158,20 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     if (!$('account-editor-dialog').open) closeAccountEditor(true);
   });
   $('account-editor-retry').addEventListener('click', () => {
-    const account = state.accounts.find(item => item.id === state.accountEditing?.id) || state.accountEditing;
+    const account = state.accountIndex.get(state.accountEditing?.id) || state.accountEditing;
     if (account) showAccountEditor(account);
   });
-  $('account-search').addEventListener('input', event => { state.accountQuery = event.target.value; state.accountPage = 0; renderAccounts(); });
+  // Keep the candidate window and page stable while an IME is composing.
+  function bindSearch(field, apply) {
+    let composing = false;
+    field.addEventListener('compositionstart', () => { composing = true; });
+    field.addEventListener('compositionend', () => { composing = false; apply(field.value); });
+    field.addEventListener('input', event => { if (!composing && !event.isComposing) apply(field.value); });
+  }
+  bindSearch($('account-search'), query => {
+    if (state.accountQuery === query) return;
+    state.accountQuery = query; state.accountPage = 0; renderAccounts();
+  });
   $('account-status-filter').addEventListener('change', () => { state.accountFilter = $('account-status-filter').value; state.accountPage = 0; renderAccounts(); });
   $('account-clear-filter').addEventListener('click', () => { state.accountQuery = ''; state.accountFilter = 'all'; state.accountPage = 0; $('account-search').value = ''; renderAccounts(); $('account-search').focus(); });
   $('account-page-prev').addEventListener('click', () => { state.accountPage = Math.max(0, state.accountPage - 1); renderAccounts(); });
@@ -2206,7 +2299,8 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
       closeAccountDelete();
       if (target.fromEditor) closeAccountEditor();
       if (accountLogs.account === target.id) resetAccountLogs();
-      state.accounts = state.accounts.filter(item => item.id !== target.id);
+      accountBasis = '';
+      state.accountIndex = new AccountList(state.accounts.filter(item => item.id !== target.id),state.accountIndex);
       renderAccounts();
       await loadAccounts();
       if (current(epoch)) feedback('账号资料已删除。CPA 凭证和历史任务已保留。');
@@ -2239,20 +2333,20 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   $('account-list').addEventListener('click', event => {
     const button = event.target.closest('[data-account-action]');
     if (!button || button.disabled) return;
-    const account = state.accounts.find(item => item.id === button.dataset.accountId);
+    const account = state.accountIndex.get(button.dataset.accountId);
     if (account) dispatchAccountAction(account, button.dataset.accountAction, button);
   });
   $('account-actions-menu').addEventListener('click', event => {
     const button = event.target.closest('[data-account-menu-action]');
     if (!button || button.disabled) return;
-    const account = state.accounts.find(item => item.id === menuAccountID);
+    const account = state.accountIndex.get(menuAccountID);
     if (!account) return;
     const action = button.dataset.accountMenuAction;
     closeAccountMenu(action === 'logs' || action === 'inspect');
     dispatchAccountAction(account, action, button);
   });
   $('account-login-start').addEventListener('click', () => {
-    const account = state.accounts.find(item => item.id === state.accountEditing?.id) || state.accountEditing;
+    const account = state.accountIndex.get(state.accountEditing?.id) || state.accountEditing;
     if (account && $('account-editor-dialog').open && !state.accountDetailLoading && !state.accountDetailFailed) openAccountLogin(account, $('account-login-target').value);
   });
   for (const id of ['account-login-close', 'account-login-cancel']) $(id).addEventListener('click', () => closeAccountLogin(true));
@@ -2263,8 +2357,12 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
   $('account-login-form').addEventListener('submit', event => {
     event.preventDefault();
     const target = accountLoginTarget;
-    const account = state.accounts.find(item => item.id === target?.id);
+    const account = state.accountIndex.get(target?.id);
     if (!account || accountBusy()) return;
+    if (target.picker && (picker !== target.picker || !pickerAllowed(account,target.targetID) || $('account-login-submit').disabled)) {
+      updateAccountControls();
+      return;
+    }
     const upload = $('account-login-upload').checked;
     closeAccountLogin();
     if (account.revision !== target.revision || manualLoginBlocked(account)) {
@@ -2290,7 +2388,7 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     event.preventDefault();
     if (!state.busy.has('history-delete')) closeHistoryDelete(true);
   });
-  $('login-task-search').addEventListener('input', event => { taskList.query = event.target.value; renderJobs(); });
+  bindSearch($('login-task-search'), query => { if (taskList.query !== query) { taskList.query = query; renderJobs(); } });
   $('login-task-filter').addEventListener('change', () => { taskList.filter = $('login-task-filter').value; renderJobs(); });
   $('login-job-detail').addEventListener('input', event => {
     if (event.target.matches('[data-task-log-search]')) { taskLogs.query = event.target.value; renderTaskLogs(); }
@@ -2317,82 +2415,6 @@ export function createLoginWorkbench({ request, connected, visible = () => !docu
     else await loadSelected();
   }
   return { entryResource: '/login/accounts', open, openTask, close, syncVisibility, refresh: () => { state.bootstrapReady = false; return reload(); }, reset: () => close({ reset: true, focus: false }) };
-}
-
-function phaseLabel(phase) {
-  return ({ security_login: '登录账号安全会话', security_check: '核对账号与 2FA 状态', totp_disable: '移除旧 2FA', totp_enroll: '登记新 2FA', totp_activate: '激活新 2FA', totp_commit: '提交并核对新密钥', totp_saved: '新 2FA 已保存', logout_all: '退出所有设备', reauthorization: '重新授权 CPA', security_complete: '安全操作完成', queued: '等待执行', starting: '准备登录', runtime_start: '准备登录', browser_start: '准备登录', session: '连接登录服务', authorization: '正在进行登录授权', email: '填写账号邮箱', password: '验证账号密码', totp: '验证 2FA', mfa: '验证 2FA', oauth: '获取 Codex 授权', callback: '接收授权回调', browser_verification: '处理网站验证', consent: '确认授权', workspace: '核对账号工作区', authorizing: '获取官方授权', token_exchange: '兑换并核验授权', exchanging: '兑换授权', validating: '核验账号身份', review: '等待确认保存', saving: '保存凭证' })[phase] || '正在处理登录任务';
-}
-function diagnosticStage(stage) {
-  if (stage === 'saving') return '上传 CPA';
-  if (['security_login', 'security_check', 'totp_disable', 'totp_enroll', 'totp_activate', 'totp_commit', 'totp_saved', 'logout_all', 'reauthorization', 'security_complete'].includes(stage)) return phaseLabel(stage);
-  return ({ runtime_start: '准备登录', browser_start: '准备登录', session: '连接登录服务', authorization: '打开授权页', email: '填写邮箱', password: '验证密码', totp: '验证 2FA', oauth: '获取 Codex 授权', browser_verification: '处理网站验证', consent: '确认授权', workspace: '选择工作区', callback: '接收回调' })[stage] || '登录流程';
-}
-function jobDiagnostic(job) {
-  if (job.runtime_code === 'service_error' && !job.error_reason) {
-    const step = failedReauthorization(job) ? '重新授权' : diagnosticStage(job.error_stage);
-    return `${step}时，认证服务${job.http_status >= 500 && job.http_status <= 599 ? '返回 ' + httpStatusLabel(job.http_status) : '返回了服务端错误'}。`;
-  }
-  const reason = callbackReasons[job.error_reason] || networkReasons[job.error_reason] || ({ human_verification: '需要完成人机验证', browser_verification_timeout: '网站自动检查超时', browser_verification_required: '网站验证尚未完成', email_verification: '需要邮箱验证码', phone_verification: '需要手机验证', unsupported_request: '当前插件暂不支持此登录步骤', unsupported_navigation: '遇到暂不支持的页面跳转', submit_unavailable: '未找到继续按钮', totp_method_unconfirmed: '无法确认当前验证码方式', workspace_selection: '需要选择工作区', account_selection: '需要选择账号', unexpected_dialog: '出现额外对话框', unexpected_download: '出现非预期下载', unsupported_page: '未识别当前登录页面', upstream_rejected: '官方页面拒绝验证', proxy_connection_failed: '代理连接失败', session_unconfirmed: '未确认网页登录会话', authentication_not_advanced: '验证响应未确认流程前进', totp_factor_missing: '未找到可用的 2FA 验证方式', sentinel_unavailable: '官方登录安全组件未就绪' })[job.error_reason];
-  if (reason) return `${job.error_stage ? `${diagnosticStage(job.error_stage)}：` : ''}${reason}`;
-  if (job.status === 'interaction_required' || job.error_code === 'interaction_required') return '旧记录未保存停止步骤，请查看任务。';
-  if (job.error_code) return messageFor(job.error_code);
-  return '';
-}
-function diagnosticAdvice(job) {
-  if (['commit_unknown', 'saved_not_adopted'].includes(job.status)) return '凭证保存结果尚未确认。请核对 CPA 凭证与任务状态，勿重复登录或导入。';
-  if (job.status === 'security_uncertain') return '请查看账号资料保留的安全操作信息与新密钥。未确认的修改不会自动重试，旧 2FA 可能已失效。';
-  if (failedReauthorization(job)) {
-    const effects = [job.totp_reset && '新 2FA 已保存', job.devices_logged_out && '退出设备请求已获接受'].filter(Boolean);
-    return `${effects.join('，')}。请稍后单独发起登录授权${job.auto_commit ? '，授权成功后再上传 CPA' : ''}。`;
-  }
-  if (isSecurityJob(job) && job.totp_reset) return '新 2FA 已保存，旧密钥不会恢复。请仅处理失败的后续步骤，不要为了重新授权再次重置 2FA。';
-  if (isSecurityJob(job) && job.devices_logged_out) return '服务器已接受退出所有设备请求；会话失效可能有延迟。请仅处理失败的后续授权。';
-  if (job.error_code === 'cpa_plan_excluded') return '在“全局设置”中调整排除套餐后，可在会话有效期内确认上传；关闭排除不会自动补传，已有凭证不会被删除。';
-  if (job.error_reason === 'proxy_loopback_unreachable') return 'Docker 中的 127.0.0.1 / localhost 指容器本身。若使用 Mac 宿主机代理，可将地址设为 host.docker.internal，并核对代理允许容器连接。修改后再手动登录。';
-  if (job.error_reason === 'proxy_auth_rejected') return '核对代理用户名和密码。407 是代理认证响应，不能据此判定 OpenAI 密码或 2FA 错误。';
-  if (job.error_reason === 'proxy_dns_failed') return '代理服务器地址解析失败，请核对代理主机名及容器 DNS。';
-  if (job.error_reason === 'network_dns_failed') return '认证服务域名解析失败。若需要由代理解析域名，请使用 SOCKS5H；SOCKS5 使用本地 DNS。';
-  if (['proxy_tls_failed', 'network_tls_failed'].includes(job.error_reason)) return '核对代理协议、证书信任和网络连接。TLS 连接未建立，未据此判断账号资料错误。';
-  if (job.error_reason === 'proxy_connection_refused') return '代理端口拒绝连接，请核对代理是否运行、监听地址和端口；容器访问宿主机时需使用可达地址。';
-  if (job.error_reason === 'network_connection_refused') return '认证服务连接被拒绝，请核对网络出口与代理规则后再手动登录。';
-  if (['proxy_connection_timeout', 'network_timeout'].includes(job.error_reason)) return '认证网络等待超时，请检查代理连通性与网络出口。核对日志中的停止步骤后，再决定是否重新登录。';
-  if (job.error_reason === 'browser_verification_timeout') return '官方页面的自动检查未在等待时间内完成，尚未确认需要人工验证。请保留任务日志并检查代理连接，本次任务不会自动重试。';
-  if (job.error_reason === 'browser_verification_required') return '官方接口返回了网站验证页面，当前认证步骤未完成。此响应未确认密码或 2FA 错误，也未确认需要人工验证。';
-  if (job.error_reason === 'session_unconfirmed') return '尚未确认网页会话登录成功，未继续获取 Codex 授权。请核对官方账号要求和代理连接后再手动重试。';
-  if (job.error_reason === 'authentication_not_advanced') return '已收到验证响应，但没有确认下一步认证状态，未判定验证成功。请保留任务的停止步骤和错误原因以便排查。';
-  if (job.error_reason === 'totp_factor_missing') return '未找到此账号可用的 2FA 验证方式。请核对账号设置；本次未提交验证码。';
-  if (job.error_reason === 'sentinel_unavailable') return '官方登录安全组件未能正常加载或返回所需信息。请检查代理能否访问官方认证资源，再手动重试。';
-  if (job.error_reason === 'unsupported_request') return '当前插件暂不支持此登录步骤，请保留排障信息并更新插件。这不代表密码或 2FA 错误。';
-  if (job.error_reason === 'proxy_connection_failed') return '检查代理地址、端口和认证资料后，再手动登录。可在“全局设置”中设置默认代理。';
-  if (['human_verification', 'email_verification', 'phone_verification', 'workspace_selection', 'account_selection'].includes(job.error_reason)) return '此步骤需要人工处理，当前自动登录无法继续。请核对官方账号要求后再决定是否重新登录，本次任务不会自动重试。';
-  if (['unsupported_navigation', 'submit_unavailable', 'totp_method_unconfirmed', 'unsupported_page'].includes(job.error_reason)) return '当前登录页面与自动流程不匹配。请保留排障信息，更新插件后再试。';
-  if (job.status === 'interaction_required' && !job.error_reason) return '此记录缺少具体原因，无法判断是否需要额外验证。请先核对账号资料和代理。';
-  if (['invalid_proxy', 'proxy_auth_unsupported'].includes(job.error_code)) return '在账号资料或“全局设置”中修改代理后再手动登录。';
-  return '本次任务已停止。核对账号资料、网络及 CPA 状态后，再决定是否手动重试。';
-}
-function failedReauthorization(job) {
-  return isSecurityJob(job) && job.reauthorize && job.status === 'failed' && job.security_status === 'complete' &&
-    (job.totp_reset || job.devices_logged_out) && job.runtime_code === 'service_error';
-}
-function httpStatusLabel(status) {
-  const description = ({ 502: '网关错误', 503: '服务暂不可用', 504: '网关超时' })[status];
-  return description ? `HTTP ${status}（${description}）` : `HTTP ${status}`;
-}
-function securityProgress(job) {
-  const rows = [];
-  const unfinished = activeStates.has(job.status) ? '等待结果' : job.status === 'security_uncertain' ? '待核对' : '未确认完成';
-  if (job.action === 'reset_totp') rows.push(['重置并保存新 2FA', job.totp_reset ? '已完成' : unfinished, !!job.totp_reset]);
-  if (job.action === 'logout_all' || job.logout_all_devices) rows.push(['退出所有设备', job.devices_logged_out ? '已完成' : unfinished, !!job.devices_logged_out]);
-  const authorized = ['awaiting_commit', 'committing', 'committed', 'saved_not_adopted', 'commit_unknown'].includes(job.status);
-  const authFailed = failedReauthorization(job);
-  if (job.reauthorize) rows.push(['重登授权', authorized ? '已完成' : authFailed ? '失败' : unfinished, authorized]);
-  if (job.reauthorize && (job.auto_commit || authorized)) rows.push(['上传 CPA', job.credential_enabled ? '已完成' : job.status === 'awaiting_commit' ? '待上传' : authFailed ? '未开始' : unfinished, !!job.credential_enabled]);
-  const current = rows.findIndex(([, ,done]) => !done);
-  return `<ol class="login-security-progress" aria-label="安全操作进度">${rows.map(([label, status, done], index) => `<li data-complete="${done}" data-state="${done ? 'complete' : index !== current ? 'pending' : activeStates.has(job.status) ? 'active' : 'failed'}"><span class="login-security-step-label">${escapeHTML(label)}</span><strong class="${done ? 'is-complete' : ''}">${!authFailed && !done && index > current ? '未确认完成' : status}</strong></li>`).join('')}</ol>`;
-}
-
-function reasonLabel(reason) {
-  return ({ cpa_plan_excluded: '套餐命中上传排除设置，暂不上传 CPA', not_inference_verified: '此授权尚未经过模型测试', quality_paused: '质量暂停继续生效', operator_disabled: '人工禁用继续生效', manual_disabled: '人工禁用继续生效', native_cooldown: 'CPA 冷却继续生效', rules_stopped: '相关检测规则保持停止', credential_write_isolation: '保存期间相关检测等待，确认同一条目后按当前规则许可继续', new_credential_disabled: '新凭证默认人工禁用' })[reason] || '其他凭证限制继续生效';
 }
 
 export function validImportTOTP(value) {
@@ -2439,176 +2461,4 @@ export function parseAccountImport(text, existingEmails = []) {
     seen.add(email);
     return { email, password, totp_secret };
   });
-}
-
-function healthLabel(status) {
-  return ({ not_linked: '尚未绑定', unbound: '尚未绑定', not_checked: '尚未巡检', unknown: '状态未知', healthy: '未记录认证异常', available: '未记录认证异常', ok: '未记录认证异常', needs_reauth: '需要重新授权', requires_sign_in: '需要重新登录', auth_failed: '鉴权失效', missing: 'CPA 凭证缺失', identity_changed: '凭证身份已变化', disabled: '人工禁用', manual_disabled: '人工禁用', paused: '质量暂停', quality_paused: '质量暂停', cooldown: '冷却中', native_cooldown: '冷却中', unsupported: '不支持巡检', unavailable: '暂不可用', refresh_pending: '等待 CPA 刷新', blocked: '暂不可自动处理', pending: '待核对', no_auth_failure: '未记录认证异常' })[status] || '待核对';
-}
-// Only credential and reconciliation reasons belong in CPA status. Older records
-// may contain login errors; their diagnostics remain in recent operations/logs.
-function healthReason(reason) {
-  return ({ login_required: '2FA 登录成功后自动绑定', awaiting_inspection: '等待首次巡检', no_auth_failure_observed: '未记录认证异常', credential_deleted: '不会自动重建凭证', unbound: '2FA 登录成功后自动绑定', not_found: '不会自动重建凭证', missing: '不会自动重建凭证', requires_sign_in: 'CPA 标记需要重新登录', unauthorized: 'CPA 记录鉴权失败', invalid_grant: '授权已失效', token_expired: '等待 CPA 刷新', native_refresh_pending: '等待 CPA 刷新完成', native_unavailable: 'CPA 暂未标记为可用；不会据此自动重登', credential_login_pending: '等待上次授权提交完成', refresh_outcome_unknown: '刷新结果未确认；需人工重新授权', siwc_sign_in_required: 'SIWC 授权需人工重新登录', quality_identity_unavailable: '凭证身份尚未确认', login_source_conflict: '凭证来源存在冲突，需人工核对', login_source_unavailable: '凭证来源暂不可读取', login_target_unavailable: 'CPA 凭证状态暂不可读取', quality_paused: '跳过自动重新授权', manual_disabled: '跳过自动重新授权', operator_disabled: '跳过自动重新授权', native_cooldown: '等待冷却结束', cooldown: '等待冷却结束', identity_changed: '需人工核对绑定身份', unsupported_login_target: '当前来源不支持更新', auth_failure: 'CPA 记录鉴权失败', no_auth_failure: '未发现需要重登的记录', login_commit_pending: '等待上次提交完成', pending_commit: '等待上次提交完成', identity_conflict: '凭证身份冲突，需人工核对', security_uncertain: '安全操作待核对', security_pending: '安全操作待核对', plugin_unavailable: 'CPA 状态暂不可读取', storage_unavailable: '巡检数据暂不可读取', policy_changed: '凭证状态已变化，需重新巡检' })[reason] || '';
-}
-function automaticError(code) {
-  if (['runtime_timeout', 'runtime_failed', 'exchange_failed', 'rate_limited', 'network_error', 'timeout'].includes(code)) return '本次自动登录未完成。后续重试受间隔和次数限制，请查看账号状态。';
-  return messageFor(code);
-}
-
-function needsAttention(account) {
-  return !!account.attention_required || !!account.security_pending || ['needs_reauth', 'requires_sign_in', 'auth_failed', 'missing', 'identity_changed'].includes(account.health_status) || ['commit_unknown', 'saved_not_adopted', 'security_uncertain'].includes(account.last_job_status);
-}
-function compactDate(value) {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? '时间未知' : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(parsed);
-}
-
-function taskTone(job) {
-  if (['committed', 'succeeded'].includes(job.status)) return 'good';
-  if (['failed', 'conflict', 'commit_unknown', 'saved_not_adopted'].includes(job.status)) return 'bad';
-  if (job.error_code || ['security_uncertain', 'interaction_required', 'interrupted', 'expired'].includes(job.status)) return 'warn';
-  return activeStates.has(job.status) ? 'active' : '';
-}
-function filterTaskJobs(jobs, filter = 'all', query = '') {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return jobs.filter(job => {
-    if (filter === 'active' && !activeStates.has(job.status)) return false;
-    if (filter === 'issues' && !['bad', 'warn'].includes(taskTone(job))) return false;
-    const text = [idOf(job), job.email, operationLabel(job), jobLabel(job), job.phase, job.error_code, job.error_stage, job.error_reason, job.runtime_code, jobDiagnostic(job)].join(' ').toLowerCase();
-    return terms.every(term => text.includes(term));
-  });
-}
-const requestLabels = {
-  auth_providers: '读取登录方式', auth_csrf: '获取会话校验', auth_signin: '建立登录会话', auth_session: '核对登录会话', auth_callback: '完成会话回调', oauth_authorize: '请求 OAuth 授权', authorize_continue: '继续账号授权', password_verify: '提交密码验证', totp_challenge: '获取 2FA 验证方式', totp_verify: '提交 2FA 验证', session_select: '选择登录会话', workspace_select: '选择工作区', organization_select: '选择组织', consent_accept: '确认授权许可', mfa_info: '读取 2FA 状态', totp_disable: '移除旧 2FA', totp_enroll: '登记新 2FA', totp_activate: '激活新 2FA', logout_all: '退出所有设备', navigation: '加载认证页面',
-};
-function projectLogEntry(entry) {
-  const strings = ['time', 'level', 'status', 'phase', 'error_code', 'error_stage', 'error_reason', 'event', 'runtime_code', 'request_kind', 'method', 'security_status'];
-  const numbers = ['id', 'revision', 'http_status', 'duration_ms'];
-  const booleans = ['failed', 'totp_reset', 'devices_logged_out', 'credential_enabled'];
-  const result = {};
-  for (const key of strings) if (typeof entry[key] === 'string') result[key] = entry[key].slice(0, 256);
-  for (const key of numbers) if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) result[key] = entry[key];
-  for (const key of booleans) if (typeof entry[key] === 'boolean') result[key] = entry[key];
-  return result;
-}
-function renderLogEntries(entries, all, job, opened = new Set()) {
-  return entries.map(entry => {
-    const entryKey = `${idOf(job)}:${entry.id}`;
-    const summary = logEntrySummary(entry, job);
-    const index = all.findIndex(item => item.id === entry.id);
-    const interval = index > 0 ? logInterval(all[index - 1].time, entry.time) : '';
-    const code = entry.error_reason || entry.runtime_code || entry.error_code;
-    const level = logEntryIsIssue(entry) && entry.level === 'info' ? 'warn' : entry.level;
-    const facts = [['事件', `#${entry.id}`], ['记录时间', entry.time], ['类型', entry.event], ['任务版本', entry.revision], ['状态', entry.status], ['阶段', entry.error_stage || entry.phase], ['错误代码', entry.error_code], ['运行时错误', entry.runtime_code], ['原因代码', entry.error_reason], ['请求', entry.request_kind], ['方法', entry.method], ['HTTP 状态', entry.http_status], ['请求耗时', typeof entry.duration_ms === 'number' ? `${entry.duration_ms} ms` : undefined], ['安全操作状态', entry.security_status], ['2FA 已保存', typeof entry.totp_reset === 'boolean' ? String(entry.totp_reset) : undefined], ['退出请求已接受', typeof entry.devices_logged_out === 'boolean' ? String(entry.devices_logged_out) : undefined], ['凭证已启用', typeof entry.credential_enabled === 'boolean' ? String(entry.credential_enabled) : undefined]].filter(([,value]) => value !== undefined && value !== '');
-    const requestMeta = entry.event === 'request' ? `<span class="account-log-request-meta">${entry.method ? `<code>${escapeHTML(entry.method)}</code>` : ''}${entry.http_status ? `<code>HTTP ${entry.http_status}</code>` : ''}${typeof entry.duration_ms === 'number' ? `<span>${entry.duration_ms} ms</span>` : ''}</span>` : '';
-    return `<div class="account-log-entry ${level === 'error' ? 'is-error' : level === 'warn' ? 'is-warning' : ''}"><div class="account-log-clock"><time title="${escapeHTML(date(entry.time))}">${escapeHTML(logTime(entry.time))}</time><small title="与上一条已记录事件的间隔">${interval ? `+${escapeHTML(interval)}` : `#${entry.id}`}</small></div><span class="account-log-kind">${level === 'error' ? '错误' : level === 'warn' ? '提醒' : entry.event === 'request' ? '请求' : ['committed', 'succeeded'].includes(entry.status) ? '完成' : '进度'}</span><details data-log-key="${escapeHTML(entryKey)}"${opened.has(entryKey) ? ' open' : ''}><summary>${accountIcon('chevron')}<span class="account-log-message"><strong class="account-log-title">${escapeHTML(summary.title)}</strong>${summary.detail ? `<span class="account-log-detail">${escapeHTML(summary.detail)}</span>` : ''}${requestMeta}${code ? `<code class="account-log-inline-code">${escapeHTML(code)}</code>` : ''}</span></summary><div class="account-log-event-detail"><dl>${facts.map(([label,value]) => `<div><dt>${label}</dt><dd><code>${escapeHTML(String(value))}</code></dd></div>`).join('')}</dl><pre>${escapeHTML(JSON.stringify(projectLogEntry(entry), null, 2))}</pre></div></details></div>`;
-  }).join('');
-}
-function downloadLogReport(report) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `login-diagnostics-${report.jobs[0]?.id || 'task'}.json`; anchor.click(); URL.revokeObjectURL(url);
-}
-function accountIcon(name) {
-  if (name === 'upload') return '<svg class="login-control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m-4 4 4-4 4 4M3 13v4h14v-4"/></svg>';
-  const paths = { check: 'm4 10 4 4 8-8', alert: 'M10 6v5M10 14h.01M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16', logout: 'M9 3H4v14h5M11 6l4 4-4 4M7 10h10', edit: 'm12.5 3.5 4 4M4 12l9-9 4 4-9 9-5 1zM11 17h6', down: 'm5 7 5 5 5-5', reset: 'M4 7a6.5 6.5 0 1 1-.4 5M4 3v4h4', more: 'M3 10h.01M10 10h.01M17 10h.01', login: 'M11 3h5v14h-5M3 10h10M9 6l4 4-4 4', user: 'M13 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0M4 17v-2c0-5 12-5 12 0v2', delete: 'M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8 8v6M12 8v6', task: 'M6 3h8v3H6zM6 5H4v13h12V5h-2M7 10h6M7 14h6', logs: 'M4 3h12v14H4zM7 7h6M7 10h6M7 13h4', refresh: 'M16 7a6.5 6.5 0 1 0 .4 5M16 3v4h-4', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', download: 'M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4', search: 'M13 13l4 4M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0', chevron: 'm7 5 5 5-5 5' };
-  return `<svg class="login-control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${paths[name] || paths.logs}"/></svg>`;
-}
-function logTime(value) {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? '时间未知' : parsed.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 });
-}
-function logInterval(start, end) {
-  const milliseconds = Date.parse(end) - Date.parse(start);
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) return '';
-  if (milliseconds < 1000) return `${milliseconds} ms`;
-  if (milliseconds < 60000) return `${(milliseconds / 1000).toFixed(2)} s`;
-  return `${Math.floor(milliseconds / 60000)}m ${(milliseconds % 60000 / 1000).toFixed(1)}s`;
-}
-function logTiming(entries) {
-  return entries.length > 1 ? logInterval(entries[0].time, entries.at(-1).time) : '';
-}
-function logRetention(saved) {
-  if (!saved) return '';
-  return [saved.legacy ? '早期任务缺少完整步骤记录。' : '', saved.truncated ? `日志开头已超出保留范围，当前从事件 #${saved.entries?.[0]?.id || '未知'} 开始；最多保留 200 条。` : '', saved.entries?.some(entry => entry.event === 'request_log_limit') ? '请求明细已达到 128 条上限；后续仍记录阶段变化与最终结果。' : ''].filter(Boolean).join(' ');
-}
-function logEntrySummary(entry, job) {
-  const phase = entry.error_stage ? diagnosticStage(entry.error_stage) : entry.phase ? phaseLabel(entry.phase) : '';
-  const reason = entry.error_reason ? logReasonLabel(entry.error_reason) : entry.error_code ? messageFor(entry.error_code) : '';
-  if (entry.event === 'request_log_limit') return { title: '请求明细已达记录上限', detail: '后续继续记录阶段变化与最终结果' };
-  if (entry.event === 'request') return { title: requestLabels[entry.request_kind] || '认证请求', detail: [entry.http_status >= 400 ? httpStatusLabel(entry.http_status) : '', reason || (entry.failed ? '请求传输失败' : ''), phase].filter(Boolean).join(' · ') };
-  if (entry.error_code === 'runtime_failed' && entry.runtime_code === 'service_error' && !entry.error_reason) {
-    const status = entry.http_status || (job && entry.revision === job.revision && entry.error_stage === job.error_stage && entry.runtime_code === job.runtime_code ? job.http_status : 0);
-    return { title: status ? httpStatusLabel(status) : '认证服务返回了服务端错误', detail: phase };
-  }
-  // Event titles use only facts recorded at that moment, never the job's final security flags.
-  const title = reason || (['running', 'exchanging', 'validating'].includes(entry.status) && phase ? phase : entry.status === 'succeeded' && isSecurityJob(job) ? '安全操作完成' : labels[entry.status] || '状态已更新');
-  const detail = reason ? phase : phase && phase !== title ? phase : '';
-  return { title, detail };
-}
-function logEntryIsIssue(entry) { return ['warn', 'error'].includes(entry.level) || !!entry.error_code || !!entry.failed || entry.http_status >= 400; }
-function filterLogEntries(entries, job, filter = 'all', query = '') {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return entries.filter(entry => {
-    if (filter === 'errors' && !logEntryIsIssue(entry)) return false;
-    const summary = logEntrySummary(entry, job);
-    const text = [summary.title, summary.detail, entry.id, entry.time, entry.status, entry.phase, entry.error_code, entry.error_stage, entry.error_reason, entry.runtime_code, entry.request_kind, entry.method, entry.http_status, entry.duration_ms].join(' ').toLowerCase();
-    return terms.every(term => text.includes(term));
-  });
-}
-function buildLogReport(jobs, cache, context = {}) {
-  // Reports use an explicit field list; never serialize a Job or runtime response wholesale.
-  const fields = ['id', 'revision', 'method', 'intent', 'action', 'automatic', 'status', 'phase', 'error_code', 'error_stage', 'error_reason', 'runtime_code', 'http_status', 'created_at', 'updated_at', 'auto_commit', 'enable_credential', 'credential_enabled', 'security_status', 'totp_reset', 'devices_logged_out', 'reauthorize', 'logout_all_devices'];
-  return {
-    schema_version: 2, generated_at: new Date().toISOString(),
-    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    ui_version: context.ui_version, runtime_version: context.runtime_version,
-    scope: context.scope || 'current', history_limited: !!context.history_limited,
-    read_incomplete: !!context.read_incomplete || jobs.some(job => !cache.has(idOf(job)) || cache.get(idOf(job)).revision !== job.revision),
-    export_scope: 'Selected task; all loaded events, independent of display search and severity filters.',
-    jobs: jobs.map(job => {
-      const stored = cache.get(idOf(job));
-      const booleans = new Set(['automatic', 'auto_commit', 'enable_credential', 'credential_enabled', 'totp_reset', 'devices_logged_out', 'reauthorize', 'logout_all_devices']);
-      const facts = Object.fromEntries(fields.filter(field => ['revision', 'http_status'].includes(field) ? Number.isSafeInteger(job[field]) : booleans.has(field) ? typeof job[field] === 'boolean' : typeof job[field] === 'string').map(field => [field, job[field]]));
-      const events = (stored?.entries || []).map(projectLogEntry);
-      return { ...facts, id: idOf(job), operation: operationLabel(facts), result: jobLabel(facts),
-        diagnosis: jobDiagnostic(facts), advice: facts.error_code || ['security_uncertain','commit_unknown','saved_not_adopted'].includes(facts.status) ? diagnosticAdvice(facts) : '',
-        log_loaded: !!stored, legacy: !!stored?.legacy, truncated: !!stored?.truncated,
-        log_revision: stored?.revision ?? null, log_matches_job_revision: !!stored && stored.revision === job.revision,
-        request_details_limited: events.some(entry => entry.event === 'request_log_limit'),
-        retained_count: stored?.retained_count ?? events.length,
-        first_event_id: events[0]?.id ?? null, last_event_id: events.at(-1)?.id ?? null,
-        recorded_span: logTiming(events) || null, events };
-    }),
-  };
-}
-function logReportText(report) {
-  const lines = [`Credential Ops 操作排查 · UI ${report.ui_version || 'unknown'} · 运行时 ${report.runtime_version || 'unknown'}`, `导出时间：${report.generated_at} · 时区 ${report.time_zone}`, '范围：所选任务的全部已加载事件（不受搜索和异常筛选影响）'];
-  if (report.read_incomplete) lines.push('读取尚未完成，以下仅为已加载内容。');
-  for (const job of report.jobs) {
-    lines.push('', `${job.operation} · ${job.result}`, `任务：${job.id}`, `开始：${job.created_at || '未知'}`, `记录跨度：${job.recorded_span || '未提供'}`);
-    if (job.error_code) lines.push(`错误：${job.error_code} · 阶段：${job.error_stage || '未记录'} · 原因：${job.error_reason || (job.http_status ? httpStatusLabel(job.http_status) : '未记录')}`);
-    if (job.runtime_code) lines.push(`运行时错误：${job.runtime_code}`);
-    if (job.http_status) lines.push(`HTTP 状态：${job.http_status}`);
-    if (job.diagnosis) lines.push(`诊断：${job.diagnosis}`);
-    if (job.advice) lines.push(`建议：${job.advice}`);
-    if (!job.log_loaded || job.legacy || job.truncated) lines.push(`完整性：${!job.log_loaded ? '日志尚未读取' : [job.legacy ? '早期记录不完整' : '', job.truncated ? '开头已截断' : ''].filter(Boolean).join('；')}`);
-    if (job.request_details_limited) lines.push('请求明细已达到记录上限；后续仅记录阶段变化与最终结果。');
-    if (job.log_loaded && !job.log_matches_job_revision) lines.push('任务状态已更新，事件记录与当前任务版本尚未同步；请刷新后重新导出。');
-    lines.push('事件（原始 UTC 时间）：');
-    for (const entry of job.events) {
-      const summary = logEntrySummary(entry, job);
-      lines.push(`${entry.time} #${entry.id} [${entry.level}] ${summary.title}${summary.detail ? ' · ' + summary.detail : ''}`, JSON.stringify(entry));
-    }
-  }
-  return lines.join('\n');
-}
-function logReasonLabel(reason) {
-  return callbackReasons[reason] || networkReasons[reason] || ({
-    human_verification: '需要完成人机验证', browser_verification_timeout: '网站自动检查超时', browser_verification_required: '网站验证尚未完成', email_verification: '需要邮箱验证码', phone_verification: '需要手机验证',
-    unsupported_request: '当前登录服务暂不支持此授权步骤', unsupported_navigation: '暂不支持当前页面跳转', submit_unavailable: '未找到继续按钮',
-    totp_method_unconfirmed: '无法确认验证码方式', workspace_selection: '需要选择工作区', account_selection: '需要选择账号',
-    unexpected_dialog: '出现额外对话框', unexpected_download: '出现非预期下载', unsupported_page: '未识别当前登录页面',
-    upstream_rejected: '官方页面拒绝验证', proxy_connection_failed: '代理连接失败',
-    session_unconfirmed: '未确认网页登录会话', authentication_not_advanced: '验证响应未确认流程前进', response_invalid: '认证响应格式无效', response_too_large: '认证响应超过大小限制', response_read_failed: '认证响应读取失败',
-    totp_factor_missing: '未找到可用的 2FA 验证方式', sentinel_unavailable: '官方登录安全组件未就绪',
-  })[reason] || reason;
 }

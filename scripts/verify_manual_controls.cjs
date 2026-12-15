@@ -75,9 +75,9 @@ async function main() {
     const choose = async value => { if (await effort() !== value) await page.selectOption('#reasoning', value); };
     const ready = () => page.waitForSelector('#run-submit:enabled');
     const refresh = async () => { await page.click('#refresh'); await page.waitForSelector('#refresh:not([aria-busy=true])'); };
-    const submit = async expected => {
+    const submit = async (expected, button = '#run-submit') => {
       const before = posted.length;
-      await page.click('#run-submit'); await page.waitForFunction(() => document.querySelector('#manual-result-summary').textContent && !document.querySelector('#run-submit').disabled);
+      await page.click(button); await page.waitForFunction(() => document.querySelector('#manual-result-summary').textContent && !document.querySelector('#run-submit').disabled);
       assert.equal(posted.length, before + 1);
       if (expected) assert.equal(posted.at(-1).parameters.reasoning_effort, expected);
       else assert(!Object.hasOwn(posted.at(-1).parameters, 'reasoning_effort'));
@@ -139,6 +139,64 @@ async function main() {
     await select('unknown'); await ready(); await submit('high');
     assert.equal(runs[0].config.subject_auth_index, 'replacement-index');
     report.push({ kind: 'refresh-and-identity', staleEffortPreserved: true, errorFocus: 'reasoning', staleIndexPosts: 0, explicitReselectionSubmitted: true });
+
+    const astra = 'gpt-6.3-astra', older = 'gpt-6.2-astra';
+    const capability = { levels: ['high', 'max'], modes: ['ultra', 'persistent'], zero_allowed: true };
+    const account = { ...targets[0], models: [model, astra, older], reasoning: { [astra]: capability, [older]: capability } };
+    const route = { ...provider('astra'), models: [astra], reasoning: { [astra]: { Levels: ['max'], Modes: ['persistent'] } } };
+    targets[0] = account;
+    targets.push(route);
+    await refresh(); await choose(''); await select('account');
+    assert.deepEqual(await choices(), [''], 'Unknown OAuth capability must stay at the model default');
+    await page.selectOption('#models', astra);
+    assert.deepEqual(await choices(), ['', 'none', 'high', 'max', 'persistent']);
+    await choose('persistent');
+    assert.equal(await page.locator('#reasoning option:checked').innerText(), '持续工作');
+    assert.match(await page.locator('#reasoning-note').innerText(), /Persistent.*一次请求.*输出上限/);
+    if (out) await page.locator('#run-form').screenshot({ path: path.join(out, 'persistent-oauth.png'), animations: 'disabled' });
+    const original = await submit('persistent');
+    assert.deepEqual(original.models, [astra]);
+    assert.equal(original.auth_id, account.auth_id);
+    assert.equal(original.expected_auth_index, account.auth_index);
+    assert.equal(original.expected_object_type, 'oauth');
+    await page.selectOption('#models', older);
+    assert.deepEqual(await choices(), ['', 'none', 'high', 'max']);
+    assert.equal(await effort(), '', 'Switching models must not carry Persistent to other models');
+    const rerun = await submit('persistent', '#run-rerun');
+    assert.equal(rerun.auth_id, original.auth_id);
+    assert.deepEqual(rerun.models, original.models);
+    assert.notEqual(rerun.idempotency_key, original.idempotency_key);
+    await page.selectOption('#models', astra); await choose('persistent');
+    const beforeRemoval = posted.length;
+    for (const metadata of [{ levels: ['high'] }, { levels: ['high', 'persistent'] }, { levels: ['high'], modes: 'persistent' }]) {
+      targets[0] = { ...account, reasoning: { [astra]: metadata } };
+      await refresh();
+      assert.deepEqual(await choices(), ['', 'high']);
+      assert.equal(await effort(), 'persistent');
+      assert.equal(await page.locator('#reasoning option:checked').innerText(), '持续工作（已不可用）');
+      assert(await page.locator('#run-submit').isDisabled());
+      assert(await page.locator('#run-rerun').isDisabled());
+    }
+    assert.equal(posted.length, beforeRemoval);
+    targets[0] = account;
+    await refresh(); await ready();
+    assert.equal(await effort(), 'persistent');
+    await choose('none'); await submit('none');
+    await select('astra'); await choose('persistent');
+    assert.deepEqual(await choices(), ['', 'max', 'persistent']);
+    const providerRequest = await submit('persistent');
+    assert.equal(providerRequest.auth_id, route.auth_id);
+    assert.equal(providerRequest.expected_object_type, 'provider');
+    assert.equal(providerRequest.expected_auth_index, route.auth_index);
+    assert.deepEqual(providerRequest.models, [astra]);
+    const beforePreflight = posted.length;
+    targets[targets.indexOf(route)] = { ...route, reasoning: { [astra]: { levels: ['max'] } } };
+    await page.click('#run-submit');
+    await page.waitForSelector('#reasoning[data-unavailable=true]');
+    await page.waitForSelector('#run-submit[aria-busy=false]');
+    assert.equal(posted.length, beforePreflight, 'A fresh directory must still advertise the requested mode');
+    assert(await page.locator('#run-rerun').isDisabled());
+    report.push({ kind: 'astra-persistent', oauth: true, provider: true, modeRemovalBlocked: true });
     assert.deepEqual(errors, []);
     if (out) await fs.writeFile(path.join(out, 'manual-controls.json'), JSON.stringify({ synthetic: true, report, posted: posted.map(({ auth_id, parameters }) => ({ auth_id, parameters })), errors }, null, 2) + '\n');
     console.log(JSON.stringify({ scenarios: report.length, posts: posted.length, errors }));

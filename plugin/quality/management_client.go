@@ -87,7 +87,12 @@ func (m *ManagementClient) addModelReasoning(ctx context.Context, targets []Targ
 		target := &targets[i]
 		reasoning, _ := target.Reasoning.(map[string]*thinkingOptions)
 		modelIDs := make(map[string]string)
-		for _, id := range target.Models {
+		models := target.Models
+		if len(models) == 0 && target.manualDefaultModels != nil {
+			// Disabled default routes have no business registration.
+			models = target.ManualProbeModels
+		}
+		for _, id := range models {
 			if _, configured := reasoning[id]; configured {
 				continue
 			}
@@ -123,17 +128,30 @@ func (m *ManagementClient) addModelReasoning(ctx context.Context, targets []Targ
 			}
 			catalog = make(map[string]*thinkingOptions)
 			for _, model := range reply.Models {
-				catalog[model.ID] = normalizedThinkingOptions(model.Thinking)
+				catalog[model.ID] = normalizedThinkingOptions(model.Thinking, model.ID)
 			}
 			byChannel[channel] = catalog
 		}
 		if reasoning == nil {
 			reasoning = make(map[string]*thinkingOptions)
 		}
-		for id, catalogID := range modelIDs {
-			if support, known := catalog[catalogID]; known {
-				reasoning[id] = support
+		for id, wire := range modelIDs {
+			// CPA resolves ordinary levels from the suffix-free upstream name.
+			// A preset suffix cannot be combined with a Responses mode.
+			catalogID := wire
+			if open := strings.LastIndexByte(wire, '('); target.reasoningModelIDs != nil && open >= 0 && strings.HasSuffix(wire, ")") {
+				catalogID = strings.TrimSpace(wire[:open])
 			}
+			support, known := catalog[catalogID]
+			if !known {
+				continue
+			}
+			if support != nil && len(support.Modes) > 0 && wire != catalogID {
+				levelsOnly := *support
+				levelsOnly.Modes = nil
+				support = &levelsOnly
+			}
+			reasoning[id] = support
 		}
 		target.Reasoning = reasoning
 	}
@@ -551,6 +569,9 @@ func (h *NativeHost) DeleteCredential(ctx context.Context, expected CredentialSn
 func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample) {
 	if e.Source == "manual_test" && e.ManagedProbe != nil {
 		return h.executeManualFileProbe(ctx, e)
+	}
+	if e.Parameters.ReasoningEffort == persistentEffort || e.Parameters.ReasoningEffort == "disabled" {
+		return Sample{Model: e.Model, ExecutionStatus: "skipped", QualityVerdict: "unknown", Error: "自动探测不支持持续工作模式。"}
 	}
 	start := time.Now()
 	s = Sample{Model: e.Model, ExecutionStatus: "failed", QualityVerdict: "unknown", Evidence: Evidence{Path: "cpa_management_probe", Reason: "management_probe_not_business_payload"}}

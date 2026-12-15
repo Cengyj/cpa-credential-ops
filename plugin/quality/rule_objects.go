@@ -44,7 +44,7 @@ func ruleTypes(r *Rule) []string {
 }
 
 func selectRuleObjects(in *Rule, old *Rule) error {
-	if in.ExpectedObjectType != "" || in.ExpectedAuthIndex != "" {
+	if in.ExpectedObjectType != "" || in.ExpectedAuthIndex != "" || in.ExpectedIdentityVersion != "" {
 		return fmt.Errorf("invalid_request: manual test bindings cannot be used in a rule")
 	}
 	if in.ObjectTypes == nil {

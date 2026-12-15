@@ -2,6 +2,43 @@
 
 以下接口使用已鉴权前缀 `/v0/management/plugins/credential-ops`。
 
+## 0.35.4 本地源码的展示目录与手动受理
+
+`GET /targets?limit=100&offset=0&view=catalog-v1` 可选。范围和普通目录一致，按公开 `auth_id` 升序返回当前可见投影。普通分页的 `limit` 上限仍为 100。该查询只用于读取，不能建立后台授权。每次还提供 `snapshot`、`provider_directory_verified`、`capabilities` 和可选的供应商诊断。新服务提供 `manual_binding_version=1`，表示手动请求可携带身份版本。
+
+|响应|消费约束|
+|---|---|
+|普通 `items`|旧服务、小目录或超过字典限制的目录使用原分页。按当前已接收数量推进 `offset`，续页沿用首次 `snapshot`。总数、快照、绑定协议与能力上下文必须一致。空页、偏移异常、空标识、重复标识和超出总数均报错。目录快照过期只从零重开一次。旧端无错误码的目录 409 沿用该规则，其他明确冲突不重开。|
+|`view=catalog-v1` 且含 `catalog`|仅支持 101 至 8192 项、最多 512 个唯一配置且字典编码不超过 768 KiB。超过保守预算也可提前返回普通分页。`catalog.entries` 必须等长于 `total`。每项的 `id/i/v/e` 分别恢复 `auth_id/auth_index/identity_version/email`，`p` 为 `catalog.profiles` 的零基下标。配置保留该行其余全部公开字段。不同能力、处置和暂停证据不能合并。|
+|`view=catalog-v1` 且含 `same_as`|预检使用同样的第一页参数并附 `fresh=1&basis=<旧快照>&ordinal=<选中行零基序号>`。服务重新扫描，要求连接修订、状态、目录策略代次、数据修订和供应商核实结果一致，新旧完整字典编码逐字节相等才返回 `same_as`、`ordinal`、完整的当次 `target` 及新快照。浏览器还核对旧快照、行数、序号、完整性及身份。旧依据不在窗口内、字典变化或无法复用时返回新字典或普通分页。|
+
+浏览器只发布校验完整的结果。未读完的列表不能判定对象缺失，未核实的供应商目录不能授予执行资格。新规则视图和兼容分页均只发布完整列表。客户端换页或切换身份后丢弃旧读序列。前端索引、浏览器缓存和快照标识仅用于显示及减少传输。后端受理和每份执行前独立取证。详见[页面与查询数据流](READ_PATHS_CN.md)。
+
+`POST /runs` 除了原有的 `expected_object_type` 与 `expected_auth_index`，还可提交 `expected_identity_version`，与当前对象逐字匹配，最长 512 字节。不把该字段写入规则配置。旧客户端仍可按原协议提交。新页面对未声明支持的服务省略该字段，并区分两种请求形态的操作摘要，避免同键变更参数。
+
+查询 `GET /runs/detail?idempotency_key=…` 时只接受匹配原键且来源为 `manual_test` 的有效任务。收到 ID 后还须匹配该 ID。普通 404、冲突、网络中断、超时、无效响应以及 5xx 继续只读核对。只有尚无受理 ID 且业务响应为 `404 command_not_accepted` 或 `404 not_found` 并严格带有 `not_found: submission receipt` 时才允许用户用原参数、原键再次明确提交，提交前再次查收据并重新预检。业务 `410 gone` 表示原记录已清理，禁止重放。`400 invalid_request` 等确定未受理的业务拒绝与已受理后执行失败分别处理。
+
+## 规则的一致性读取
+
+公共路由和普通分页的最大页长 100 均保持原状。仅管理 GET 可协商 `rules-v1`。每次请求，包括续段和带依据的重读，均需独立通过宿主鉴权。管理响应不可经公共资源地址读取。
+
+|步骤|请求与结果|
+|---|---|
+|首次读取|`GET /rules?limit=100&offset=0&view=rules-v1`。服务从一次加锁的引擎状态捕获完整成员与处置关系。正文是按公开规则 ID 升序排列的 `items` 和 `orphaned_handling`。规则内的 `handling` 和孤立处置分别按 `auth_id` 升序排列。每条有归属的处置携带 `owner_rule_id`。孤立项允许保留已不存在的归属。|
+|响应封装|外层 `view`、`snapshot`、`digest`、`total`、`orphaned_count`、`size`、`offset` 标识协议、捕获、内容、两类数量、完整文档字节数和起始位置。`part` 是内层 JSON 的一段字符串。只对解开外层字符串后、尚未解析或重排字段的完整 UTF-8 正文做 SHA-256 校验。普通分页的 offset 按行，此处按内层字节。|
+|续段|当已收字节数小于 `size`，以 `GET /rules?limit=100&offset=<已收字节>&view=rules-v1&snapshot=<首次标识>` 继续。每段最多 768 KiB，在完整字符边界截断。外层 JSON 转义、宿主封装、HTTP 头和压缩流长度另计。总数、摘要与快照必须一致，且只能从既定边界续读。|
+|同内容重读|首页可加 `basis=<上次完整快照>`。服务重新捕获公开内容并计算摘要，同时比较权限、连接、调度开关及相关代次。仍相同才以 `same_as` 替换 `part`，另发新的 `snapshot`。不命中或进程重启均返回完整新投影。禁止把校验命中当作写入许可。|
+|上限与失效|每个引擎最多同时 2 次捕获、6 个视图读取。当前缓存最多 8 个快照、64 MiB 内层字节，单段仅留元数据，续段窗口 2 分钟。单份正文上限 64 MiB，规则和处置各限 65,536 条。超限、引擎故障或繁忙均明确失败。连接状态、授权或对象目录策略变化使原续段失效。遇 `409 snapshot_expired` 丢弃全部暂存段，仅从零重开一次。|
+|向后兼容|旧请求仍使用 `GET /rules?limit=100&offset=<行号>`。旧服务按原契约返回普通页时顺序串读。仅在首次协商明确返回 `422 unsupported_view` 或 `422 unsupported` 时改用旧首页。新协议损坏、无法核对或再次过期时，保留上次完整展示并限制操作。无快照时，即使总数、顺序、唯一性及孤立处置校验均通过，也无法察觉所有同 ID 内容变化。|
+
+视图反映一次引擎捕获时刻。设置、实时统计、活动记录、登录和目标目录有各自的读取时点，不能据此推断跨接口事务一致。新动作仍向原领域提交，处置确认前独立读取完整新投影，并由后端复查。
+
+## 账号列表的条件响应
+
+`GET /login/accounts` 的查询参数规则不变。只有完整构建提供账号管理。客户端首次在该路径上发送 `X-Credential-Ops-Accounts: accounts-v1`。服务返回原 `items` 并在同名响应头附 `accounts-v1=<64 位小写十六进制校验值>`。下次可原样带回该头。旧浏览器、省略该头或不识别协议的旧服务仍走全量。重复头或格式错误的已知版本校验值会被拒绝。
+
+服务端每次仍读取本地账号和原有宿主证据。完整、有序的公开响应经 SHA-256 后由领域日志的独立用途 HMAC 核实。完全匹配才返回 HTTP 200 和 `{"same_as":"<校验值>","total":<行数>}`。返回的校验头、既有依据、行数和当前会话均须匹配。短响应缺头、矛盾或损坏会使展示失效，下一次读取要求全量。该值不进 URL、不持久化到浏览器、不读写任务。账号详情、登录目标和其他路由不接受它来代替读取。
+
 ## 0.34.1 规则删除与命令恢复
 
 `DELETE /rules` 携带 `id`、`revision`、`idempotency_key`，持久受理后返回 202 和 `kind=delete` 的命令回执。先撤销规则运行资格，再由后台取消并等待实际操作收尾，最后清理规则所属历史、普通处置、关联边及查询索引。删除不修改 CPA 中的凭证和供应商状态。
@@ -81,7 +118,7 @@
 
 分页为 offset（默认0）、limit（默认50，最大100），返回 `{items,total,offset,limit}`。GET /runs 支持 source=manual_test或scheduled_probe，其他值返回400；相同时间以ID稳定排序，先分页后复制输出。创建运行返回202与 `{run_id}`，再鉴权轮询；不是 SSE。JSON body 最大128KiB，拒绝重复字段和未知字段。
 
-`GET /targets` 的首页另返回 `snapshot`。续页携带原值可读取当时的有序目录，原快照过期或被淘汰后返回 `409 snapshot_expired`。多个首页读取共享一次扫描。若扫描期间插件确认了凭证重新授权或处置归属变化，服务会让这些读取共享一次新扫描。两次扫描都遇到变化时，首页返回 `503 unavailable`、`source=plugin`、`retryable=true`。此前签发的续页仍按原有效期读取。正式准入和外部写入各自读取当前证据。[目录实现](../plugin/quality/directory_pages.go) · [并发分页回归](../plugin/quality/directory_pages_test.go)
+`GET /targets` 的首页另返回 `snapshot`。续页携带原值可读取当时的有序目录，原快照过期或被淘汰后返回 `409 snapshot_expired`。多个首页读取共享一次扫描。若扫描期间插件确认了凭证重新授权或处置归属变化，服务会让这些读取共享一次新扫描。两次扫描都遇到变化时，首页返回 `503 unavailable`、`source=plugin`、`retryable=true`。在同一后台管理连接状态和修订号内，此前签发的续页仍按原有效期读取。后台管理授权建立、替换、清除或状态切换后，过往的续页返回 `409 snapshot_expired`，过往的 `basis` 不能换取 `same_as`，即使目录内容相同。扫描期间后台连接变化也执行上述一次重读规则。正式准入和外部写入各自读取当前证据。[目录实现](../plugin/quality/directory_pages.go) · [并发分页回归](../plugin/quality/directory_pages_test.go)
 
 `GET /targets` 中，可选的 Codex API Key 路由带有 `object_type: "provider"`、`is_provider: true` 和 `provider_family: "codex"`。文件凭证的对象类型为 `oauth`。手动请求通过 `expected_object_type` 和 `expected_auth_index` 绑定所选来源和索引。规则的 `object_types` 可同时包含 `oauth` 和 `provider`，默认只含 `oauth`。供应商组使用目录中的 `provider_group_id` 填写 `target_group`。配置组只定义检测范围。旧 `authorized_groups` 请求字段会被忽略。Codex 路由按规则中的 `action` 处理答错，可仅检测、暂停或删除触发的路由。
 
@@ -101,6 +138,8 @@
   "judge":{"mode":"deterministic"}, "idempotency_key":"operator-job-001"
 }
 ```
+
+`POST /runs` 的 Codex 手动测试可用 `parameters.reasoning_effort="persistent"` 请求“持续工作”。仅限单个 `gpt-6.3-astra`、人工评阅且无对照。当前模型或已核实的供应商配置必须在 `thinking.modes` 中声明该模式。提交及每份回答执行前均会核对。测试记录保留 `persistent`，发送给 Codex 的 Responses 正文使用 `reasoning.effort="disabled"`，调用方不能直接提交 `disabled`。旧宿主未声明支持时不会自动降档。规则检测和判题不使用该模式。
 
 `samples` 指每模型的份数，默认 1。手动测试、定时和立即执行的规则均可指定正整数。每个对象计划的份数（模型数 × 每模型份数，带对照时再乘 2）须能在 Go 和 JSON 客户端精确表示。模型数、temperature、reasoning_effort、每次请求的输出 token 上限均由服务端检查。custom 题可提供 prompt、review_standard，二者共同冻结；不得改内建题面后继承原答案。视觉/自定义题默认没有确定性 oracle。
 

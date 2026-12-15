@@ -163,9 +163,7 @@ func (s *Service) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 		case "/vault/status":
 			value = s.VaultStatus(req.Query.Get("auth_id"))
 		case "/accounts":
-			var items []Account
-			items, err = s.Accounts()
-			value = map[string]any{"items": items}
+			return s.accountResponse(req.Headers)
 		case "/accounts/detail":
 			value, err = s.AccountDetail(req.Query.Get("id"))
 		case "/accounts/settings":

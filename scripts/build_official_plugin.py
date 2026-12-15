@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -162,6 +163,17 @@ var generatedSpec = bundleSpec{{
     return payload, checksum
 
 
+def write_plugin_archive(archive, library):
+    """Package the single native library independently of build time or umask."""
+    member = zipfile.ZipInfo(library.name, (1980, 1, 1, 0, 0, 0))
+    member.create_system = 3
+    member.external_attr = 0o100644 << 16
+    member.compress_type = zipfile.ZIP_DEFLATED
+    with library.open('rb') as source, zipfile.ZipFile(archive, 'w') as package:
+        with package.open(member, 'w') as dest:
+            shutil.copyfileobj(source, dest, length=1024 * 1024)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--go', default='/usr/local/go/bin/go')
@@ -186,8 +198,7 @@ def main():
         library = output / f'credential-ops.{extension}'
         run([args.go, 'build', '-tags', 'loginbundle_embedded', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', str(library), './cmd/credential-ops'], cwd=ROOT / 'plugin')
         archive = output / f'credential-ops_{PLUGIN_VERSION}_{target_os}_{target_arch}.zip'
-        with zipfile.ZipFile(archive, mode='w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as package:
-            package.write(library, arcname=library.name)
+        write_plugin_archive(archive, library)
         report.update(library=str(library), library_sha256=digest(library), library_bytes=library.stat().st_size, archive=str(archive), archive_sha256=digest(archive), archive_bytes=archive.stat().st_size)
         (output / 'build-manifest.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
         for name in ('checksums.txt', 'SHA256SUMS'):

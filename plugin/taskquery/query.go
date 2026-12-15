@@ -89,6 +89,7 @@ type Summary struct {
 }
 
 type Provider struct {
+	Ordered    *OrderedIndex
 	Name       string
 	Scan       func(func(Summary) error) error
 	Detail     func(string) (Summary, error)
@@ -99,6 +100,16 @@ type Counts struct {
 	Total     int `json:"total"`
 	Active    int `json:"active"`
 	Attention int `json:"attention"`
+}
+
+func (c *Counts) include(active, attention bool) {
+	c.Total++
+	if active {
+		c.Active++
+	}
+	if attention {
+		c.Attention++
+	}
 }
 
 type Failure struct {
@@ -210,6 +221,26 @@ func (h *latest) keep(v Summary, limit int) {
 	}
 }
 
+func (s selection) scan(p Provider) (latest, Counts, error) {
+	if p.Scan == nil {
+		return nil, Counts{}, errors.New("task source unavailable")
+	}
+	local := make(latest, 0, s.limit+1)
+	counts := Counts{}
+	err := p.Scan(func(v Summary) error {
+		if !s.matches(v) {
+			return nil
+		}
+		counts.include(v.Active, v.NeedsAttention)
+		if s.after != nil && !before(*s.after, stamp(v)) {
+			return nil
+		}
+		local.keep(v, s.limit+1)
+		return nil
+	})
+	return local, counts, err
+}
+
 func Query(query url.Values, providers []Provider, now time.Time) (Page, error) {
 	s, err := parse(query)
 	if err != nil {
@@ -223,25 +254,10 @@ func Query(query url.Values, providers []Provider, now time.Time) (Page, error) 
 		}
 		// Each source contributes atomically. A broken source cannot leak a
 		// misleading prefix while the other workspace remains readable.
-		local := make(latest, 0, s.limit+1)
-		counts := Counts{}
-		err := p.Scan(func(v Summary) error {
-			if !s.matches(v) {
-				return nil
-			}
-			counts.Total++
-			if v.Active {
-				counts.Active++
-			}
-			if v.NeedsAttention {
-				counts.Attention++
-			}
-			if s.after != nil && !before(*s.after, stamp(v)) {
-				return nil
-			}
-			local.keep(v, s.limit+1)
-			return nil
-		})
+		local, counts, err := s.readOrder(p)
+		if errors.Is(err, errScan) {
+			local, counts, err = s.scan(p)
+		}
 		if err != nil {
 			page.Partial = true
 			page.Errors = append(page.Errors, Failure{Code: "task_source_unavailable", Source: p.Name, ReadRetryable: true})

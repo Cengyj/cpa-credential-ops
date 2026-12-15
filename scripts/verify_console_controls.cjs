@@ -181,9 +181,27 @@ async function main() {
     }
     await el('#history-return').click(); await label('#history-page', '第 2 页'); await el('tr[data-history-id="run-0010"]').waitFor();
 
-    await measure('ruleEntry', async () => { await el('[data-page="operations"]').click(); await count('.quality-rule', 1000); });
-    await measure('ruleFilter', async () => { await el('#rule-filter').selectOption('stopped'); await count('.quality-rule', 500); });
-    await measure('ruleSearch', async () => { await el('#rule-search').fill('旧规则 0999'); await count('.quality-rule', 1); });
+    const ruleCount = async expected => {
+      await page.waitForFunction(expected => {
+        const cards = document.querySelectorAll('#rules-list .quality-rule');
+        return (Number(cards[0]?.getAttribute('aria-setsize')) || cards.length) === expected &&
+          document.querySelector('#rule-summary').textContent === '显示 ' + expected + ' / 1000 条规则';
+      }, expected);
+      const mounted = await el('#rules-list .quality-rule').count();
+      assert(mounted === expected || (mounted > 0 && mounted < 50));
+      return mounted;
+    };
+    let renderedRuleCards;
+    await measure('ruleEntry', async () => { await el('[data-page="operations"]').click(); renderedRuleCards = await ruleCount(1000); });
+    await measure('ruleFilter', async () => { await el('#rule-filter').selectOption('stopped'); await ruleCount(500); });
+    const firstRule = el('[data-rule-select="rule-0001"]');
+    await firstRule.focus();
+    await page.keyboard.press('End');
+    const lastRule = el('[data-rule-select="rule-0999"]');
+    await lastRule.waitFor();
+    if (renderedRuleCards < 1000) assert(await lastRule.evaluate(button => button === document.activeElement));
+    await measure('ruleSearch', async () => { await el('#rule-search').fill('旧规则 0999'); await ruleCount(1); });
+    assert.equal(await lastRule.count(), 1);
     await measure('ruleScope', async () => {
       await el('[data-rule-select="rule-0999"]').click(); await label('#ops-scope-label', '合成旧规则');
       await el('#ops-scope-clear').click(); await label('#ops-scope-label', '全部规则'); await el('#ops-scope-clear').waitFor({ state: 'hidden' });
@@ -212,7 +230,7 @@ async function main() {
     assert(report.reads.filter(r => r.path === '/rules').every(r => r.items <= 100));
     assert(report.reads.filter(r => r.path === '/runs' && r.query.includes('manual_test')).every(r => r.query.includes('view=summary') && r.items <= 10));
     assert(report.reads.some(r => r.path === '/login/accounts' && r.items === 1000));
-    report.results = { accounts: 1000, accountRowsPerPage: 20, rules: 1000, rulesPerRequest: 100, renderedRuleCards: 1000,
+    report.results = { accounts: 1000, accountRowsPerPage: 20, rules: 1000, rulesPerRequest: 100, renderedRuleCards,
       manualHistory: 1200, manualSummariesPerPage: 10, taskProjections: 1200, tasksPerPage: 30, kindAndSourceMatches: 200,
       logEntries: 200, logWindow: [301, 500], logErrorCount: 20, logSearchDetailId: 491, selected, bothConfigurationClosersRestoredFocus: true,
       legacyJudgeAndControlDraftDiscarded: true, unsupportedIdentityNoticePresent: true, selectedScopeCleared: true, historicalPagePreserved: true };

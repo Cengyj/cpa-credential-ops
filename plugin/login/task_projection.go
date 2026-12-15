@@ -151,14 +151,14 @@ func batchTask(id string, v batchReceipt, created time.Time) *taskquery.Summary 
 	return row
 }
 
-func updateAccountTaskIndex(tx *bolt.Tx, bucket, key string, value any, raw []byte) error {
+func accountTask(tx *bolt.Tx, bucket, key string, value any, raw []byte) (*taskquery.Summary, error) {
 	var row *taskquery.Summary
 	switch bucket {
 	case "jobs":
 		record, ok := value.(storedJob)
 		if !ok {
 			if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&record); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		row = jobTask(record)
@@ -166,18 +166,29 @@ func updateAccountTaskIndex(tx *bolt.Tx, bucket, key string, value any, raw []by
 		record, ok := value.(batchReceipt)
 		if !ok {
 			if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&record); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		var command idempotency
 		if raw := tx.Bucket([]byte("idempotency")).Get([]byte(key)); raw != nil {
 			if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&command); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		row = batchTask(key, record, command.Created)
 	default:
+		return nil, nil
+	}
+	return row, nil
+}
+
+func updateAccountTaskIndex(tx *bolt.Tx, bucket, key string, value any, raw []byte) error {
+	if bucket != "jobs" && bucket != batchBucket {
 		return nil
+	}
+	row, err := accountTask(tx, bucket, key, value, raw)
+	if err != nil {
+		return err
 	}
 	return taskquery.PutIndex(tx, bucket, key, row)
 }
@@ -185,24 +196,12 @@ func updateAccountTaskIndex(tx *bolt.Tx, bucket, key string, value any, raw []by
 // Rebuild only after journal integrity checks. Projection data never restores
 // a missing command receipt or changes an interrupted operation's authority.
 func prepareTaskIndex(tx *bolt.Tx) error {
-	if err := taskquery.ResetIndex(tx); err != nil {
-		return err
-	}
-	for _, name := range []string{"jobs", batchBucket} {
-		b := tx.Bucket([]byte(name))
-		if b == nil {
-			continue
+	return taskquery.RebuildIndex(tx, []string{"jobs", batchBucket}, func(name, key string, raw []byte) (*taskquery.Summary, error) {
+		if raw == nil {
+			return nil, nil
 		}
-		if err := b.ForEach(func(k, v []byte) error {
-			if v == nil {
-				return nil
-			}
-			return updateAccountTaskIndex(tx, name, string(k), nil, v)
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+		return accountTask(tx, name, key, nil, raw)
+	})
 }
 
 func (s *Service) TaskProvider() taskquery.Provider {
@@ -243,7 +242,8 @@ func (s *Service) TaskProvider() taskquery.Provider {
 		})
 		return present(row), err
 	}
-	return taskquery.Provider{Name: "accounts", Scan: read, Detail: detail, DetailPage: func(ref string, offset, limit int) (taskquery.Summary, error) {
+	ordered := &taskquery.OrderedIndex{View: s.journal.db.View, Available: func() bool { return s.ctx.Err() == nil }}
+	return taskquery.Provider{Name: "accounts", Scan: read, Ordered: ordered, Detail: detail, DetailPage: func(ref string, offset, limit int) (taskquery.Summary, error) {
 		if strings.HasPrefix(ref, "account_batch:") {
 			return s.taskBatchDetail(strings.TrimPrefix(ref, "account_batch:"), offset, limit)
 		}

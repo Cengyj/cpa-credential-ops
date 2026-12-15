@@ -307,6 +307,15 @@ async function main() {
     assert.equal(writes.length,10); assert.equal(writes.at(-1).expected_target_object_type,'provider');
     assert.equal(rules.length,savedCount); assert.equal(batches.length,2); assert.equal(previews.length,2);
     assert.deepEqual(errors,[]); assert.deepEqual(unexpected,[]);
+    // Optional workspace modules are fetched separately to verify the full package.
+    for (const name of names.filter(name => !assets.has(name))) {
+      const status = await page.evaluate(async name => {
+        const response = await fetch('./' + name);
+        await response.arrayBuffer();
+        return response.status;
+      }, name);
+      assert.equal(status, 200);
+    }
     const hashes = {};
     for (const [name,checksum] of assets) hashes[name]=await checksum;
     assert.deepEqual(Object.keys(hashes).sort(),[...names].sort());

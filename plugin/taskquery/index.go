@@ -19,8 +19,10 @@ func ResetIndex(tx *bolt.Tx) error {
 			return err
 		}
 	}
-	_, err := tx.CreateBucket([]byte(IndexBucket))
-	return err
+	if _, err := tx.CreateBucket([]byte(IndexBucket)); err != nil {
+		return err
+	}
+	return resetOrder(tx)
 }
 
 func PutIndex(tx *bolt.Tx, bucket, key string, value *Summary) error {
@@ -32,10 +34,16 @@ func PutIndex(tx *bolt.Tx, bucket, key string, value *Summary) error {
 	}
 	indexKey := []byte(bucket + "\x00" + key)
 	if value == nil {
+		if err := putOrder(tx, indexKey, b.Get(indexKey), nil, nil); err != nil {
+			return err
+		}
 		return b.Delete(indexKey)
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
+		return err
+	}
+	if err := putOrder(tx, indexKey, b.Get(indexKey), raw, value); err != nil {
 		return err
 	}
 	return b.Put(indexKey, raw)
@@ -81,18 +89,28 @@ func scanIndex(tx *bolt.Tx, prefix []byte, emit func(Summary) error) error {
 		return errors.New("task index unavailable")
 	}
 	cursor := b.Cursor()
+	// ScanIndex visits adjacent rows from the same authority bucket. A
+	// read transaction can reuse its seek stack without retaining data
+	// outside that transaction. A callback in a write transaction may
+	// modify the tree, so it always gets a fresh cursor.
+	var authority *bolt.Cursor
+	var source []byte
 	for key, raw := cursor.Seek(prefix); key != nil && bytes.HasPrefix(key, prefix); key, raw = cursor.Next() {
 		separator := bytes.IndexByte(key, 0)
 		if separator <= 0 {
 			return errors.New("invalid task index")
 		}
-		authority := tx.Bucket(key[:separator])
-		if authority == nil {
-			return errors.New("task authority unavailable")
+		if tx.Writable() || !bytes.Equal(source, key[:separator]) {
+			source = key[:separator]
+			bucket := tx.Bucket(source)
+			if bucket == nil {
+				return errors.New("task authority unavailable")
+			}
+			authority = bucket.Cursor()
 		}
 		// Retention can remove source rows without writing a replacement.
 		// Stale derived entries are ignored and reclaimed on next startup.
-		if authority.Get(key[separator+1:]) == nil {
+		if exactValue(authority, key[separator+1:]) == nil {
 			continue
 		}
 		var row Summary

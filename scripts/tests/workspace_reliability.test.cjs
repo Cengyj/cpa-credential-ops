@@ -178,3 +178,54 @@ test('legacy session-only command references migrate without sending or replacin
   assert.equal(session.getItem('fake-ops'), null);
   assert.equal(shared.getItem('fake-ops:pending:legacy'), 'inspect');
 });
+
+test('complete catalogs recheck the selected current row, reject stale claims and retain paginated fallback', async () => {
+  const { readDirectory, targetEntry } = await import(ui + 'workspace.js');
+  const entries = Array.from({length:101}, (_, i) => ({id:'row-'+i, i:'slot-'+i, v:'v'+i, e:'', p:0}));
+  const page = {view:'catalog-v1', snapshot:'a'.repeat(32), total:101,offset:0, provider_directory_verified:true,manual_binding_version:1,
+    catalog:{entries,profiles:[{auth_id:'',auth_index:'',provider:'codex',object_type:'oauth',models:['x'],reasoning:{x:null},quality_paused:false}]}};
+  const read = (get, options={}, fresh=false) => readDirectory('/targets','auth_id',get,fresh,()=>true,options);
+  const prior = await read(async url=>{assert.equal(url,targetEntry);return page;});
+  assert.equal(prior.items.length,101);
+  assert.equal(prior.items.at(-1).identity_version,'v100');
+  assert.equal(prior.items[0].reasoning.x,null);
+  const confirmation = {...page,snapshot:'b'.repeat(32),catalog:undefined,same_as:prior.snapshot,ordinal:100,target:{...prior.items[100]}};
+  const result = await read(async url=>{
+    const params=new URL('http://fixture.invalid'+url).searchParams;
+    assert.equal(params.get('basis'),page.snapshot);
+    assert.equal(params.get('ordinal'),'100');
+    assert.equal(params.get('fresh'),'1');
+    assert(!url.includes('row-'));
+    return confirmation;
+  },{prior,selected:'row-100'},true);
+  assert.deepEqual(result.items,prior.items);
+  assert.notEqual(result.items.at(-1),prior.items.at(-1));
+  for(const overrides of [{total:102},{same_as:'x'},{ordinal:99},{snapshot:prior.snapshot},{provider_directory_verified:false},
+    {target:{...confirmation.target,auth_index:'other'}},{target:{...confirmation.target,auth_id:'another'}}])
+    await assert.rejects(read(async()=>({...confirmation,...overrides}),{prior,selected:'row-100'},true));
+  for(const update of [p=>p.catalog.entries.pop(),p=>p.catalog.entries[0].p=2,p=>p.catalog.entries[0].id=entries[1].id,
+    p=>p.catalog.entries[1].id='',p=>p.catalog.profiles[0].auth_id='other',p=>delete p.provider_directory_verified,p=>p.items=[]]){
+    const broken=structuredClone(page);update(broken);
+    await assert.rejects(read(async()=>broken));
+  }
+  let calls=0;
+  const legacy=await read(async url=>{
+    calls++;
+    if(calls===1) assert.equal(url,targetEntry);
+    else assert.equal(url,'/targets?limit=100&offset=100&snapshot=legacy');
+    return {items:calls===1?prior.items.slice(0,100):prior.items.slice(100),total:101,snapshot:'legacy'};
+  });
+  assert.equal(calls,2);assert.deepEqual(legacy.items,prior.items);
+});
+
+test('a consumed first page does not pin the original list for a long-lived tab',async()=>{
+  const {WorkspaceAdmission,ruleEntry} = await import(ui+'workspace.js');
+  for (const path of ['/login/accounts',ruleEntry,'/targets?limit=100&offset=0&view=catalog-v1']){
+    const packet={items:Array(100).fill('synthetic')};
+    const first=new WorkspaceAdmission('surface',path,async()=>packet);
+    await first.verified;
+    assert.equal(await first.take('surface',path),packet);
+    assert.ok(!first.response && !first.verified);
+    assert.equal(first.take('surface',path),undefined);
+  }
+});

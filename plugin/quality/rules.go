@@ -29,11 +29,7 @@ func (en *Engine) sortedRuleIDsLocked() []string {
 }
 
 func (en *Engine) ruleForDisplayLocked(r *Rule) Rule {
-	next := cloneRule(r)
-	if next.PendingSchedule != nil {
-		next.PendingSchedule.Accepted = nil
-		next.PendingSchedule.WaitingLogins = nil
-	}
+	next := cloneRuleForDisplay(r)
 	if next.LastScopeDispatch != nil {
 		for i, detail := range next.LastScopeDispatch.Details {
 			if en.runs[detail.RunID] == nil {

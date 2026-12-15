@@ -270,7 +270,14 @@ func (en *Engine) decideProviderLocked(run *Run, r *Rule, c *changeSet, verdict,
 }
 
 func (en *Engine) canAcknowledgeHandlingLocked(d *CredentialDisposition, rule *Rule) bool {
-	if !en.canAcknowledgeMemberLocked(d, rule) {
+	// Commands always read live state on both sides of the authority check.
+	return en.checkHandlingGroupLocked(d, rule, func(id string) bool {
+		return en.localPause(RunConfig{AuthID: id}) != ""
+	})
+}
+
+func (en *Engine) checkHandlingGroupLocked(d *CredentialDisposition, rule *Rule, paused func(string) bool) bool {
+	if !en.canAcknowledgeMemberLocked(d, rule, paused) {
 		return false
 	}
 	if d.Snapshot.ProviderMechanism != "group_disabled" {
@@ -283,7 +290,7 @@ func (en *Engine) canAcknowledgeHandlingLocked(d *CredentialDisposition, rule *R
 	seen := make(map[string]bool, len(members))
 	for _, id := range members {
 		member := en.managed[id]
-		if seen[id] || !en.canAcknowledgeMemberLocked(member, rule) || member.ActionID != d.ActionID || member.RuleID != d.RuleID ||
+		if seen[id] || !en.canAcknowledgeMemberLocked(member, rule, paused) || member.ActionID != d.ActionID || member.RuleID != d.RuleID ||
 			member.Snapshot.ProviderGroupID != d.Snapshot.ProviderGroupID || member.Snapshot.ProviderMechanism != "group_disabled" ||
 			!slices.Equal(member.Snapshot.ProviderMembers, members) {
 			return false

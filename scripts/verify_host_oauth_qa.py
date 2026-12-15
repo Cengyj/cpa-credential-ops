@@ -55,10 +55,10 @@ def checked_library(native):
 def build_inputs():
     ui = Path('plugin/ui')
     entry = Path('plugin/cmd/credential-ops')
-    if any(Path(name).name != name or Path(name).suffix not in {'.html', '.css', '.js'} for name in UI_NAMES):
+    if any(Path(name).name != name or (name != 'logo.svg' and Path(name).suffix not in {'.html', '.css', '.js'}) for name in UI_NAMES):
         raise ValueError('Unexpected public asset path')
     embeds = re.search(r'^//go:embed (.*)$', (ROOT / ui / 'embed_host_oauth.go').read_text(), re.M)[1].split()
-    expected = (set(UI_NAMES) - {'login.js'}) | {'host_oauth/accounts.html', 'host_oauth/login.js'}
+    expected = (set(UI_NAMES) - {'login.js', 'account-view.js'}) | {'host_oauth/accounts.html', 'host_oauth/login.js', 'host_oauth/account-view.js'}
     if set(embeds) != expected:
         raise ValueError('Tagged go:embed inputs differ from the public asset inventory')
     result = [Path('plugin/go.mod'), Path('plugin/go.sum'), ui / 'embed_host_oauth.go', *(ui / f for f in embeds)]

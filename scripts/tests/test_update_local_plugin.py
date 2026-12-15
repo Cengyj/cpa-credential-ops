@@ -54,12 +54,14 @@ class PublicAssetVerificationTests(unittest.TestCase):
 
     def test_unchanged_and_stale_revalidation_and_module_type(self):
         assets = {name: update.digest(name.encode()) for name in update.NAMES}
-        for fault in ('stale returns 304', 'module served as text'):
+        for fault in ('stale returns 304', 'module served as text', 'logo served as HTML'):
             with self.subTest(fault=fault):
                 def get(path, provided=None):
                     name = path.rsplit('/', 1)[-1]
                     etag = f'W/"{assets[name]}"'
-                    media = {'index.html': 'text/html', 'style.css': 'text/css'}.get(name, 'application/javascript')
+                    media = {'.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml'}.get(Path(name).suffix, 'application/javascript')
+                    if fault == 'logo served as HTML' and name == 'logo.svg':
+                        media = 'text/html'
                     if fault == 'module served as text' and name == 'client.js':
                         media = 'text/plain'
                     headers = {'Cache-Control': 'private, no-cache', 'ETag': etag, 'Content-Type': media}
@@ -249,7 +251,7 @@ class LocalUpdateTests(unittest.TestCase):
         data = self.assets[name]
         headers = {'Cache-Control': 'no-store'} if self.legacy_asset_headers else {
             'Cache-Control': 'private, no-cache', 'ETag': f'W/"{update.digest(data)}"',
-            'Content-Type': {'index.html': 'text/html', 'style.css': 'text/css'}.get(name, 'application/javascript')}
+            'Content-Type': {'.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml'}.get(Path(name).suffix, 'application/javascript')}
         if etag:
             self.conditional_requests.append((name, etag))
             if etag == headers.get('ETag'):

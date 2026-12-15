@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import shutil
-import zipfile
 
 ROOT = Path('/src')
 OUT = Path('/out')
@@ -35,8 +34,7 @@ run(['go', 'vet', '-tags', 'loginbundle_embedded', './...'], ROOT / 'plugin')
 library = OUT / 'credential-ops.so'
 run(['go', 'build', '-tags', 'loginbundle_embedded', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', str(library), './cmd/credential-ops'], ROOT / 'plugin')
 archive = OUT / f'credential-ops_{builder.PLUGIN_VERSION}_linux_{ARCH}.zip'
-with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as package:
-    package.write(library, library.name)
+builder.write_plugin_archive(archive, library)
 checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (library, archive)}
 shutil.copy2(ROOT / 'build-inputs.json', OUT / 'build-inputs.json')
 for name in ('checksums.txt', 'SHA256SUMS'):

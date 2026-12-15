@@ -477,7 +477,11 @@ func (r *manualFileRoute) sensitiveText(text string) bool {
 	return containsSecret(r.data)
 }
 
-func (r *manualFileRoute) payload(e Execution, wire string) map[string]any {
+func (r *manualFileRoute) payload(e Execution, wire string) (map[string]any, error) {
+	effort, err := wireReasoningEffort(e, wire, r.responses && r.snapshot.Provider == "codex")
+	if err != nil {
+		return nil, err
+	}
 	prompt, model := managementProbeText(e.Prompt), managementProbeText(wire)
 	var fields map[string]any
 	if r.responses {
@@ -487,7 +491,7 @@ func (r *manualFileRoute) payload(e Execution, wire string) map[string]any {
 		}
 		fields = map[string]any{"model": model, "stream": true, "store": false, "max_output_tokens": e.Parameters.MaxTokens,
 			"instructions": managementProbeText(instructions), "input": []map[string]any{{"role": "user", "content": []map[string]any{{"type": "input_text", "text": prompt}}}}}
-		if effort := e.Parameters.ReasoningEffort; effort != "" {
+		if effort != "" {
 			fields["reasoning"] = map[string]string{"effort": effort}
 		}
 	} else {
@@ -497,7 +501,7 @@ func (r *manualFileRoute) payload(e Execution, wire string) map[string]any {
 		}
 		messages = append(messages, map[string]any{"role": "user", "content": prompt})
 		fields = map[string]any{"model": model, "messages": messages, "stream": false, "max_tokens": e.Parameters.MaxTokens}
-		if effort := e.Parameters.ReasoningEffort; effort != "" {
+		if effort != "" {
 			switch {
 			case !r.kimi:
 				fields["reasoning_effort"] = effort
@@ -512,7 +516,7 @@ func (r *manualFileRoute) payload(e Execution, wire string) map[string]any {
 		e.Parameters.ReasoningEffort == "none" && *temp == 0.6 || e.Parameters.ReasoningEffort != "none" && *temp == 1) {
 		fields["temperature"] = *temp
 	}
-	return fields
+	return fields, nil
 }
 
 func (h *NativeHost) executeManualFileProbe(ctx context.Context, e Execution) (s Sample) {
@@ -539,7 +543,11 @@ func (h *NativeHost) executeManualFileProbe(ctx context.Context, e Execution) (s
 		s.Error = "未能核实所选模型的上游 ID。"
 		return
 	}
-	fields := r.payload(e, wire)
+	fields, err := r.payload(e, wire)
+	if err != nil {
+		s.ExecutionStatus, s.Error = "skipped", err.Error()
+		return
+	}
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		s.Error = "无法构造模型请求。"

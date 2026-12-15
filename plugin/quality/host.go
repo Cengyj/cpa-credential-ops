@@ -360,26 +360,39 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 		return s
 	}
 
+	effort, err := wireReasoningEffort(e, e.Model, e.ObjectType == objectOAuth)
+	if err != nil {
+		s.ExecutionStatus, s.Error = "skipped", err.Error()
+		return s
+	}
+	req := pluginapi.HostModelExecutionRequest{EntryProtocol: "openai", ExitProtocol: "openai", Model: e.Model, Stream: e.Parameters.Stream, AuthID: e.AuthID, ForcedProvider: e.Provider}
+	var fields map[string]any
+	if e.Parameters.ReasoningEffort == persistentEffort {
+		// Persistent requires Responses input. Keep Chat output for both existing collectors.
+		req.EntryProtocol = "openai-response"
+		fields = codexResponsesFields(e, e.Model, req.Stream, effort)
+	} else {
+		messages := []map[string]string{}
+		if e.System != "" {
+			messages = append(messages, map[string]string{"role": "system", "content": e.System})
+		}
+		messages = append(messages, map[string]string{"role": "user", "content": e.Prompt})
+		fields = map[string]any{"model": e.Model, "stream": e.Parameters.Stream, "messages": messages, "max_tokens": e.Parameters.MaxTokens}
+		if e.Parameters.Temperature != nil {
+			fields["temperature"] = *e.Parameters.Temperature
+		}
+		if effort != "" {
+			fields["reasoning_effort"] = effort
+		}
+	}
 	doc := ojson.NewDocString(`{}`)
-	messages := []map[string]string{}
-	if e.System != "" {
-		messages = append(messages, map[string]string{"role": "system", "content": e.System})
-	}
-	messages = append(messages, map[string]string{"role": "user", "content": e.Prompt})
-	fields := map[string]any{"model": e.Model, "stream": e.Parameters.Stream, "messages": messages, "max_tokens": e.Parameters.MaxTokens}
-	if e.Parameters.Temperature != nil {
-		fields["temperature"] = *e.Parameters.Temperature
-	}
-	if e.Parameters.ReasoningEffort != "" {
-		fields["reasoning_effort"] = e.Parameters.ReasoningEffort
-	}
 	for k, v := range fields {
 		if err := doc.Set(k, v); err != nil {
 			s.Error = "request construction failed"
 			return s
 		}
 	}
-	req := pluginapi.HostModelExecutionRequest{EntryProtocol: "openai", ExitProtocol: "openai", Model: e.Model, Stream: e.Parameters.Stream, Body: doc.Bytes(), AuthID: e.AuthID, ForcedProvider: e.Provider}
+	req.Body = doc.Bytes()
 
 	limit := e.ResponseLimit
 	if limit == 0 {
@@ -389,7 +402,6 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 		limit = 262144
 	}
 	collector := newCollector(limit)
-	var err error
 	if req.Stream {
 		collector = newNativeStreamCollector(limit)
 		var opened pluginapi.HostModelStreamResponse

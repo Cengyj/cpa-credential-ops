@@ -6,11 +6,10 @@ if [ -n "${NODE_BIN:-}" ]; then
 elif command -v node >/dev/null 2>&1; then
   TASK_NODE=$(command -v node)
 else
-  TASK_NODE=/Users/ceng/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node
+  echo "Set NODE_BIN or install Node to validate the UI at build time." >&2
+  exit 1
 fi
-for TASK_SCRIPT in theme.js app.js client.js view.js login.js workspace.js commands.js conversion.js markup.js tasks.js run-state.js; do
-  "$TASK_NODE" --check "$TASK_ROOT/plugin/ui/$TASK_SCRIPT"
-done
+python3 "$TASK_ROOT/scripts/check_ui_assets.py" --node "$TASK_NODE"
 python3 - "$TASK_ROOT" <<'PY'
 from pathlib import Path
 import hashlib, json, shutil, sys

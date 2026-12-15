@@ -261,6 +261,7 @@ func (en *Engine) interruptCredentialWrites() error {
 }
 
 type HandlingSummary struct {
+	OwnerRuleID          string                 `json:"owner_rule_id,omitempty"`
 	Operation            string                 `json:"operation,omitempty"`
 	CanAcknowledge       bool                   `json:"can_acknowledge"`
 	AcknowledgeGroupSize int                    `json:"acknowledge_group_size,omitempty"`
@@ -275,11 +276,15 @@ type HandlingSummary struct {
 }
 
 func (en *Engine) handlingSummaryLocked(d *CredentialDisposition) HandlingSummary {
+	return summarizeHandling(d, en.canAcknowledgeHandlingLocked(d, en.rules[d.RuleID]))
+}
+
+func summarizeHandling(d *CredentialDisposition, eligible bool) HandlingSummary {
 	size := 0
 	if d.Snapshot.ProviderMechanism == "group_disabled" {
 		size = len(d.Snapshot.ProviderMembers)
 	}
-	return HandlingSummary{CanAcknowledge: en.canAcknowledgeHandlingLocked(d, en.rules[d.RuleID]), AcknowledgeGroupSize: size,
+	return HandlingSummary{CanAcknowledge: eligible, AcknowledgeGroupSize: size,
 		Email: d.Email, AuthID: d.AuthID, ActionID: d.ActionID, State: d.State, Operation: d.Operation,
 		UpstreamCondition: d.UpstreamCondition, CatalogMissingModel: d.CatalogMissingModel,
 		AnswerOwnerRuleID: answerOwner(d), ErrorSource: cloneValue(d.ErrorSource)}
@@ -289,9 +294,9 @@ func (en *Engine) orphanedHandlingLocked(d *CredentialDisposition) bool {
 	return ordinaryDisposition(d) && d.State == "attention" && en.rules[d.RuleID] == nil
 }
 
-func (en *Engine) canAcknowledgeMemberLocked(d *CredentialDisposition, rule *Rule) bool {
+func (en *Engine) canAcknowledgeMemberLocked(d *CredentialDisposition, rule *Rule, paused func(string) bool) bool {
 	if !ordinaryDisposition(d) || d.State != "attention" || d.ActionID == "" || en.managed[d.AuthID] != d || en.closed || en.fault != nil ||
-		en.credentialWriteInFlightLocked(d) || en.localPause(RunConfig{AuthID: d.AuthID}) != "" || en.loginWaitLocked(RunConfig{AuthID: d.AuthID}) != nil {
+		en.credentialWriteInFlightLocked(d) || paused(d.AuthID) || en.loginWaitLocked(RunConfig{AuthID: d.AuthID}) != nil {
 		return false
 	}
 	// The current catalog can only verify removal of Codex provider routes.

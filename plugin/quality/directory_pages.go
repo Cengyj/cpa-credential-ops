@@ -3,7 +3,6 @@ package quality
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -17,14 +16,34 @@ const directoryFreshness = 2 * time.Second
 const directoryContinuationTTL = 2 * time.Minute
 const maxDirectorySnapshots = 4
 
+// Provider visibility and model hints depend on both the configured
+// management revision and its health. Keep only these public scalars.
+type directoryConnection struct {
+	revision uint64
+	state    string
+	policy   uint64
+}
+
+func (en *Engine) directoryConnection() directoryConnection {
+	if h, ok := en.host.(*NativeHost); ok && h.Management != nil {
+		status := h.Management.snapshot()
+		return directoryConnection{revision: status.Revision, state: status.State, policy: en.directory.policy.Load()}
+	}
+	return directoryConnection{policy: en.directory.policy.Load()}
+}
+
 // A display snapshot contains projected targets only. Admission and dispatch
 // always ask the host for their own current inventory and execution evidence.
 type directorySnapshot struct {
-	revision  uint64
-	id        string
-	created   time.Time
-	items     []Target
-	providers providerInventoryStatus
+	revision    uint64
+	connection  directoryConnection
+	id          string
+	created     time.Time
+	items       []Target
+	providers   providerInventoryStatus
+	project     sync.Once
+	catalog     *displayCatalog
+	catalogWire []byte
 }
 
 type directoryRead struct {
@@ -34,6 +53,7 @@ type directoryRead struct {
 }
 
 type directoryPages struct {
+	policy   atomic.Uint64
 	revision atomic.Uint64
 	mu       sync.Mutex
 	recent   []*directorySnapshot
@@ -41,19 +61,32 @@ type directoryPages struct {
 }
 
 func (en *Engine) targetPage(ctx context.Context, req pluginapi.ManagementRequest) (map[string]any, error) {
-	s, err := en.directorySnapshot(ctx, req.Query.Get("snapshot"), req.Query.Get("fresh") == "1")
+	token, fresh := req.Query.Get("snapshot"), req.Query.Get("fresh") == "1"
+	if token != "" && fresh {
+		return nil, errors.New("invalid_request: fresh inventory must start without a snapshot")
+	}
+	s, err := en.directorySnapshot(ctx, token, fresh)
 	if err != nil {
 		return nil, err
 	}
-	rows := page(s.items, req)
+	rows := en.projectedDirectory(ctx, req, s)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	rows["snapshot"] = s.id
+	rows["manual_binding_version"] = 1
 	rows["capabilities"] = en.Capabilities()
 	rows["provider_directory_verified"] = s.providers.Verified
 	if s.providers.Reason != "" {
 		rows["provider_directory_reason"] = s.providers.Reason
 	}
+	if s.connection != en.directoryConnection() || fresh && s.revision != en.directory.revision.Load() {
+		return nil, errDirectoryExpired
+	}
 	return rows, nil
 }
+
+var errDirectoryExpired = errors.New("snapshot_expired: 目录快照已过期，请从第一页重新读取。")
 
 func (en *Engine) directorySnapshot(ctx context.Context, token string, fresh bool) (*directorySnapshot, error) {
 	cache := &en.directory
@@ -61,10 +94,14 @@ func (en *Engine) directorySnapshot(ctx context.Context, token string, fresh boo
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		connection := en.directoryConnection()
 		cache.mu.Lock()
 		now := en.now()
 		revision := cache.revision.Load()
 		for _, s := range cache.recent {
+			if s.connection != connection {
+				continue
+			}
 			if token != "" && s.id == token && now.Before(s.created.Add(directoryContinuationTTL)) ||
 				token == "" && !fresh && s.revision == revision && now.Before(s.created.Add(directoryFreshness)) {
 				cache.mu.Unlock()
@@ -73,7 +110,7 @@ func (en *Engine) directorySnapshot(ctx context.Context, token string, fresh boo
 		}
 		if token != "" {
 			cache.mu.Unlock()
-			return nil, fmt.Errorf("snapshot_expired: 目录快照已过期，请从第一页重新读取。")
+			return nil, errDirectoryExpired
 		}
 		if flight := cache.reading; flight != nil {
 			cache.mu.Unlock()
@@ -84,7 +121,13 @@ func (en *Engine) directorySnapshot(ctx context.Context, token string, fresh boo
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				if errors.Is(flight.err, context.Canceled) || flight.snapshot != nil && flight.snapshot.revision != cache.revision.Load() {
+				// Preflight waits for the earlier scan to finish, but must
+				// obtain independent evidence observed after its own request.
+				if fresh {
+					continue
+				}
+				s := flight.snapshot
+				if errors.Is(flight.err, context.Canceled) || s != nil && (s.revision != cache.revision.Load() || s.connection != en.directoryConnection()) {
 					continue
 				}
 				return flight.snapshot, flight.err
@@ -101,8 +144,9 @@ func (en *Engine) refreshDirectory(ctx context.Context, flight *directoryRead) (
 	cache := &en.directory
 	for attempt := 1; ; attempt++ {
 		s, err := en.readDisplayDirectory(ctx)
+		connection := en.directoryConnection()
 		cache.mu.Lock()
-		if err == nil && s.revision != cache.revision.Load() {
+		if err == nil && (s.revision != cache.revision.Load() || s.connection != connection) {
 			// Keep all readers on one flight while replacing an invalidated scan.
 			// Continuous changes must not keep a host request scanning indefinitely.
 			if attempt == 1 {
@@ -116,7 +160,7 @@ func (en *Engine) refreshDirectory(ctx context.Context, flight *directoryRead) (
 			flight.snapshot = s
 			recent := []*directorySnapshot{s}
 			for _, old := range cache.recent {
-				if len(recent) < maxDirectorySnapshots && s.created.Before(old.created.Add(directoryContinuationTTL)) {
+				if old.connection == s.connection && len(recent) < maxDirectorySnapshots && s.created.Before(old.created.Add(directoryContinuationTTL)) {
 					recent = append(recent, old)
 				}
 			}
@@ -134,7 +178,11 @@ func (en *Engine) readDisplayDirectory(ctx context.Context) (*directorySnapshot,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s := &directorySnapshot{revision: en.directory.revision.Load(), providers: providerInventoryStatus{Verified: true}}
+	s := &directorySnapshot{
+		revision:   en.directory.revision.Load(),
+		connection: en.directoryConnection(),
+		providers:  providerInventoryStatus{Verified: true},
+	}
 	items, err := en.visibleTargets(context.WithValue(ctx, providerInventoryStatusKey{}, &s.providers))
 	if err != nil {
 		return nil, err
@@ -151,7 +199,17 @@ func (en *Engine) readDisplayDirectory(ctx context.Context) (*directorySnapshot,
 		t.ManualProbeModels = slices.Clone(t.ManualProbeModels)
 		t.ErrorPolicyBlock = cloneValue(t.ErrorPolicyBlock)
 		if reasoning, ok := t.Reasoning.(map[string]*thinkingOptions); ok {
-			t.Reasoning = maps.Clone(reasoning)
+			frozen := maps.Clone(reasoning)
+			for name, options := range reasoning {
+				if options == nil {
+					continue
+				}
+				entry := *options
+				entry.Levels = slices.Clone(options.Levels)
+				entry.Modes = slices.Clone(options.Modes)
+				frozen[name] = &entry
+			}
+			t.Reasoning = frozen
 		}
 	}
 	if h, ok := en.host.(*NativeHost); ok && h.Management != nil && h.Management.ready() {

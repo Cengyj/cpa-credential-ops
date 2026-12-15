@@ -44,8 +44,8 @@ def asset_hashes(sources):
     rendered = re.sub(block, lambda m: overrides.get(m[1], m[2]), page, flags=re.S)
     if b'<!--{{' in rendered:
         raise ValueError('Unsupported template syntax in static asset verification')
-    assets = {name: source(name) for name in UI_NAMES if name not in ('index.html', 'login.js')}
-    assets.update({'index.html': rendered, 'login.js': source('host_oauth/login.js')})
+    assets = {name: source(name) for name in UI_NAMES if name not in ('index.html', 'login.js', 'account-view.js')}
+    assets.update({'index.html': rendered, 'login.js': source('host_oauth/login.js'), 'account-view.js': source('host_oauth/account-view.js')})
     return {name: hashlib.sha256(raw).hexdigest() for name, raw in assets.items()}
 
 

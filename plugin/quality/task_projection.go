@@ -231,19 +231,9 @@ func updateQualityTaskIndex(tx *bolt.Tx, bucket, key string, value any, raw []by
 }
 
 func prepareQualityTaskIndex(tx *bolt.Tx) error {
-	if err := taskquery.ResetIndex(tx); err != nil {
-		return err
-	}
-	for _, name := range []string{"runs", ruleCommandsBucket, "meta"} {
-		b := tx.Bucket([]byte(name))
-		if b == nil {
-			continue
-		}
-		if err := b.ForEach(func(k, v []byte) error { return updateQualityTaskIndex(tx, name, string(k), nil, v) }); err != nil {
-			return err
-		}
-	}
-	return nil
+	return taskquery.RebuildIndex(tx, []string{"runs", ruleCommandsBucket, "meta"}, func(name, key string, raw []byte) (*taskquery.Summary, error) {
+		return qualityTask(name, key, nil, raw)
+	})
 }
 
 // TaskProvider reads summaries in bbolt read transactions, outside the engine
@@ -284,7 +274,8 @@ func (en *Engine) TaskProvider() taskquery.Provider {
 			})
 		})
 	}
-	return taskquery.Provider{Name: "quality", Scan: read, Detail: func(ref string) (taskquery.Summary, error) {
+	ordered := &taskquery.OrderedIndex{View: en.store.db.View, Available: func() bool { return !en.taskFault.Load() && (en.ctx == nil || en.ctx.Err() == nil) }, Resolve: resolveParent}
+	return taskquery.Provider{Name: "quality", Scan: read, Ordered: ordered, Detail: func(ref string) (taskquery.Summary, error) {
 		kind, id, _ := strings.Cut(ref, ":")
 		if id == "" || kind != "quality_run" && kind != "rule_command" && kind != "quality_action" {
 			return taskquery.Summary{}, taskquery.ErrNotFound

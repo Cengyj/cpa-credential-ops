@@ -166,7 +166,22 @@ async function test() {
     assert.deepEqual(await el('#target optgroup').evaluateAll(nodes => nodes.map(node => node.label)), ['Codex OAuth 账户', 'Codex AI 供应商 · 单条路由']);
     assert.deepEqual((await choices('#target')).sort(), [account.auth_id,northOne.auth_id,northTwo.auth_id,west.auth_id].sort());
     assert.equal(await el('#target option[value="fixture-file"]').textContent(), account.email);
+    // A closed editor deliberately has no populated catalog. Exercise the visible path.
+    const closedChoices = await choices('#rule-target');
+    if (!closedChoices.length) {
+      await el('[data-page=operations]').click();
+      await el('#rule-new:enabled').click();
+      await el('#rule-scope-single').check();
+      await el('#rule-target:enabled').waitFor();
+    }
     assert((await choices('#rule-target')).includes(claudeAccount.auth_id), 'Operations keeps non-Codex accounts');
+    if (!closedChoices.length) {
+      await el('#rule-scope-all').check();
+      await page.keyboard.press('Escape');
+      await el('#rule-dialog').waitFor({state:'hidden'});
+      await el('[data-page=manual]').click();
+      await el('#target:enabled').waitFor();
+    }
     const mixedTargets = targets;
     targets = unsupported; await refresh();
     assert.equal(await el('#target option').count(), 1);
@@ -455,6 +470,16 @@ async function test() {
     assert.equal(higher.config.parameters.max_tokens, 4096);
     assert.equal(oldHTML.config.parameters.max_tokens, 2048);
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.equal(posted.length,10);
+    // Validate optional assets explicitly, without charging them to the cold route.
+    const loaded = new Set((await Promise.all(hashes)).map(([name])=>name));
+    for (const name of assets.filter(name=>!loaded.has(name))) {
+      const response = await frame().evaluate(async name => {
+        const r = await fetch('./'+name);
+        await r.arrayBuffer();
+        return r.status;
+      }, name);
+      assert.equal(response,200);
+    }
     const ui_source_sha256=Object.fromEntries(await Promise.all(hashes));assert.deepEqual(Object.keys(ui_source_sha256).sort(),assets.sort());
     const version=JSON.parse(await el('#build-info').textContent()).ui_version;
     if(out)await fs.writeFile(path.join(out,'manual-supplier-report.json'),JSON.stringify({version,synthetic:true,posted:posted.map(({auth_id,provider,expected_object_type,expected_auth_index,models})=>({auth_id,provider,expected_object_type,expected_auth_index,models})),verifiedReceipt:true,verifiedOAuthIndexReplacement:true,captures,ui_source_sha256,errors,unexpected},null,2));

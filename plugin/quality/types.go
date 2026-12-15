@@ -81,21 +81,22 @@ type Judge struct {
 	TemplateVersion string `json:"template_version"`
 }
 type RunConfig struct {
-	ExpectedObjectType string     `json:"expected_object_type,omitempty"`
-	ExpectedAuthIndex  string     `json:"expected_auth_index,omitempty"`
-	ReviewStandard     string     `json:"review_standard,omitempty"`
-	ControlAuthID      string     `json:"control_auth_id,omitempty"`
-	ControlProvider    string     `json:"control_provider,omitempty"`
-	AuthID             string     `json:"auth_id"`
-	Provider           string     `json:"provider"`
-	Models             []string   `json:"models"`
-	QuestionID         string     `json:"question_id"`
-	Prompt             string     `json:"prompt,omitempty"`
-	Seed               int64      `json:"seed,omitempty"`
-	Samples            int        `json:"samples"`
-	Parameters         Parameters `json:"parameters"`
-	Judge              Judge      `json:"judge"`
-	IdempotencyKey     string     `json:"idempotency_key,omitempty"`
+	ExpectedIdentityVersion string     `json:"expected_identity_version,omitempty"`
+	ExpectedObjectType      string     `json:"expected_object_type,omitempty"`
+	ExpectedAuthIndex       string     `json:"expected_auth_index,omitempty"`
+	ReviewStandard          string     `json:"review_standard,omitempty"`
+	ControlAuthID           string     `json:"control_auth_id,omitempty"`
+	ControlProvider         string     `json:"control_provider,omitempty"`
+	AuthID                  string     `json:"auth_id"`
+	Provider                string     `json:"provider"`
+	Models                  []string   `json:"models"`
+	QuestionID              string     `json:"question_id"`
+	Prompt                  string     `json:"prompt,omitempty"`
+	Seed                    int64      `json:"seed,omitempty"`
+	Samples                 int        `json:"samples"`
+	Parameters              Parameters `json:"parameters"`
+	Judge                   Judge      `json:"judge"`
+	IdempotencyKey          string     `json:"idempotency_key,omitempty"`
 }
 type Question struct {
 	ID      string `json:"id"`

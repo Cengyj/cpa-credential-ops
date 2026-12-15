@@ -3,13 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../../plugin/ui/login.js'), 'utf8')
+const source = fs.readFileSync(path.join(__dirname, '../../plugin/ui/account-view.js'), 'utf8')
   .replace(/^import .*;$/gm, '').replace(/^export /gm, '');
 const context = vm.createContext({ URL, Set, Map, Error });
-const viewSource = fs.readFileSync(path.join(__dirname, '../../plugin/ui/view.js'), 'utf8');
+const viewSource = fs.readFileSync(path.join(__dirname, '../../plugin/ui/format.js'), 'utf8');
 const markup = fs.readFileSync(path.join(__dirname, '../../plugin/ui/markup.js'), 'utf8');
 const viewHelpers = markup.slice(0, markup.indexOf('export const previewLimit'))
-  + viewSource.slice(viewSource.indexOf('export const date'), viewSource.indexOf('export const duration'));
+  + viewSource;
 new vm.Script(viewHelpers.replace(/^export /gm, '') + source + '\nthis.logs = { logEntrySummary, filterLogEntries, logInterval, logTiming, logRetention, buildLogReport, logReportText, diagnosticAdvice, projectLogEntry, renderLogEntries, filterTaskJobs };').runInContext(context);
 const { logEntrySummary, filterLogEntries, logInterval, logTiming, logRetention, buildLogReport, logReportText, diagnosticAdvice, projectLogEntry, renderLogEntries, filterTaskJobs } = context.logs;
 const base = { id: 'offline-job', revision: 4, method: 'password_totp', intent: 'reauthorize', status: 'committed', credential_enabled: true, created_at: '2026-11-17T00:00:00.000Z' };

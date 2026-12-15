@@ -369,3 +369,64 @@ test('an aborted mutation in the active page is an unknown receipt and cannot be
   await assert.rejects(action, error => !isDiscarded(error) && error.outcomeUnknown && error.source === 'browser_network');
   assert.equal(calls.length, 1);
 });
+
+test('leaving a view detaches ordinary GETs without aborting shared readers or writes', async () => {
+  const {client, calls} = harness();
+  const saved = client.request('/rules','PUT',{revision:1});
+  const left = client.request('/rules');
+  const shared = client.request('/rules');
+  assert.equal(calls.length, 2);
+  client.leaveDisplay();
+  const right = client.request('/rules');
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(call => !call.options.signal.aborted));
+  calls[2].resolve(response({total:8}));
+  assert.equal((await right).total, 8);
+  calls[1].resolve(response({total:7}));
+  assert.equal((await left).total, 7);
+  assert.equal((await shared).total, 7);
+  calls[0].resolve(response({revision:2}));
+  assert.equal((await saved).revision, 2);
+});
+
+test('only the last cold subscriber revalidates a retired GET and fresh checks bypass the queue', async () => {
+  const {client, calls, isDiscarded} = harness();
+  const cold = deferred();
+  const source = client.request('/rules');
+  client.leaveDisplay(cold.promise);
+  const superseded = assert.rejects(client.request('/rules'),isDiscarded);
+  client.leaveDisplay(cold.promise);
+  const immediate = client.request('/rules','GET',undefined,{fresh:true});
+  const current = client.request('/rules');
+  assert.equal(calls.length, 2);
+  calls[1].resolve(response({kind:'preflight'}));
+  assert.equal((await immediate).kind,'preflight');
+  calls[0].resolve(response({kind:'obsolete'}));
+  await source;
+  cold.resolve();
+  await superseded;
+  assert.equal(calls.length,3);
+  calls[2].resolve(response({kind:'fresh display'}));
+  assert.equal((await current).kind,'fresh display');
+});
+
+test('retired reads cannot resume under another session or bypass a rate limit', async () => {
+  for (const outcome of ['session','limit']) {
+    const {client, calls, isDiscarded} = harness();
+    const cold = deferred();
+    const initial = client.request('/targets');
+    client.leaveDisplay(cold.promise);
+    const next = assert.rejects(client.request('/targets'), outcome === 'session' ? isDiscarded : error => error.status === 429);
+    if (outcome === 'session') {
+      const old = assert.rejects(initial, isDiscarded);
+      client.open('second-fixture-only');
+      await old;
+    } else {
+      calls[0].resolve(response({error:'synthetic rate limit'},429));
+      await assert.rejects(initial, error => error.status === 429);
+    }
+    cold.resolve();
+    await next;
+    assert.equal(calls.length,1);
+  }
+});

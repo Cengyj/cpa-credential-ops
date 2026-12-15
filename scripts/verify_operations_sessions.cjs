@@ -403,7 +403,21 @@ async function main() {
 
     await scenario('orphan_read_paginated_and_reconnect', async ({ page, control, connect, tick, capture }) => {
       const panel = page.locator('#ops-orphaned-handling'); await panel.waitFor({ state: 'visible' });
-      assert.equal(await page.locator('#rules-list .quality-rule').count(), 101);
+      // Count actual reachable identities, including the final item on page two.
+      await page.locator('#rule-summary').filter({hasText: '显示 101 / 101 条规则'}).waitFor();
+      const seen = await page.locator('#rules-list').evaluate(async list => {
+        const ids = new Set();
+        for (let pass = 0; pass < 150; pass++) {
+          for (const node of list.querySelectorAll('[data-rule-select]')) ids.add(node.dataset.ruleSelect);
+          if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) break;
+          list.scrollTop += list.clientHeight;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }
+        list.scrollTop = 0;
+        return [...ids];
+      });
+      assert.equal(seen.length, 101);
+      assert.deepEqual(seen, control.rules.map(row => row.id));
       await panel.locator('summary').click();
       await panel.locator('[data-handling-ack]').waitFor();
       assert.equal(await panel.locator('[data-handling-ack]').count(), 1);
