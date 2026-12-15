@@ -1,6 +1,6 @@
 # Credential Ops 的页面、目录与任务查询
 
-这份说明对应 0.35.4 源码上的本地重构，页面标识仍为 15.2.3，内嵌 Go/Sobek 为 2.3.0。没有变更发布版本。官方宿主保持只读。单个共享库通过公开 `/v8` SDK 工作，浏览器只向同源已鉴权的 `/v0/management/plugins/credential-ops/` 发送业务请求。公共 `/v0/resource/plugins/credential-ops/` 只提供静态 GET。插件后台独立验证回环授权后访问官方 `/v8/management/`。
+这份说明对应 Credential Ops 0.35.5、UI 15.2.4 和内嵌 Go/Sobek 2.3.0。官方宿主保持只读。单个共享库通过公开 `/v8` SDK 工作，浏览器只向同源已鉴权的 `/v0/management/plugins/credential-ops/` 发送业务请求。公共 `/v0/resource/plugins/credential-ops/` 只提供静态 GET。插件后台独立验证回环授权后访问官方 `/v8/management/`。
 
 ## 首屏和生命周期
 

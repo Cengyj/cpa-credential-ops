@@ -2,7 +2,7 @@
 
 以下接口使用已鉴权前缀 `/v0/management/plugins/credential-ops`。
 
-## 0.35.4 本地源码的展示目录与手动受理
+## 0.35.5 的展示目录与手动受理
 
 `GET /targets?limit=100&offset=0&view=catalog-v1` 可选。范围和普通目录一致，按公开 `auth_id` 升序返回当前可见投影。普通分页的 `limit` 上限仍为 100。该查询只用于读取，不能建立后台授权。每次还提供 `snapshot`、`provider_directory_verified`、`capabilities` 和可选的供应商诊断。新服务提供 `manual_binding_version=1`，表示手动请求可携带身份版本。
 
