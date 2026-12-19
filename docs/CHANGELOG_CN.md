@@ -1,5 +1,12 @@
 # 版本变更
 
+## 0.35.9 / UI 15.2.7 / Runtime 2.3.0
+
+[Linux amd64 正式版](https://github.com/Cengyj/cpa-credential-ops/releases/tag/v0.35.9) 修复部分网关已返回完整答案，质量运维和智商测试仍显示「回答不完整」的问题。
+
+- 网关先发送无阶段标记的空白助手消息，随后返回唯一明确的 `final_answer` 时，核对已完成的输出和进度快照，再用最终正文判题并记录用量。不会把占位空格拼入答案。
+- 多条实质回答、拒答、未完成和内容冲突仍不足以触发凭证处置。升级后新执行的检测使用修复后的解析器。历史样本、原始响应、规则和处置记录保持原样，不会因升级重跑旧任务。[判定条件](QUALITY_OPERATIONS_ARCHITECTURE_CN.md)
+
 ## 0.35.8 / UI 15.2.7 / Runtime 2.3.0
 
 [正式安装包](https://github.com/Cengyj/cpa-credential-ops/releases/tag/v0.35.8) 适用于 Linux amd64。升级后新执行的样本才会记录原始响应。
