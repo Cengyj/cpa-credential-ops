@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const Version = "0.35.7"
+const Version = "0.35.8"
 
 const maxRuleModels = 50
 const maxManualModels = 16
@@ -151,24 +151,27 @@ type Evidence struct {
 	Path                 string `json:"path"`
 }
 type Sample struct {
-	UpstreamCondition string   `json:"upstream_condition,omitempty"`
-	AnswerMatch       string   `json:"answer_match,omitempty"`
-	Model             string   `json:"model"`
-	Index             int      `json:"index"`
-	ExecutionStatus   string   `json:"execution_status"`
-	QualityVerdict    string   `json:"quality_verdict"`
-	Output            string   `json:"output"`
-	Error             string   `json:"error,omitempty"`
-	Reason            string   `json:"reason,omitempty"`
-	TotalMS           int64    `json:"total_ms"`
-	TTFTMS            *int64   `json:"ttft_ms"`
-	Usage             *Usage   `json:"usage"`
-	JudgeUsage        *Usage   `json:"judge_usage"`
-	ResponseModel     string   `json:"response_model,omitempty"`
-	Comparable        bool     `json:"comparable"`
-	Evidence          Evidence `json:"evidence"`
-	Review            string   `json:"review,omitempty"`
-	ReviewNote        string   `json:"review_note,omitempty"`
+	// The body is detached before a sample enters a run or query snapshot.
+	pendingResponse   *pendingResponse
+	ResponseCapture   *ResponseCapture `json:"response_capture,omitempty"`
+	UpstreamCondition string           `json:"upstream_condition,omitempty"`
+	AnswerMatch       string           `json:"answer_match,omitempty"`
+	Model             string           `json:"model"`
+	Index             int              `json:"index"`
+	ExecutionStatus   string           `json:"execution_status"`
+	QualityVerdict    string           `json:"quality_verdict"`
+	Output            string           `json:"output"`
+	Error             string           `json:"error,omitempty"`
+	Reason            string           `json:"reason,omitempty"`
+	TotalMS           int64            `json:"total_ms"`
+	TTFTMS            *int64           `json:"ttft_ms"`
+	Usage             *Usage           `json:"usage"`
+	JudgeUsage        *Usage           `json:"judge_usage"`
+	ResponseModel     string           `json:"response_model,omitempty"`
+	Comparable        bool             `json:"comparable"`
+	Evidence          Evidence         `json:"evidence"`
+	Review            string           `json:"review,omitempty"`
+	ReviewNote        string           `json:"review_note,omitempty"`
 }
 type SampleSlot struct {
 	Model string `json:"model"`

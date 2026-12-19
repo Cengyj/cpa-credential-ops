@@ -227,7 +227,7 @@ for (const sample of [null, undiagnosed, { ...tokenStop, execution_status: 'runn
 for (const execution_status of ['empty', 'failed', 'running']) {
   const rendered = renderRunEvidence({ ...visualRun, samples: [{ ...run.samples[0], execution_status, output: '' }] });
   assert.doesNotMatch(rendered.samplesHTML, /data-preview-sample/);
-  assert.match(rendered.samplesHTML, execution_status === 'running' ? /正在等待模型返回内容/ : /本次没有返回回答正文/);
+  assert.match(rendered.samplesHTML, execution_status === 'running' ? /正在等待模型返回内容/ : /本次没有保存回答正文/);
 }
 const completedVisual = { ...visualRun, samples: [{ ...run.samples[0], output: visualOutput }] };
 assert.match(renderRunEvidence(completedVisual).samplesHTML, /未判定/);

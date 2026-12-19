@@ -55,8 +55,9 @@ func TestPersistentOAuthUsesResponsesInputAndChatOutput(t *testing.T) {
 					return nil
 				}
 			}
+			attachResponseFile(t, host, e.AuthID, e.AuthIndex)
 			s := host.Execute(t.Context(), e)
-			if calls != 1 || s.Output != "21" || s.ExecutionStatus != "completed" || s.QualityVerdict != "unknown" ||
+			if calls != 1 || s.ResponseCapture == nil || s.ResponseCapture.ID == "" || s.Output != "21" || s.ExecutionStatus != "completed" || s.QualityVerdict != "unknown" ||
 				s.Evidence.Verified || s.ResponseModel != "wire" || s.Usage == nil || s.Usage.Total != 533 {
 				t.Fatal("invalid manual test result", calls, s)
 			}

@@ -653,6 +653,20 @@
   <footer class="quality-detail-footer" hidden><button type="button" id="quality-detail-cancel" class="text-button" hidden>取消检测</button><button type="button" id="quality-detail-export" class="subtle small"><svg class="control-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10m-3.5-3.5L10 12.5l3.5-3.5m-10 4v2.5A1.5 1.5 0 0 0 5 17h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>导出记录</button></footer>
 </dialog>
 <dialog aria-labelledby="evidence-title" id="evidence-dialog" class="wide-dialog"><div class="dialog-heading"><div><h2 id="evidence-title">样本条件与证据</h2><p class="answer-dialog-context" id="evidence-context" hidden></p></div><button class="subtle" data-close="evidence-dialog">关闭</button></div><div id="evidence-content"></div></dialog>
+<dialog id="response-dialog" class="wide-dialog" aria-labelledby="response-title" aria-describedby="response-context response-summary">
+  <header class="dialog-heading"><h2 id="response-title">原始响应</h2><button type="button" class="subtle" data-close="response-dialog" autofocus>关闭</button></header>
+  <div class="response-content">
+    <p id="response-context"></p>
+    <p id="response-summary" class="field-note"></p>
+    <p id="response-status" role="status"></p>
+    <pre id="response-body" tabindex="0" aria-label="已保存的原始响应" dir="ltr" hidden></pre>
+  </div>
+  <footer class="response-actions">
+    <p class="field-note">普通记录导出不含原始响应。下载的文本可能包含隐私信息，请谨慎分享。</p>
+    <button type="button" id="response-retry" class="subtle small" hidden>重新读取</button>
+    <button type="button" id="response-download" class="subtle small" hidden>下载文本</button>
+  </footer>
+</dialog>
 <dialog aria-labelledby="release-title" id="release-dialog" class="release-dialog"><div class="dialog-heading"><h2 id="release-title">人工解除质量暂停</h2><button class="subtle" data-close="release-dialog">关闭</button></div><p>只释放身份、归属与动作版本匹配的暂停。</p><div id="release-feedback" class="notice hidden" role="status" aria-live="polite"></div><div id="release-preview"></div><div class="release-consequence"><strong>解除后，相关规则继续停止</strong><p>旧失败计数清零。人工禁用、原生冷却和其他归属的限制继续生效；需另行显式恢复检测规则。</p></div><div class="button-row end"><button class="subtle" data-close="release-dialog">取消</button><button id="release-refresh" class="subtle hidden">刷新并核对状态</button><button id="release-confirm" class="danger">确认解除，保持检测停止</button></div></dialog>
 <dialog aria-labelledby="preview-title" id="preview-dialog" class="preview-dialog">
       <div class="dialog-heading">
@@ -670,5 +684,5 @@
         ></iframe>
       </div>
     </dialog>
-<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.6"}</script>
+<script type="application/json" id="build-info">{"application":"credential-ops","ui_version":"15.2.7"}</script>
 </body></html>

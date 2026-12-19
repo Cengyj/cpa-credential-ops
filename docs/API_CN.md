@@ -2,6 +2,23 @@
 
 插件接口使用已鉴权前缀 `/v0/management/plugins/credential-ops`。下文以 `/v8/management/` 开头的路径是 CPA 自身的完整管理路径。
 
+## 按样本读取原始响应
+
+自 0.35.8 起，`GET /runs/detail?id=<运行ID>` 中的 `samples[]` 和 `controls[]` 可以包含 `response_capture`。`output` 仍为提取出的答复，空字符串也可能对应一段已读取的原始响应。旧记录和未发起模型请求的样本可以没有该字段。列表、普通详情、审计和常规导出不附带独立保存的原文。
+
+仅在需要时，以同一运行的 `id` 和对应的 `response_capture.id` 请求 `GET /runs/response?id=<运行ID>&ref=<32位小写十六进制引用>`。每次请求均须通过 CPA 管理鉴权。成功时返回 `{"run_id":"…","capture":{…},"body":"…"}`，设置 `Cache-Control: no-store`。解开外层 JSON 后，`body` 是可直接保存的 UTF-8 文本，可能包含换行、残缺 JSON 或非成功 HTTP 的错误信息，客户端应按纯文本展示。
+
+|字段|含义|
+|---|---|
+|`source`|`provider` 为直连上游的 HTTP 正文，`management` 为 CPA API-call 回执内层的 `body`，`host` 为官方 SDK 交给插件的内容，可能已由 CPA 转换协议。|
+|`format`、`http_status`|`sse`、`json`、`chunks` 或 `text`。无分隔符的回调片段按接收顺序拼接。未取得 HTTP 状态时省略状态码。|
+|`received_bytes`、`stored_bytes`|插件实际读取与保存的正文字节数，按 UTF-8 计。读取中断时无法推断上游原本会发送多少字节。|
+|`read_incomplete`、`truncated`、`redacted`|分别表示未读完、仅保存部分内容、已遮盖字段。省略等同于 `false`。脱敏标记可能长于原值。|
+|`diagnostic`|可选的固定诊断说明，不含任意上游错误字符串。判题仍使用原有执行状态和质量判定。|
+|`unavailable`|没有正文引用时可为 `empty`、`sensitive`、`binary`、`unverified`、`capacity`，依次表示未取得正文、敏感内容无法安全分离、非文本、来源未核实或空间不足。|
+
+只接受各一次 `id` 与 `ref`。参数无效返回 400，跨任务、引用失效、历史清理或正文因限额被回收时返回 404。正文先于测试结果过期时，样本仍保留最初的留存摘要。重读只查本地库，不重放模型请求。参见[留存范围与清理](PERSISTENCE_CN.md#模型响应正文)。
+
 ## 0.35.6 的思考强度目录
 
 智商测试可用当前浏览器的管理权限读取同源 `GET /v8/management/routing/model-definitions/codex`。请求不带查询参数或正文，不跟随重定向。仅当 `/targets` 中可用的 Codex OAuth 账户缺少注册模型对应的 `reasoning` 键时查询。响应须有 `channel: "codex"` 和 `models` 数组。页面仅按唯一且精确匹配的 `id` 使用 `thinking.levels`、`max`、`zero_allowed` 与 `dynamic_allowed`。已有的显式空值和限制始终保留。
@@ -89,7 +106,7 @@
 >
 > 新建或明确改选固定规则时，可在规则保存或范围预览请求提供 `expected_target_object_type`，并提供 `auth_id`、`provider` 和 `target_auth_index`。来源或定位发生变化返回 409。服务器在读取当前目录后记录已核实的 `target_object_type`。老客户端省略预期来源时，以服务端受理时的目录为准。
 >
-> 摘要仅投影已记录的三种 `samples[].evidence.path` 值，即 `provider_config_probe`、`provider_native_probe` 和 `cpa_management_probe`。未保存或未识别的路径省略。样本执行状态、错误与答案判定分别保留。完整冻结配置和原始样本见鉴权接口 `GET /v0/management/plugins/credential-ops/runs/detail?id=运行ID`。
+> 摘要仅投影已记录的三种 `samples[].evidence.path` 值，即 `provider_config_probe`、`provider_native_probe` 和 `cpa_management_probe`。未保存或未识别的路径省略。样本执行状态、错误与答案判定分别保留。完整冻结配置和已处理样本见鉴权接口 `GET /v0/management/plugins/credential-ops/runs/detail?id=运行ID`。
 >
 > 0.15.0 新增鉴权账号安全操作和本地完成接口，见 [重置 2FA 与退出设备](OPENAI_ACCOUNT_SECURITY_CN.md)。
 

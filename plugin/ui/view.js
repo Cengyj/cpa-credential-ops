@@ -100,7 +100,7 @@ const evidenceBoolean = (value, yes, no) => value === true ? yes : value === fal
 const evidenceFact = (label, value, className = '') =>
   `<div${className ? ` class="${escapeHTML(className)}"` : ''}><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(evidenceValue(value))}</dd></div>`;
 const evidenceFacts = (pairs) => `<dl class="evidence-facts">${pairs.map(([label, value]) => evidenceFact(label, value)).join('')}</dl>`;
-const evidenceJSON = (object) => `<details class="raw-evidence"><summary>原始 JSON</summary><pre>${escapeHTML(JSON.stringify(object, null, 2))}</pre></details>`;
+const evidenceJSON = (label, object) => `<details class="raw-evidence"><summary>${label}</summary><pre>${escapeHTML(JSON.stringify(object, null, 2))}</pre></details>`;
 const judgeName = (mode) => ({ deterministic: '标准答案判定', manual: '人工评审', llm: '独立模型判题' })[mode] || evidenceValue(mode);
 const reviewName = (verdict) => ({ correct: '正确', incorrect: '错误', unknown: '无法判断' })[verdict] || '未评审';
 const completedSample = (sample) => !!sample.execution_status && !['pending', 'queued', 'running', 'cancelling', 'canceling'].includes(sample.execution_status);
@@ -422,7 +422,36 @@ function renderFrozenConditions(run, credentialLabel) {
     ['关联规则', config.rule_id || '无'], ['规则版本', config.rule_revision],
     ['判题模板', judge.template_version],
   ])}</details>
-  ${evidenceJSON({ config, source: run.source, status: run.status, action_status: run.action_status, credential_action: run.credential_action, upstream_condition: run.upstream_condition, preflight_detail: run.preflight_detail, skip_detail: run.skip_detail, error: run.error || null })}`;
+  ${evidenceJSON('检测配置与状态 JSON', { config, source: run.source, status: run.status, action_status: run.action_status, credential_action: run.credential_action, upstream_condition: run.upstream_condition, preflight_detail: run.preflight_detail, skip_detail: run.skip_detail, error: run.error || null })}`;
+}
+
+const captureSources = { provider: '供应商直连响应', management: 'CPA 管理接口转交的响应', host: 'CPA 交给插件的回调内容' };
+const captureFormats = { json: 'JSON', sse: 'SSE 事件流', text: '文本', chunks: '回调片段拼接' };
+const captureOmissions = {
+  sensitive: '检测到敏感内容，未保存原文。', binary: '响应包含非文本数据，未保存原文。',
+  empty: '未读取到响应正文。', capacity: '已达到存储上限，未保存原文。', unverified: '无法核实响应来源，未保存原文。',
+};
+
+export function responseSummary(capture) {
+  if (!capture) return '本条记录未保存原始响应，无法补录。';
+  const parts = [Object.hasOwn(captureSources, capture.source) ? captureSources[capture.source] : '响应来源未知'];
+  if (Object.hasOwn(captureFormats, capture.format)) parts.push(captureFormats[capture.format]);
+  if (Number.isInteger(capture.http_status) && capture.http_status > 0) parts.push(`HTTP ${capture.http_status}`);
+  for (const [label, bytes] of [['读取', capture.received_bytes], ['留存', capture.stored_bytes]]) {
+    if (Number.isSafeInteger(bytes) && bytes >= 0) parts.push(`${label} ${bytes.toLocaleString('zh-CN')} 字节`);
+  }
+  if (capture.read_incomplete) parts.push('读取中断');
+  if (capture.truncated) parts.push('仅保存部分内容');
+  if (capture.redacted) parts.push('已脱敏');
+  if (capture.diagnostic) parts.push(capture.diagnostic);
+  if (capture.unavailable || !capture.id) parts.push(Object.hasOwn(captureOmissions, capture.unavailable)
+    ? captureOmissions[capture.unavailable] : '未保存原文。');
+  return parts.join(' · ');
+}
+
+function responseButton(capture, label = '原始响应') {
+  if (capture?.unavailable || !/^[a-f0-9]{32}$/.test(capture?.id)) return '';
+  return `<button type="button" class="text-button" data-response-ref="${capture.id}" aria-haspopup="dialog">${label}</button>`;
 }
 
 export function renderSampleEvidence(sample = {}, manual = false, credentialLabel = sample.evidence?.auth_id, supplier = false) {
@@ -435,7 +464,9 @@ export function renderSampleEvidence(sample = {}, manual = false, credentialLabe
   const findings = evidenceFacts([
     ['判题 / 执行说明', explanation],
     ...(response ? [['上游响应', response]] : []),
-  ]);
+  ]) + (!sample.response_capture && !completedSample(sample) ? '' : `<div class="response-evidence">
+    <h3>原始响应</h3><p>${escapeHTML(responseSummary(sample.response_capture))}</p>
+    ${responseButton(sample.response_capture, '查看原始响应')}</div>`);
   const route = evidenceFacts([
     ['选择的模型', sample.model || sample.request_model],
     ['请求模型', evidence.requested_model], ['宿主解析模型', evidence.resolved_model],
@@ -457,7 +488,7 @@ export function renderSampleEvidence(sample = {}, manual = false, credentialLabe
       ['最终载荷配置版本', evidence.payload_config_version],
       ['最终载荷指纹', evidence.payload_fingerprint],
       ['原始条件说明', evidence.reason], ['原始判题 / 执行说明', sample.reason || sample.error],
-    ])}</details>${evidenceJSON(copy)}`;
+    ])}</details>${evidenceJSON('样本记录 JSON', copy)}`;
   if (!manual) return `<div class="evidence-verdict sample-statuses">${sampleStates(sample)}</div>${findings}
     <h3>模型与执行路径</h3>${route}<h3>耗时与用量</h3>${evidenceFacts([...metrics, ...review])}${diagnostics}`;
   const hasReview = sample.review || sample.review_note || sample.judge_usage;
@@ -503,14 +534,15 @@ function renderAnswer(sample, recordIndex, ordinal, isActive, { control, simple,
     ['logic', 'random'].includes(question?.kind) && typeof question.answer === 'string' && /^-?\d{1,20}$/.test(question.answer);
   const pending = ['pending', 'queued', 'running'].includes(sample.execution_status);
   const pendingText = reading || qualityDetail ? '正在等待模型返回内容。' : '正在等待回答，取得结果后会在这里更新。';
-  const missingText = reading || qualityDetail ? '本次没有返回回答正文。' : '本次没有取得回答内容，请查看执行状态。';
+  const missingText = reading || qualityDetail ? '本次没有保存回答正文。' : '本次没有取得回答内容，请查看执行状态。';
   const review = sample.review || 'unknown';
   const idPrefix = qualityDetail ? 'quality-' : '';
   const statusHTML = qualityDetail ? qualitySampleStatus(sample) : simple ? readingStatus(sample) : `<div class="sample-statuses">${sampleStates(sample)}</div>`;
   const actions = control ? '' : `<div class="sample-actions" data-part="actions">
     ${!inlinePreview && (output.length > 1500 || output.split("\n").length > 12) ? `<button class="text-button" data-expand-sample="${recordIndex}" data-partial-output="${partial}" aria-expanded="false">${partial ? '展开已接收内容' : '展开完整回答'}</button>` : ''}
     ${inlinePreview ? `<button type="button" class="text-button" data-replay-sample="${recordIndex}" data-part="replay" hidden>重播动画</button>` : ''}
-    <button class="text-button" data-copy-sample="${recordIndex}" ${!output ? 'disabled' : ''}>复制原文</button>
+    <button class="text-button" data-copy-sample="${recordIndex}" title="复制已提取的回答正文" ${!output ? 'disabled' : ''}>复制原文</button>
+    ${responseButton(sample.response_capture)}
     ${isHTML && !previewTooLarge ? `<button class="text-button" data-preview-sample="${recordIndex}">${inlinePreview ? partial ? '放大部分作品' : '放大作品' : partial ? '预览部分 HTML / SVG' : '预览 HTML / SVG'}</button>` : ''}
     <button class="text-button" data-evidence-sample="${recordIndex}">${simple ? '执行详情' : '条件详情'}</button>
   </div>`;

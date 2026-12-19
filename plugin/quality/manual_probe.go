@@ -567,23 +567,30 @@ func (h *NativeHost) executeManualFileProbe(ctx context.Context, e Execution) (s
 	if r.proxy != "" {
 		request["proxy_url"] = r.proxy
 	}
+	capture := h.responseRecorder(e, "management", r.sensitiveText)
+	defer capture.attach(&s)
 	var response managementProbeResponse
 	if err := h.Management.request(ctx, http.MethodPost, "/v8/management/requests/api-call", request, &response, int64(wireLimit)*6+16384); err != nil {
+		capture.ReadIncomplete = true
 		s.Error = scrubError(err)
 		return
 	}
+	capture.httpBody(response.StatusCode, []byte(response.Body))
 	after, err := h.manualFileRoute(ctx, e.AuthID, e.AuthIndex)
 	if err != nil || !sameManualProbeSnapshot(after.snapshot, r.snapshot) || after.wireModel(e.Model) != wire {
+		capture.Unavailable = "unverified"
 		s.Evidence.ConditionsChanged = true
 		s.Error = "定向探测期间凭证、路由或停用状态已变化。"
 		return
 	}
+	capture.guards = append(capture.guards, after.sensitiveText)
 	s.Evidence.AuthID, s.Evidence.RequestedModel, s.Evidence.PayloadFingerprint = e.AuthID, e.Model, fingerprint(fields)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		s.Error = fmt.Sprintf("upstream HTTP %d", response.StatusCode)
 		return
 	}
 	if len(response.Body) > wireLimit {
+		capture.Diagnostic = "响应超过本轮传输上限"
 		s.Error = "上游响应超过本轮传输上限。"
 		return
 	}
@@ -605,12 +612,14 @@ func (h *NativeHost) executeManualFileProbe(ctx context.Context, e Execution) (s
 			}
 		}
 	}
+	capture.parsed(err, model, wire, output)
 	limited := errors.Is(err, errResponseTokenLimit)
 	if model != wire || !limited && (err != nil || strings.TrimSpace(output) == "") || len(output) > limit {
 		s.ExecutionStatus, s.Error = "incomplete", "无法确认上游模型或完整回答。"
 		return
 	}
-	if r.sensitiveText(output) || after.sensitiveText(output) || r.sensitiveText(model) {
+	if capture.unsafeAnswer(output) || capture.unsafeAnswer(model) {
+		capture.Unavailable = "sensitive"
 		s.ExecutionStatus, s.Error = "incomplete", "响应包含敏感凭据信息，已隐藏。"
 		return
 	}

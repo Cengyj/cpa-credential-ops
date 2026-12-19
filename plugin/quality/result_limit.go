@@ -149,6 +149,9 @@ func (en *Engine) clearRuleHistory() (historyClearResult, error) {
 	}
 	err := en.store.Write(func(tx *bolt.Tx) error {
 		for id, run := range archive {
+			if err := pruneRunResponses(tx, id, nil); err != nil {
+				return err
+			}
 			if err := put(tx, "runs", id, run); err != nil {
 				return err
 			}
@@ -451,6 +454,9 @@ func (en *Engine) pruneResultCountsLocked(ruleID string, authIDs ...string) erro
 	var rules map[string]*Rule
 	if err := en.store.Write(func(tx *bolt.Tx) error {
 		for _, r := range trims {
+			if err := pruneRunResponses(tx, r.ID, r); err != nil {
+				return err
+			}
 			if err := put(tx, "runs", r.ID, r); err != nil {
 				return err
 			}

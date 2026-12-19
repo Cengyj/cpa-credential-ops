@@ -49,6 +49,7 @@ import {
   renderHistoryResult,
   renderQualityDetail,
   renderSampleEvidence,
+  responseSummary,
   renderRuleActivityContext,
   renderOrphanedHandling,
   renderScopeDispatch,
@@ -954,9 +955,84 @@ export function createEvaluation(shell) {
 
   const detailDialog = $('quality-detail');
   let qualityDetail = null;
+  const responseDialog = $('response-dialog');
+  let responseRead = null;
+
+  function clearResponse() {
+    responseRead = null;
+    if (responseDialog.open) responseDialog.close();
+    for (const id of ['response-context', 'response-summary', 'response-status', 'response-body']) $(id).textContent = '';
+    for (const id of ['response-download', 'response-retry', 'response-body']) $(id).hidden = true;
+  }
+
+  responseDialog.addEventListener('close', () => { if (!responseDialog.open) clearResponse(); });
+
+  function capturedSample(run, ref) {
+    const matches = sample => sample.response_capture?.id === ref && !sample.response_capture.unavailable;
+    return run?.samples?.find(matches) || run?.controls?.find(matches);
+  }
+
+  function currentResponse(read) {
+    if (!read || read !== responseRead || !responseDialog.open || !state.connected || !pageDisplayed() ||
+        read.epoch !== client.epoch || read.generation !== shell.generation) return false;
+    if (read.detail && (!detailDialog.open || read.detail !== qualityDetail)) return false;
+    const run = read.detail ? read.detail.run : state.run;
+    return run?.status !== 'unavailable' && (run?.id || run?.run_id) === read.id && !!capturedSample(run, read.ref);
+  }
+
+  // Raw text lives only in the open dialog. Never attach it to a run or its JSON export.
+  async function readResponse(ref, detail) {
+    if (!state.connected || !pageDisplayed() || !/^[a-f0-9]{32}$/.test(ref)) return;
+    const run = detail ? detail.run : state.run;
+    const id = run?.id || run?.run_id;
+    const sample = capturedSample(run, ref);
+    if (!id || !sample || run.status === 'unavailable') {
+      notice('这条样本已不可用，请重新打开运行详情。');
+      return;
+    }
+    const read = responseRead = { id, ref, detail, epoch: client.epoch, generation: shell.generation };
+    const kind = run.controls?.includes(sample) ? '对照样本' : '样本';
+    const ordinal = Number.isInteger(sample.index) && sample.index >= 0 ? ` ${sample.index + 1}` : '';
+    $('response-context').textContent = `${kind}${ordinal} · ${sample.model || sample.request_model || '模型未知'}`;
+    $('response-summary').textContent = responseSummary(sample.response_capture);
+    $('response-status').textContent = '正在读取原始响应…';
+    $('response-body').textContent = '';
+    $('response-body').hidden = $('response-download').hidden = $('response-retry').hidden = true;
+    if (!responseDialog.open) responseDialog.showModal();
+    responseDialog.querySelector('.response-content').scrollTop = 0;
+    try {
+      const result = await api(`/runs/response?id=${encodeURIComponent(id)}&ref=${ref}`, 'GET', undefined, { fresh: true });
+      if (!currentResponse(read)) return;
+      if (result?.run_id !== id || result.capture?.id !== ref || typeof result.body !== 'string') {
+        $('response-status').textContent = '无法核实原始响应与当前样本的关联，未显示内容。';
+        return;
+      }
+      $('response-summary').textContent = responseSummary(result.capture);
+      $('response-status').textContent = '';
+      $('response-body').textContent = result.body;
+      $('response-body').hidden = $('response-download').hidden = false;
+    } catch (error) {
+      if (!currentResponse(read) || isDiscarded(error)) return;
+      const removed = error.status === 404 || error.status === 410;
+      $('response-status').textContent = removed ? '原始响应已清理或不可用。'
+        : error.status === 403 ? '当前浏览器无权读取原始响应。'
+        : error.status === 429 ? '读取过于频繁，请稍后重试。' : '读取原始响应失败，请稍后重试。';
+      $('response-retry').hidden = removed || error.status === 403;
+    }
+  }
+
+  $('response-retry').addEventListener('click', () => {
+    if (currentResponse(responseRead)) void readResponse(responseRead.ref, responseRead.detail);
+  });
+  $('response-download').addEventListener('click', () => {
+    if (!currentResponse(responseRead) || $('response-body').hidden) return;
+    downloadFile(new Blob([$('response-body').textContent], { type: 'text/plain;charset=utf-8' }),
+      `credential-ops-response-${responseRead.ref}.txt`);
+  });
 
   function openQualityDetail(id) {
     if (!id) throw new Error('接口未返回任务 ID。');
+    if (responseRead) clearResponse();
     clearTimeout(qualityDetail?.timer);
     qualityDetail = { id, run: null, read: 0, timer: null };
     $('quality-detail-content').replaceChildren();
@@ -982,6 +1058,7 @@ export function createEvaluation(shell) {
       const run = reply.run || reply;
       patchView($('quality-detail-content'), renderQualityDetail(run, state.rules, { sampleOffset: detail.sampleOffset }));
       detail.run = run;
+      if (responseRead?.detail && !currentResponse(responseRead)) clearResponse();
       $('quality-detail-message').textContent = '';
       $('quality-detail-retry').hidden = true;
       $('quality-detail-cancel').hidden = !active(run);
@@ -998,6 +1075,7 @@ export function createEvaluation(shell) {
       $('quality-detail-retry').hidden = false;
       if (error.status === 404) {
         detail.run = null;
+        if (responseRead?.detail) clearResponse();
         $('quality-detail-content').replaceChildren();
         detailDialog.querySelector('footer').hidden = true;
       }
@@ -1012,6 +1090,7 @@ export function createEvaluation(shell) {
 
   detailDialog.addEventListener('close', () => {
     if (detailDialog.open) return;
+    if (responseRead?.detail) clearResponse();
     clearTimeout(qualityDetail?.timer);
     qualityDetail = null;
     $('quality-detail-content').replaceChildren();
@@ -1043,6 +1122,7 @@ export function createEvaluation(shell) {
 
   function renderRun() {
     const run = state.run;
+    if (responseRead && !responseRead.detail && !currentResponse(responseRead)) clearResponse();
     $('history-return').hidden = !run || state.historyOrigin?.id !== (run.id || run.run_id);
     if (!run) {
       for (const id of ['run-content', 'task-actions', 'run-feedback', 'run-rerun', 'run-load-config', 'run-export', 'run-cancel']) $(id).classList.add('hidden');
@@ -1332,6 +1412,7 @@ export function createEvaluation(shell) {
     if (sequence === state.reads[key]) reading.delete(key);
   }
   function leaveDisplay() {
+    clearResponse();
     for (const key of reading) {
       interrupted.add(key);
       state.reads[key]++;
@@ -1436,6 +1517,7 @@ export function createEvaluation(shell) {
     let closedRun = '';
     if (qualityDetail && (owned(qualityDetail.run) || state.activityRows?.some(run => owned(run) && (run.id || run.run_id) === qualityDetail.id))) {
       closedRun = qualityDetail.id; clearTimeout(qualityDetail.timer); qualityDetail = null;
+      if (responseRead?.detail) clearResponse();
       for (const name of ['preview-dialog', 'evidence-dialog', 'quality-detail']) $(name).close();
       $('safe-preview').srcdoc = ''; $('evidence-content').replaceChildren();
     }
@@ -2551,15 +2633,19 @@ export function createEvaluation(shell) {
     }
   }
 
-  function exportRun(run) {
-    if (!run) return;
-    const blob = new Blob([JSON.stringify(run, null, 2)], { type: 'application/json' });
+  function downloadFile(blob, filename) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `credential-ops-${run.id || run.run_id || 'run'}.json`;
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function exportRun(run) {
+    if (!run) return;
+    downloadFile(new Blob([JSON.stringify(run, null, 2)], { type: 'application/json' }),
+      `credential-ops-${run.id || run.run_id || 'run'}.json`);
   }
 
   async function dispatchClick(event) {
@@ -2569,6 +2655,8 @@ export function createEvaluation(shell) {
       if (button?.closest('.quality-run-row')) button.focus({ preventScroll: true });
     }
     if (!button) return;
+    if (button.dataset.responseRef) return readResponse(button.dataset.responseRef, detailDialog.open ? qualityDetail : null);
+    if (button.dataset.close === 'response-dialog') return clearResponse();
     if (button.dataset.deleteRun) { confirmHistoryDelete(button.dataset.deleteRun); return; }
     if (button.dataset.close) {
       closeSurface(button.dataset.close);
@@ -3166,6 +3254,7 @@ export function createEvaluation(shell) {
   });
 
   function reset() {
+    clearResponse();
     $('rule-command-note').hidden = true;
     $('rule-command-note').textContent = '';
     deletedRuleIDs.clear(); deletingRuleCommands.clear(); ruleCleanupGeneration++;
@@ -3289,6 +3378,7 @@ export function createEvaluation(shell) {
   }
 
   function suspend(persisted) {
+    clearResponse();
     clearTimeout(state.poll);
     clearTimeout(operationsPoll);
     clearTimeout(qualityDetail?.timer);

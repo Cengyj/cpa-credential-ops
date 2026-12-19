@@ -185,12 +185,16 @@ func (en *Engine) executeTask(task *executionTask) {
 					// Append under the engine lock. Older samples are immutable here;
 					// the longer slice becomes visible only after its transaction commits.
 					current := *en.runs[id]
+					change := changes()
+					if sample.pendingResponse != nil {
+						change.response, sample.pendingResponse = sample.pendingResponse, nil
+						change.response.runID = id
+					}
 					if control {
 						current.Controls = append(current.Controls, sample)
 					} else {
 						current.Samples = append(current.Samples, sample)
 					}
-					change := changes()
 					change.runs[id] = &current
 					saveErr := en.commitLocked(change)
 					en.mu.Unlock()

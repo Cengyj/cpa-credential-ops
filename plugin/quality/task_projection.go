@@ -364,6 +364,11 @@ func ruleCommandTaskKey(tx *bolt.Tx, key string) (string, error) {
 }
 
 func deleteQualityTaskRow(tx *bolt.Tx, bucket, key string) error {
+	if bucket == "runs" {
+		if err := pruneRunResponses(tx, key, nil); err != nil {
+			return err
+		}
+	}
 	if bucket == ruleCommandsBucket {
 		if err := updateRuleCommandIntegrity(tx, []byte(key), tx.Bucket([]byte(bucket)).Get([]byte(key)), nil); err != nil {
 			return err

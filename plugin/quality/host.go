@@ -401,11 +401,16 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 	if limit < 1024 {
 		limit = 262144
 	}
+	capture := h.responseRecorder(e, "host")
+	defer capture.attach(&s)
+	checkResponseFile := capture.protectHostResponse(ctx, h, e)
 	collector := newCollector(limit)
 	if req.Stream {
 		collector = newNativeStreamCollector(limit)
 		var opened pluginapi.HostModelStreamResponse
 		err = h.call(ctx, "host.model.execute_stream", req, &opened)
+		capture.HTTPStatus = opened.StatusCode
+		capture.ReadIncomplete = true
 		if opened.StreamID != "" {
 			var once sync.Once
 			closeStream := func() {
@@ -435,13 +440,21 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 				if err = h.call(ctx, "host.model.stream_read", pluginapi.HostModelStreamReadRequest{StreamID: opened.StreamID}, &chunk); err != nil {
 					break
 				}
+				if collector.pendingMetadata && startsHostRecord(chunk.Payload) {
+					capture.endRecord()
+				}
+				capture.receive(chunk.Payload)
 				if chunk.Error != "" {
 					err = fmt.Errorf("upstream stream error")
 					break
 				}
+				capture.ReadIncomplete = !chunk.Done
 				if len(chunk.Payload) > 0 {
 					if err = collector.FeedHostChunk(chunk.Payload); err != nil {
 						break
+					}
+					if len(collector.pending) == 0 {
+						capture.endRecord()
 					}
 					if s.TTFTMS == nil && collector.text.Len() > 0 {
 						ms := time.Since(start).Milliseconds()
@@ -461,7 +474,9 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 	} else {
 		var response pluginapi.HostModelExecutionResponse
 		err = h.call(ctx, "host.model.execute", req, &response)
+		capture.ReadIncomplete = err != nil
 		if err == nil {
+			capture.httpBody(response.StatusCode, response.Body)
 			if response.StatusCode < 200 || response.StatusCode >= 300 {
 				err = fmt.Errorf("upstream HTTP %d", response.StatusCode)
 			} else if len(response.Body) > limit {
@@ -471,12 +486,21 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 			}
 		}
 	}
+	checkResponseFile()
 	s.Output = collector.text.String()
 	s.Usage = collector.usage
 	s.ResponseModel = collector.model
+	capture.parsed(err, s.ResponseModel, "", s.Output)
+	if capture.unsafeAnswer(s.Output) || capture.unsafeAnswer(s.ResponseModel) {
+		capture.Unavailable = "sensitive"
+		s.Output, s.ResponseModel, s.Usage = "", "", nil
+		s.ExecutionStatus, s.Error = "incomplete", "响应包含敏感配置内容，已隐藏。"
+		return s
+	}
 	if err != nil {
 		var withStatus interface{ StatusCode() int }
 		if errors.As(err, &withStatus) && withStatus.StatusCode() >= 400 && withStatus.StatusCode() <= 599 {
+			capture.HTTPStatus = withStatus.StatusCode()
 			s.Error = fmt.Sprintf("upstream HTTP %d", withStatus.StatusCode())
 		} else {
 			s.Error = scrubError(err)
@@ -484,14 +508,17 @@ func (h *NativeHost) Execute(ctx context.Context, e Execution) (s Sample) {
 		return s
 	}
 	if collector.refusal {
+		capture.Diagnostic = "收到拒答"
 		s.ExecutionStatus = "refused"
 		s.Reason = "refusal is not quality evidence"
 		return s
 	}
 	if collector.finish != "stop" {
+		capture.Diagnostic = "没有收到可确认成功的完成状态"
 		s.ExecutionStatus = "incomplete"
 		s.Reason = "missing or truncated completion"
 		if collector.finish == "length" {
+			capture.Diagnostic = "上游报告已达到输出令牌上限"
 			s.Reason = errResponseTokenLimit.Error()
 		}
 		return s

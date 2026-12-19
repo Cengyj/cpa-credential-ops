@@ -13,6 +13,7 @@ import (
 
 // changeSet publishes a state transition only after all of its records are durable.
 type changeSet struct {
+	response            *pendingResponse
 	ruleCommand         *ruleCommandRecord
 	hostInput           *Config
 	settings            *Config
@@ -98,6 +99,11 @@ func (en *Engine) commitLocked(c *changeSet) error {
 		}
 		for id, r := range c.rules {
 			if err := put(tx, "rules", id, r); err != nil {
+				return err
+			}
+		}
+		if c.response != nil {
+			if err := saveResponse(tx, c.response, en.cfg.MaxStorageBytes); err != nil {
 				return err
 			}
 		}

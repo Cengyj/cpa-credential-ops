@@ -60,6 +60,8 @@ func (en *Engine) Handle(ctx context.Context, req pluginapi.ManagementRequest) p
 		}
 	case "GET /runs":
 		result, err = en.QueryRuns(req.Query)
+	case "GET /runs/response":
+		result, err = en.responseDetail(req.Query)
 	case "GET /runs/detail":
 		if key := req.Query.Get("idempotency_key"); key != "" && req.Query.Get("id") == "" {
 			result, err = en.runByReceipt(key)

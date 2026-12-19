@@ -185,12 +185,27 @@ dialog .button-row.end { margin-top: 22px; padding-top: 18px; border-top: 1px so
 .connection-build { margin-right: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 #action-name-field { margin-top: 16px; }
 .wide-dialog { width: min(880px,calc(100% - 40px)); }
+.response-evidence { margin-block: 12px; padding: 12px 14px; border-radius: 8px; background: var(--bg); font-size: 12px; overflow-wrap: anywhere; }
+.response-evidence h3 { margin: 0 0 4px; font-size: 13px; }
+.response-evidence p { color: var(--muted); }
+.response-evidence button { padding: 6px 0 0; font-size: 12px; }
+#response-dialog { --inset: clamp(14px, 3vw, 24px); padding: 0; overflow: hidden; }
+#response-dialog[open] { display: flex; flex-direction: column; }
+#response-dialog > .dialog-heading, .response-actions { flex: none; margin: 0; padding: 10px var(--inset); }
+#response-dialog > .dialog-heading { border-bottom: 1px solid var(--border); }
+#response-title { font-size: 16px; }
+.response-content { min-height: 0; padding: 14px var(--inset); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; font-size: 13px; }
+#response-summary { margin-top: 4px; }
+#response-status:not(:empty) { margin-top: 12px; }
+#response-body { margin: 14px 0 0; padding: 14px; max-height: none; background: var(--bg); color: var(--ink); border-radius: 8px; font: 12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.response-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; border-top: 1px solid var(--border); }
+.response-actions .field-note { flex: 1 1 240px; margin: 0; }
 #quality-detail { width: min(740px, calc(100% - 24px)); padding: 0; overflow: hidden; background: var(--record-surface); }
 #quality-detail[open] { display: flex; flex-direction: column; }
 #quality-detail > .dialog-heading, .quality-detail-footer { flex: none; margin: 0; padding: 10px 24px; background: var(--record-surface); }
 #quality-detail > .dialog-heading { border-bottom: 1px solid var(--border); }
 /* Keep the close control beside the title, clear of CPA's overlaid toolbar. */
-html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) #quality-detail > .dialog-heading { justify-content: flex-start; }
+html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) :is(#quality-detail, #response-dialog) > .dialog-heading { justify-content: flex-start; }
 #quality-detail-title { margin: 0; font-size: 15px; font-weight: 600; }
 .quality-detail-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 20px 24px; }
 #quality-detail-message:not(:empty) { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
@@ -265,7 +280,7 @@ html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) #quality
 }
 @media (max-width: 768px) {
   /* The mobile shell overlays controls in both upper corners. */
-  html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) #quality-detail > .dialog-heading { padding-block-start: 72px; }
+  html.embedded:is(.host-floating-tools, :not([data-host-tools-checked])) :is(#quality-detail, #response-dialog) > .dialog-heading { padding-block-start: 72px; }
 }
 @media (max-width: 520px) {
   #quality-detail { max-height: calc(100dvh - 20px); }

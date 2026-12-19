@@ -373,7 +373,7 @@ async function main() {
     }
     for (const output of ['', '这是一份纯文本回答。', 'Explain <svg> and <html> tags as literal text.', '&lt;svg&gt;escaped source&lt;/svg&gt;']) {
       publish([sample(output, { execution_status: output ? 'completed' : 'empty' })]); await refresh(); assert.equal(await card(0).locator('[data-inline-preview],[data-preview-sample]').count(), 0);
-      assert(await card(0).locator('.answer-text').isVisible()); assert.equal(await card(0).locator('.answer-text').textContent(), output || '本次没有返回回答正文。');
+      assert(await card(0).locator('.answer-text').isVisible()); assert.equal(await card(0).locator('.answer-text').textContent(), output || '本次没有保存回答正文。');
     }
     results.push({ id: 'plain-text-and-empty-stay-readable-without-preview' });
 

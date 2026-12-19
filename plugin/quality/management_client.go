@@ -651,61 +651,83 @@ func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample)
 	if limit < 1024 {
 		limit = 262144
 	}
+	profile := &manualFileRoute{data: data, proxy: configText(data["proxy_url"])}
+	capture := h.responseRecorder(e, "management", profile.sensitiveText)
+	defer capture.attach(&s)
 	var response managementProbeResponse
 	err = h.Management.request(ctx, http.MethodPost, "/v8/management/requests/api-call", map[string]any{"auth_index": current.AuthIndex, "method": "POST", "url": strings.TrimRight(base, "/") + path, "header": headers, "data": doc.String()}, &response, int64(limit)*6+16384)
 	if err != nil {
+		capture.ReadIncomplete = true
 		s.Error = scrubError(err)
 		return
 	}
-	confirmProbe := func() bool {
-		after, readErr := h.CredentialSnapshot(ctx, current.AuthID, current.AuthIndex)
-		var rejected *scopeRejection
-		if readErr != nil && !(errors.As(readErr, &rejected) && rejected.detail.Code == "identity_conflict") {
-			s.Error = "could not read credential after management probe"
-			return false
+	// Only the decoded upstream body belongs to this sample. Verify the
+	// credential even when a malformed response cannot be parsed as an answer.
+	capture.httpBody(response.StatusCode, []byte(response.Body))
+	if response.StatusCode >= 200 && response.StatusCode < 300 && len(response.Body) <= limit {
+		if codex {
+			s.Output, s.ResponseModel, s.Usage, err = parseManagedResponses(response.Body)
+		} else {
+			c := newCollector(limit)
+			err = c.Completion([]byte(response.Body))
+			if err == nil && (c.refusal || c.finish != "stop") {
+				err = fmt.Errorf("incomplete or refused answer")
+			}
+			s.Output, s.ResponseModel, s.Usage = c.text.String(), c.model, c.usage
 		}
-		if !sameSnapshot(after, current) {
-			s.Error = "credential changed during management probe"
-			s.Evidence.ConditionsChanged = true
-			return false
-		}
-		s.Evidence.AuthID = e.AuthID
-		s.Evidence.RequestedModel = e.Model
-		s.Evidence.PayloadFingerprint = fingerprint(fields)
-		return true
+		capture.parsed(err, s.ResponseModel, e.Model, s.Output)
 	}
+	// The same pinned file may be refreshed by CPA during the request.
+	// Use both in-memory profiles for filtering, without another file read.
+	after, _, afterData, readErr := h.credentialProfile(ctx, current.AuthID, current.AuthIndex)
+	if afterData != nil {
+		updated := &manualFileRoute{data: afterData, proxy: configText(afterData["proxy_url"])}
+		capture.guards = append(capture.guards, updated.sensitiveText)
+	}
+	limited := errors.Is(err, errResponseTokenLimit)
+	sensitive := capture.unsafeAnswer(s.Output) || capture.unsafeAnswer(s.ResponseModel)
+	if sensitive {
+		capture.Unavailable = "sensitive"
+	}
+	model, usage := s.ResponseModel, s.Usage
+	if limited || sensitive {
+		s.Output, s.ResponseModel, s.Usage = "", "", nil
+	}
+	var rejected *scopeRejection
+	if readErr != nil && !(errors.As(readErr, &rejected) && rejected.detail.Code == "identity_conflict") {
+		capture.Unavailable = "unverified"
+		s.Error = "could not read credential after management probe"
+		return
+	}
+	if !sameSnapshot(after, current) {
+		capture.Unavailable = "unverified"
+		s.Error = "credential changed during management probe"
+		s.Evidence.ConditionsChanged = true
+		return
+	}
+	s.Evidence.AuthID = e.AuthID
+	s.Evidence.RequestedModel = e.Model
+	s.Evidence.PayloadFingerprint = fingerprint(fields)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		s.Error = fmt.Sprintf("upstream HTTP %d", response.StatusCode)
 		if len(response.Body) <= limit {
-			if condition := managedUpstreamCondition(response.StatusCode, response.Body, e.Model, response.Header); condition != "" && confirmProbe() {
-				s.UpstreamCondition = condition
-			}
+			s.UpstreamCondition = managedUpstreamCondition(response.StatusCode, response.Body, e.Model, response.Header)
 		}
 		return
 	}
 	if len(response.Body) > limit {
+		capture.Diagnostic = "响应超过本轮大小上限"
 		s.Error = "response limit exceeded"
 		return
 	}
-	if codex {
-		s.Output, s.ResponseModel, s.Usage, err = parseManagedResponses(response.Body)
-	} else {
-		c := newCollector(limit)
-		err = c.Completion([]byte(response.Body))
-		if err == nil && (c.refusal || c.finish != "stop") {
-			err = fmt.Errorf("incomplete or refused answer")
-		}
-		s.Output, s.ResponseModel, s.Usage = c.text.String(), c.model, c.usage
+	if sensitive && !limited {
+		s.ExecutionStatus, s.Error = "incomplete", "响应包含敏感凭据信息，已隐藏。"
+		return
 	}
-	if errors.Is(err, errResponseTokenLimit) {
+	if limited {
 		// Store only the verified terminal reason and usage for a management rule.
-		model, usage := s.ResponseModel, s.Usage
-		s.Output, s.ResponseModel, s.Usage = "", "", nil
 		if model != e.Model {
 			s.Error = "unconfirmed response model"
-			return
-		}
-		if !confirmProbe() {
 			return
 		}
 		s.ExecutionStatus, s.Reason, s.Usage = "incomplete", errResponseTokenLimit.Error(), usage
@@ -719,7 +741,11 @@ func (h *NativeHost) executeManaged(ctx context.Context, e Execution) (s Sample)
 		s.ExecutionStatus = "incomplete"
 		return
 	}
-	if !confirmProbe() {
+	// The direct management request sends the selected Codex model verbatim.
+	// A different model cannot supply evidence for a credential decision.
+	if codex && s.ResponseModel != e.Model {
+		s.ExecutionStatus, s.Error = "incomplete", "unconfirmed response model"
+		s.Output, s.ResponseModel, s.Usage = "", "", nil
 		return
 	}
 	s.ExecutionStatus = "completed"
@@ -733,6 +759,7 @@ var errResponseTokenLimit = errors.New("response output token limit reached")
 // terminal answer can pass a round. Intermediate deltas are never evidence.
 func parseManagedResponses(body string) (string, string, *Usage, error) {
 	var terminal ojson.Result
+	var streamed responseItems
 	var responseID, responseModel, terminalEvent, eventName string
 	done := false
 	for line := range strings.SplitSeq(body, "\n") {
@@ -774,6 +801,7 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 		if terminalEvent != "" {
 			return "", "", nil, fmt.Errorf("event after responses completion")
 		}
+		streamed.observe(kind, event)
 		switch kind {
 		case "error", "response.failed":
 			return "", "", nil, fmt.Errorf("incomplete responses result")
@@ -795,13 +823,25 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 		return "", "", nil, fmt.Errorf("responses result contains incomplete details")
 	}
 	output := terminal.Get("output")
-	if !output.IsArray() && !(tokenLimited && !output.Exists()) {
+	if output.Exists() && !output.IsArray() {
+		return "", "", nil, fmt.Errorf("invalid responses output")
+	}
+	items := output.Array()
+	// Some Codex endpoints send the final messages only in output_item.done.
+	// Only a successful terminal response may confirm those messages.
+	recovered := !tokenLimited && len(items) == 0 && streamed.sawDone
+	if recovered {
+		if !streamed.confirmed(terminal) {
+			return "", "", nil, fmt.Errorf("unconfirmed responses output items")
+		}
+		items = streamed.completed
+	} else if !tokenLimited && !output.Exists() {
 		return "", "", nil, fmt.Errorf("invalid responses output")
 	}
 	var text strings.Builder
 	answerSeen := false
 	var completionErr error
-	for _, item := range output.Array() {
+	for _, item := range items {
 		if item.Get("type").String() == "reasoning" {
 			continue
 		}
@@ -833,7 +873,7 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 		}
 		for _, part := range content.Array() {
 			value := part.Get("text")
-			if part.Get("type").String() != "output_text" || value.Type != ojson.String {
+			if part.Get("type").String() != "output_text" || value.Type != ojson.String || recovered && hasResponseItemProblem(part) {
 				return "", "", nil, fmt.Errorf("refused or non-text answer")
 			}
 			if !commentary {
@@ -842,7 +882,7 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 		}
 		answerSeen = !commentary
 	}
-	if !tokenLimited && !answerSeen {
+	if !tokenLimited && (!answerSeen || recovered && strings.TrimSpace(text.String()) == "") {
 		return "", "", nil, fmt.Errorf("missing final responses answer")
 	}
 	model := terminal.Get("model")

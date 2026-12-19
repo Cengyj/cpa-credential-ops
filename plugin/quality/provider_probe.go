@@ -134,8 +134,11 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		s.Error = err.Error()
 		return
 	}
+	capture := h.responseRecorder(e, "provider", r.sensitiveText)
+	defer capture.attach(&s)
 	response, err := client.Do(request)
 	if err != nil {
+		capture.ReadIncomplete = true
 		s.Error = "供应商定向探测连接失败。"
 		return
 	}
@@ -152,19 +155,26 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		wireLimit = streamTransportLimit(limit)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(wireLimit)+1))
-	if err != nil || len(raw) > wireLimit {
-		s.Error = "未收到完整且在大小限额内的供应商响应。"
-		return
+	capture.httpBody(response.StatusCode, raw)
+	capture.ReadIncomplete = err != nil || len(raw) > wireLimit
+	if len(raw) > wireLimit {
+		capture.Truncated = true
+		capture.Diagnostic = "响应超过本轮传输上限，已停止读取"
 	}
 	// The response belongs to the wire model actually requested. Recheck the
 	// selected route and its runtime state using the current CPA directory.
 	if err := h.confirmProviderProbeState(ctx, expected); err != nil {
+		capture.Unavailable = "unverified"
 		if errors.Is(err, errProviderProbeStateChanged) {
 			s.Evidence.ConditionsChanged = true
 			s.Error = "定向探测期间所选路由的身份或启停状态已变化。"
 		} else {
 			s.Error = "定向探测后未能重新核实所选路由的身份和启停状态。"
 		}
+		return
+	}
+	if capture.ReadIncomplete {
+		s.Error = "未收到完整且在大小限额内的供应商响应。"
 		return
 	}
 	s.Evidence.AuthID = e.AuthID
@@ -176,18 +186,21 @@ func (h *NativeHost) executeProvider(ctx context.Context, e Execution) (s Sample
 		return
 	}
 	output, model, usage, err := parseProviderAnswer(r.family, raw, limit)
+	capture.parsed(err, model, wire, output)
 	tokenLimited := errors.Is(err, errResponseTokenLimit)
 	if model == "" || !tokenLimited && (err != nil || strings.TrimSpace(output) == "") {
 		s.ExecutionStatus = "incomplete"
 		s.Error = "未收到可核实的完整最终回答。"
 		return
 	}
-	if r.sensitiveText(output) || r.sensitiveText(model) {
+	if capture.unsafeAnswer(output) || capture.unsafeAnswer(model) {
+		capture.Unavailable = "sensitive"
 		s.ExecutionStatus = "incomplete"
 		s.Error = "响应包含敏感配置内容，已隐藏。"
 		return
 	}
 	if len(output) > limit {
+		capture.Diagnostic = "回答超过本轮字节上限"
 		s.ExecutionStatus = "incomplete"
 		s.Error = "供应商回答超过本轮字节上限。"
 		return

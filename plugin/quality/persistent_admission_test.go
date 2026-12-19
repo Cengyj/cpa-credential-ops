@@ -58,6 +58,7 @@ func TestPersistentChecksCatalogBeforeSubmissionAndEachSample(t *testing.T) {
 		return nil
 	}}
 	en, _, _ := semanticsEngine(t)
+	attachResponseFile(t, host, "fixture.json", "fixture-idx")
 	en.host = host
 	c := RunConfig{AuthID: "fixture.json", Provider: "codex", Models: []string{persistentModel},
 		ExpectedObjectType: objectOAuth, ExpectedAuthIndex: "fixture-idx", QuestionID: "logic-boxes",

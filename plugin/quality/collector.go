@@ -301,13 +301,17 @@ func parseUsage(value ojson.Result) *Usage {
 	return &Usage{Input: counts[0], Output: counts[1], Total: counts[2]}
 }
 
+func startsHostRecord(raw []byte) bool {
+	boundary := bytes.TrimSpace(raw)
+	return bytes.HasPrefix(boundary, []byte("{")) || bytes.HasPrefix(boundary, []byte("data:")) || bytes.HasPrefix(boundary, []byte(":")) || bytes.HasPrefix(boundary, []byte("event:")) || bytes.HasPrefix(boundary, []byte("id:")) || bytes.Equal(boundary, []byte("[DONE]"))
+}
+
 // FeedHostChunk also accepts complete event records emitted without HTTP SSE delimiters by the host translator.
 func (c *collector) FeedHostChunk(raw []byte) error {
 	if err := c.receive(len(raw)); err != nil {
 		return err
 	}
-	boundary := bytes.TrimSpace(raw)
-	if c.pendingMetadata && (bytes.HasPrefix(boundary, []byte("{")) || bytes.HasPrefix(boundary, []byte("data:")) || bytes.HasPrefix(boundary, []byte(":")) || bytes.HasPrefix(boundary, []byte("event:")) || bytes.HasPrefix(boundary, []byte("id:")) || bytes.Equal(boundary, []byte("[DONE]"))) {
+	if c.pendingMetadata && startsHostRecord(raw) {
 		c.pending = c.pending[:0]
 		c.pendingMetadata = false
 	}

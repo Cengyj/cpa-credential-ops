@@ -31,6 +31,8 @@ func cloneFrozen(frozen Frozen) Frozen {
 func cloneSamples(samples []Sample) []Sample {
 	out := slices.Clone(samples)
 	for i := range out {
+		out[i].pendingResponse = nil
+		out[i].ResponseCapture = cloneValue(out[i].ResponseCapture)
 		out[i].TTFTMS = cloneValue(out[i].TTFTMS)
 		out[i].Usage = cloneValue(out[i].Usage)
 		out[i].JudgeUsage = cloneValue(out[i].JudgeUsage)
