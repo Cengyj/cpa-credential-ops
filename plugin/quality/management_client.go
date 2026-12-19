@@ -838,6 +838,9 @@ func parseManagedResponses(body string) (string, string, *Usage, error) {
 	} else if !tokenLimited && !output.Exists() {
 		return "", "", nil, fmt.Errorf("invalid responses output")
 	}
+	if !tokenLimited && streamed.hasLeadingPadding(items, responseID, responseModel) {
+		items = items[1:]
+	}
 	var text strings.Builder
 	answerSeen := false
 	var completionErr error

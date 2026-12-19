@@ -7,15 +7,17 @@ import (
 	"github.com/MoeForge/moego/ojson"
 )
 
-// responseItems is a fallback only. A nonempty terminal output is authoritative
-// even when an older endpoint sends incomplete intermediate metadata.
+// responseItems validates streamed output when the terminal response omits it
+// or a leading placeholder needs corroboration. Ordinary nonempty terminal
+// answers remain authoritative even with incomplete intermediate metadata.
 type responseItems struct {
-	completed         []ojson.Result
-	ids               map[string]bool
-	pending           *pendingResponseItem
-	responseID, model string
-	lifecycle         string
-	sawDone, invalid  bool
+	completed               []ojson.Result
+	ids                     map[string]bool
+	pending                 *pendingResponseItem
+	responseID, model       string
+	lifecycle               string
+	sawDone, invalid        bool
+	timing, paddingProgress bool
 }
 
 type pendingResponseItem struct {
@@ -43,6 +45,18 @@ func (r *responseItems) accept(kind string, event ojson.Result) bool {
 		return false
 	}
 	switch kind {
+	case "sub2api.timing":
+		// This transport preamble cannot supply evidence for an empty terminal.
+		if r.timing || r.lifecycle != "" || r.pending != nil || len(r.completed) != 0 {
+			return false
+		}
+		r.timing = true
+		valid := true
+		event.ForEach(func(k, v ojson.Result) bool {
+			valid = k.String() == "type" || k.String() == "delta" && v.Type == ojson.String && v.String() == ""
+			return valid
+		})
+		return valid
 	case "response.created", "response.queued", "response.in_progress", "response.completed",
 		"codex.rate_limits", "codex.response.metadata", "response.metadata", "keepalive", "ping":
 		return r.control(kind, event)
@@ -67,9 +81,18 @@ func (r *responseItems) accept(kind string, event ojson.Result) bool {
 		return !event.Get("item").Exists() && p.observePart(kind, event)
 	}
 
-	item := event.Get("item")
-	if event.Get("part").Exists() || event.Get("content_index").Exists() || event.Get("summary_index").Exists() ||
-		!item.IsObject() || hasResponseItemProblem(item) || !responseStatusMatches(item, done) ||
+	return !event.Get("part").Exists() && !event.Get("content_index").Exists() &&
+		!event.Get("summary_index").Exists() && r.acceptItem(event.Get("item"), done)
+}
+
+// Validate terminal and streamed items with the same role, status, identity,
+// content and refusal checks.
+func (r *responseItems) acceptItem(item ojson.Result, done bool) bool {
+	if r.pending == nil {
+		r.pending = &pendingResponseItem{}
+	}
+	p := r.pending
+	if !item.IsObject() || hasResponseItemProblem(item) || !responseStatusMatches(item, done) ||
 		!observeResponseIdentity(item.Get("id"), &p.id) ||
 		!observeResponseIdentity(item.Get("response_id"), &r.responseID) ||
 		!observeResponseIdentity(item.Get("model"), &r.model) || !p.observeMessageFields(item) {
@@ -119,6 +142,26 @@ func (r *responseItems) control(kind string, event ojson.Result) bool {
 	response := event.Get("response")
 	if response.Exists() && (!response.IsObject() || hasResponseItemProblem(response)) {
 		return false
+	}
+	if kind == "response.in_progress" && len(r.completed) == 1 {
+		// Some gateways repeat the in-progress snapshot after emitting a
+		// whitespace-only assistant message. It must not replace earlier text.
+		if r.paddingProgress || r.pending != nil || r.lifecycle != kind || response.Get("status").String() != "in_progress" ||
+			!responseStatusMatches(event, false) || !responsePaddingMessage(r.completed[0]) {
+			return false
+		}
+		r.paddingProgress = true
+		if output := response.Get("output"); output.Exists() {
+			parts := output.Array()
+			if !output.IsArray() || len(parts) > 1 {
+				return false
+			}
+			if len(parts) == 1 {
+				check := responseItems{responseID: response.Get("id").String(), model: response.Get("model").String()}
+				return check.acceptItem(parts[0], true) && sameResponseOutput(r.completed[0], parts[0])
+			}
+		}
+		return true
 	}
 	if kind != "response.completed" {
 		if output := response.Get("output"); output.Exists() && (!output.IsArray() || output.Get("0").Exists()) {
@@ -298,10 +341,77 @@ func hasResponseItemProblem(value ojson.Result) bool {
 	return false
 }
 
+// Both arguments have already passed the completed-item checks. Ignore
+// changes to ancillary metadata, never changes to a message or its identity.
+func sameResponseOutput(a, b ojson.Result) bool {
+	for _, field := range []string{"id", "type", "phase"} {
+		if a.Get(field).String() != b.Get(field).String() {
+			return false
+		}
+	}
+	if a.Get("type").String() == "reasoning" {
+		return true
+	}
+	left, right := a.Get("content").Array(), b.Get("content").Array()
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i].Get("text").String() != right[i].Get("text").String() {
+			return false
+		}
+	}
+	return true
+}
+
+func responsePaddingMessage(item ojson.Result) bool {
+	phase := item.Get("phase")
+	if item.Get("type").String() != "message" || phase.Exists() && phase.Raw != "null" {
+		return false
+	}
+	parts := item.Get("content").Array()
+	for _, part := range parts {
+		if strings.TrimSpace(part.Get("text").String()) != "" {
+			return false
+		}
+	}
+	return len(parts) > 0
+}
+
+// Do not treat the first message as a spacer unless the only other message
+// is an explicit final answer. Contradictory stream evidence vetoes this
+// exception, even when the terminal response otherwise looks successful.
+func (r *responseItems) hasLeadingPadding(items []ojson.Result, responseID, model string) bool {
+	if len(items) < 2 || r.invalid || r.pending != nil || len(r.completed) != 0 && len(r.completed) != len(items) {
+		return false
+	}
+	last := items[len(items)-1]
+	if last.Get("phase").String() != "final_answer" || last.Get("type").String() != "message" ||
+		!responsePaddingMessage(items[0]) || r.responseID != "" && r.responseID != responseID || r.model != "" && r.model != model {
+		return false
+	}
+	check := responseItems{responseID: responseID, model: model}
+	for i, item := range items {
+		if i > 0 && i < len(items)-1 && item.Get("type").String() != "reasoning" {
+			return false
+		}
+		if !check.acceptItem(item, true) || len(r.completed) != 0 && !sameResponseOutput(r.completed[i], item) {
+			return false
+		}
+	}
+	for _, part := range last.Get("content").Array() {
+		if strings.TrimSpace(part.Get("text").String()) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // The main parser already enforces response.id, response_id and response.model
 // consistency across all frames. Item events need not repeat the response ID.
 func (r *responseItems) confirmed(terminal ojson.Result) bool {
-	if r.invalid || r.pending != nil || len(r.completed) == 0 || r.completed[len(r.completed)-1].Get("type").String() != "message" {
+	if r.invalid || r.timing || r.paddingProgress || r.pending != nil ||
+		len(r.completed) == 0 || r.completed[len(r.completed)-1].Get("type").String() != "message" {
 		return false
 	}
 	id, model := terminal.Get("id"), terminal.Get("model")
