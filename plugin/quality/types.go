@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const Version = "0.35.5"
+const Version = "0.35.7"
 
 const maxRuleModels = 50
 const maxManualModels = 16

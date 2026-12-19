@@ -74,6 +74,49 @@ function harness({ respectAbort = true, onUnauthorized } = {}) {
   return { clock, calls, client, ...module };
 }
 
+test('Codex metadata uses one fixed authenticated GET, with independent preflight and session cancellation', async () => {
+  const invalidated = [];
+  const {client,calls,isDiscarded} = harness({onUnauthorized: key => invalidated.push(key)});
+  const first = client.requestCodexDefinitions();
+  const shared = client.requestCodexDefinitions();
+  const fresh = client.requestCodexDefinitions({fresh:true});
+  assert.equal(calls.length,2);
+  for (const {url,options} of calls) {
+    assert.equal(url,'/v8/management/routing/model-definitions/codex');
+    assert.equal(options.method,'GET');
+    assert.equal(options.headers.Authorization,'Bearer fixture-management-key');
+    assert.equal(options.redirect,'error');
+    assert.equal(options.credentials,'omit');
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.body,undefined);
+  }
+  calls[0].resolve(response({channel:'codex',models:[]}));
+  calls[1].resolve(response({error:'metadata permission missing'},401));
+  assert.equal(await first,await shared);
+  await assert.rejects(fresh,error => error.status===401);
+  assert.deepEqual(invalidated,[],'an optional metadata denial cannot revoke plugin access');
+  const old = client.requestCodexDefinitions();
+  client.clear();
+  await assert.rejects(old,isDiscarded);
+  assert(calls[2].options.signal.aborted);
+});
+
+test('a stalled optional catalog times out after three seconds without cancelling ordinary reads', async () => {
+  const { client, clock, calls, isDiscarded } = harness();
+  const targets = client.request('/targets');
+  const catalog = client.requestCodexDefinitions();
+  const failure = assert.rejects(catalog, error => error.code === 'read_timeout' && !isDiscarded(error));
+  clock.advance(2999);
+  assert.equal(calls[1].options.signal.aborted, false);
+  clock.advance(1);
+  await failure;
+  assert.equal(calls[1].options.signal.aborted, true);
+  assert.equal(calls[0].options.signal.aborted, false);
+  calls[0].resolve(response({ items: [] }));
+  assert.equal((await targets).items.length, 0);
+  assert.equal(clock.timers.size, 0);
+});
+
 test('a GET aborts at 15 seconds and a later read succeeds in the same session', async () => {
   const { client, clock, calls, isDiscarded } = harness();
   const request = client.requestHostLogin('/accounts');

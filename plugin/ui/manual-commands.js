@@ -3,6 +3,14 @@ import { isManualRun, isManualRunID, receiptOutcome } from './manual-state.js';
 import { active, manualIssueLabel } from './run-state.js';
 import { isDiscarded } from './client.js';
 
+// The form, a loaded draft and a rerun can construct the same JSON fields in
+// different orders. Keep array order and all values significant.
+function orderedDraft(value) {
+  if (Array.isArray(value)) return value.map(orderedDraft);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedDraft(value[key])]));
+}
+
 // Only this controller can submit a manual run. Restores, polling and the
 // read-only button always enter through checkManualReceipt.
 export function createManualCommands(shell, controls) {
@@ -27,10 +35,14 @@ export function createManualCommands(shell, controls) {
     if (!state.connected) return;
     try {
       const legacy = sessionStorage.getItem(manualReceiptStorage);
-      if (legacy && manualCommands.remember('legacy', legacy)) sessionStorage.removeItem(manualReceiptStorage);
+      if (legacy && (manualCommands.records().has(legacy) || manualCommands.remember('legacy', legacy))) sessionStorage.removeItem(manualReceiptStorage);
     } catch { /* The active tab can still retain an in-memory reference. */ }
     const refs = manualCommands.records();
-    if (!refs.has(manualReceiptKey)) manualReceiptKey = refs.keys().next().value || '';
+    const known = acknowledgedRuns.records();
+    if (!known.has(manualReceiptKey) || !refs.has(manualReceiptKey)) {
+      manualReceiptKey = [...refs.keys()].find(key => known.has(key)) ||
+        (refs.has(manualReceiptKey) ? manualReceiptKey : refs.keys().next().value || '');
+    }
   }
 
   function forgetReceipt(key, slot) {
@@ -50,7 +62,9 @@ export function createManualCommands(shell, controls) {
   }
 
   function resumeManualReceipts() {
-    if (!state.connected || state.pendingManual) return;
+    // A tab returning while its own POST is in flight must not retire its key
+    // before the response arrives.
+    if (!state.connected || state.pendingManual || state.busy.has('submit-run')) return;
     restoreManualReceipt();
     if (manualReceiptKey) {
       const selection = manualSelection();
@@ -74,6 +88,7 @@ export function createManualCommands(shell, controls) {
           label = finished ? '历史记录已清理' : missingManualReceipt(error) && !acknowledgedRuns.records().has(id) ? '尚未查到受理回执' : '回执待读取';
         }
         if (!current()) return;
+        if (id === manualReceiptKey || manualCommands.records().get(id) !== slot) continue;
         const line = receiptLine($('manual-command-note'), id);
         line.textContent = `手动测试 · ${label} · ${id}`;
         line.dataset.finished = String(finished);
@@ -86,7 +101,7 @@ export function createManualCommands(shell, controls) {
     return receiptOutcome(error) === 'missing';
   }
   async function readManualReceipt(key, acknowledged) {
-    const reply = await api(`/runs/detail?idempotency_key=${encodeURIComponent(key)}`);
+    const reply = await api(`/runs/detail?idempotency_key=${encodeURIComponent(key)}`, 'GET', undefined, { fresh: true });
     const run = reply?.run || reply;
     const known = acknowledgedRuns.records().get(key);
     if (!isManualRun(run, key, known) || acknowledged && run.id !== acknowledged) throw new Error('任务回执尚未确认。');
@@ -117,8 +132,8 @@ export function createManualCommands(shell, controls) {
     if (state.page === 'manual' && pageDisplayed()) void safely(loadHistory);
   }
 
-  // Only an explicit submit may send a POST. A missing receipt can still be
-  // racing admission, so even that retry must reuse the original key.
+  // A missing receipt can still be racing admission. Keep the key reserved
+  // for that draft, even after the user starts a different test.
   async function checkManualReceipt(selection, focus) {
     const key = manualReceiptKey;
     const acknowledged = state.pendingManual?.id || state.pendingManual?.acknowledged || acknowledgedRuns.records().get(key);
@@ -132,13 +147,14 @@ export function createManualCommands(shell, controls) {
       const run = await readManualReceipt(key, acknowledged);
       if (state.pendingManual !== pending || manualReceiptKey !== key) return;
       trackManualRun(run, selection, focus);
+      return 'accepted';
     } catch (error) {
-      if (state.pendingManual !== pending || isDiscarded(error)) return;
+      if (state.pendingManual !== pending || manualReceiptKey !== key || isDiscarded(error)) return;
       const result = receiptOutcome(error);
       const missing = !acknowledged && result === 'missing' && !acknowledgedRuns.records().has(key);
       const removed = result === 'removed';
       const at = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-      const next = missing ? '仅可用原配置再次提交，提交前会重新查询。'
+      const next = missing ? '暂未查到上次任务。开始测试时会先核对，修改后的配置将单独提交。'
         : result === 'conflict' ? '操作标识冲突，将继续只读核对。' : '尚未确认是否受理，将自动查询，不会重复提交。';
       receiptCheck = { at, message: '最近核对 ' + at + '。' + next };
       if (missing || removed) {
@@ -170,21 +186,51 @@ export function createManualCommands(shell, controls) {
     // for the two payload shapes, retaining the original identity in both.
     const omitVersion = () => !!config.expected_identity_version && state.manualBindingVersion !== 1;
     const legacy = omitVersion();
-    const slot = await commandSlot(legacy ? 'manual-legacy' : 'manual', config);
-    if (!current()) return;
-    const records = manualCommands.records();
-    const previous = Array.from(records).find(([, known]) => known === slot);
-    // An unresolved reference cannot be reassigned to a different draft, including
-    // legacy references that retained no digest of the original parameters.
-    if (manualReceiptKey && records.has(manualReceiptKey) && records.get(manualReceiptKey) !== slot) {
-      const result = await checkManualReceipt(selection, false);
-      if (result === 'missing') throw Error('请恢复上次提交的原配置再试。修改过的草稿不会使用原操作标识。');
-      return;
+    const kind = legacy ? 'manual-legacy' : 'manual';
+    const slot = await commandSlot(kind, orderedDraft(config));
+    if (!current() || state.pendingManual) return;
+    const matching = new Set([slot]);
+    // Older pages hashed the draft in its original insertion order.
+    if (manualCommands.records().size) matching.add(await commandSlot(kind, config));
+    if (!current() || state.pendingManual) return;
+    const otherKind = legacy ? 'manual' : 'manual-legacy';
+    const incompatible = new Set([...matching].map(value => otherKind + value.slice(kind.length)));
+    const protocolChanged = '对象绑定协议已变化，请先核对上次任务。原操作不会按新参数重发。';
+    const checked = new Map();
+    async function stillMissing(key) {
+      const known = manualCommands.records().get(key);
+      const same = matching.has(known);
+      manualReceiptKey = key;
+      const outcome = await checkManualReceipt(selection, same);
+      if (!current()) return false;
+      if (outcome === 'accepted' && !same && selection.scope === feedbackScope()) {
+        notice('上次测试已受理，当前配置尚未提交。');
+      }
+      if (outcome !== 'missing' || manualReceiptKey !== key) return false;
+      checked.set(key, known);
+      return true;
     }
+    // Another tab can acknowledge or finish a task during a receipt read,
+    // directory preflight or key reservation. Reconcile first in that case.
+    function changedReceipt() {
+      if (!checked.size) return;
+      const accepted = acknowledgedRuns.records(), refs = manualCommands.records();
+      for (const [key, known] of checked) {
+        if (accepted.has(key) || refs.get(key) !== known) return key;
+      }
+    }
+    // Always reconcile the foreground receipt first. A changed draft may
+    // proceed only after a dedicated missing response, never on a timeout.
+    const prior = manualReceiptKey;
+    if (prior && !await stillMissing(prior)) return;
+    const records = manualCommands.records();
+    const previous = [...records].find(([, known]) => matching.has(known) || incompatible.has(known));
     let retry = !!previous;
-    manualReceiptKey = previous?.[0] || '';
-    if (retry && await checkManualReceipt(selection, true) !== 'missing') return;
-    if (!current()) return;
+    if (previous) {
+      const [key, known] = previous;
+      if (key !== prior && !await stillMissing(key)) return;
+      if (incompatible.has(known)) throw Error(protocolChanged);
+    }
     let targetRead = loadTargets({ fresh: true, selected: binding.auth_id });
     const preflight = targetRead;
     for (;;) {
@@ -199,14 +245,20 @@ export function createManualCommands(shell, controls) {
     if (targetRead !== preflight) throw Error(manualPlan(binding, true).blocked || '核对期间目录已更新，请重新开始测试。');
     const { blocked } = manualPlan(binding, true);
     if (blocked) throw new Error(blocked);
-    if (legacy !== omitVersion()) throw Error('对象绑定协议已变化，请先核对上次任务。原操作不会按新参数重发。');
+    if (legacy !== omitVersion()) throw Error(protocolChanged);
     if (!retry) {
+      const changed = changedReceipt();
+      if (changed) return stillMissing(changed);
       const claim = await manualCommands.claim(slot, current);
+      if (!current() || state.pendingManual) return;
       manualReceiptKey = claim.id;
+      receiptCheck = null;
       retry = claim.existing;
-      if (retry && await checkManualReceipt(selection, true) !== 'missing') return;
+      if (retry && !await stillMissing(claim.id)) return;
     }
-    if (!current()) return;
+    if (!current() || state.pendingManual) return;
+    const changed = changedReceipt();
+    if (changed) return stillMissing(changed);
     if (preflight !== controls.latestTargetsRead || !state.targetsFresh || manualPlan(binding, true).blocked) {
       if (!retry) clearManualReceipt();
       throw Error('核对期间测试对象已更新，请重新开始测试。');
@@ -217,11 +269,12 @@ export function createManualCommands(shell, controls) {
       const body = { ...config, idempotency_key: key };
       if (legacy) delete body.expected_identity_version;
       const reply = await api('/runs', 'POST', body);
+      if (manualReceiptKey !== key || client.epoch !== epoch) return;
       const ref = reply?.run_id || reply?.id;
       if (isManualRunID(ref) && !reply.error &&
           (!reply.run_id || !reply.id || reply.run_id === reply.id)) id = ref;
     } catch (error) {
-      if (isDiscarded(error)) return;
+      if (isDiscarded(error) || manualReceiptKey !== key || client.epoch !== epoch) return;
       const result = receiptOutcome(error);
       if (result === 'removed') {
         clearManualReceipt();
@@ -236,7 +289,9 @@ export function createManualCommands(shell, controls) {
       }
     }
     if (!id) {
-      await checkManualReceipt(selection, true);
+      if (await checkManualReceipt(selection, true) === 'missing' && current()) {
+        notice('暂未查到本次测试。点击“开始测试”会先核对是否已受理。');
+      }
       return;
     }
     trackManualRun({ id, source: 'manual_test', status: 'queued', config, created_at: new Date().toISOString() }, selection, true);

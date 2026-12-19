@@ -1,5 +1,6 @@
 import { credentialBlock, isCodexSubject, manualDisabledProbe, manualHandlingUncertain,
   manualModelInput, manualModels, ruleTargetType, targetID } from './subjects.js';
+import { isDiscarded } from './client.js';
 
 export function manualBinding(target) {
   return { auth_id: targetID(target), provider: target.provider, expected_object_type: ruleTargetType(target), expected_auth_index: target.auth_index,
@@ -35,6 +36,52 @@ export function manualModelAllowed(target, model) {
 }
 export const reasoningLabels = { none: '关闭思考', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', auto: '自动' };
 const requestedReasoningLevels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+// Only project ordinary effort controls. Modes such as Persistent must be
+// independently verified by the plugin at admission and before each sample.
+function browserThinking(thinking) {
+  if (thinking == null) return null;
+  if (typeof thinking !== 'object' || Array.isArray(thinking)) return;
+  const levels = thinking.levels ?? [];
+  if (!Array.isArray(levels) || levels.some(level => typeof level !== 'string')) return;
+  return {
+    levels: levels.map(level => level.trim().toLowerCase()).filter(Boolean),
+    max: Number.isSafeInteger(thinking.max) ? thinking.max : 0,
+    zero_allowed: thinking.zero_allowed === true,
+    dynamic_allowed: thinking.dynamic_allowed === true,
+  };
+}
+
+const eligibleOAuth = target => isCodexSubject(target) && ruleTargetType(target) === 'oauth' &&
+  target.effective_available === true && !target.manual_disabled && target.runtime_status !== 'disabled';
+const missingReasoning = (target, id) => !Object.hasOwn(target.reasoning || {}, id);
+export const needsOAuthReasoning = rows => rows.some(target => eligibleOAuth(target) &&
+  manualModels(target).some(id => missingReasoning(target, id)));
+
+// host.auth.models supplies registered IDs without capabilities. Keep the raw
+// snapshot intact for same_as comparisons and never infer a route from an alias.
+export async function withOAuthReasoning(rows, readDefinitions) {
+  if (!needsOAuthReasoning(rows)) return rows;
+  let catalog;
+  try { catalog = await readDefinitions(); }
+  catch (error) {
+    if (isDiscarded(error)) throw error;
+    return rows;
+  }
+  if (catalog?.channel !== 'codex' || !Array.isArray(catalog.models)) return rows;
+  const byID = new Map();
+  for (const model of catalog.models) {
+    if (typeof model?.id !== 'string' || !model.id) continue;
+    byID.set(model.id, byID.has(model.id) ? undefined : browserThinking(model.thinking));
+  }
+  return rows.map(target => {
+    if (!eligibleOAuth(target)) return target;
+    const entries = manualModels(target).filter(id => missingReasoning(target, id) && byID.get(id) !== undefined)
+      .map(id => [id, byID.get(id)]);
+    return entries.length ? { ...target, reasoning: { ...target.reasoning, ...Object.fromEntries(entries) } } : target;
+  });
+}
+
 export const unknownProbeReasoning = (target, model) => (target?.is_provider || manualDisabledProbe(target)) && manualModelAllowed(target, model) && !Object.hasOwn(target.reasoning || {}, model);
 export function availableReasoningLevels(target, model, requested = '') {
   const capability = manualModelAllowed(target, model) && Object.hasOwn(target.reasoning || {}, model) ? target.reasoning[model] : null;

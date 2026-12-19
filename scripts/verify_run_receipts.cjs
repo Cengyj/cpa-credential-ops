@@ -1,5 +1,6 @@
 // Control the order of synthetic writes and reads through the real UI.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -32,7 +33,7 @@ async function main() {
       let page = await context.newPage();
       page.setDefaultTimeout(6000);
       const tasks = new Map(), reads = [], posts = [], cancels = [], errors = [];
-      const control = {};
+      const control = { drafts: [], receiptKeys: [], preflights: 0 };
       page.on('pageerror', e => errors.push(e.message));
       await context.route('**/*', async route => {
         const req = route.request(), u = new URL(req.url());
@@ -40,6 +41,7 @@ async function main() {
         const p = u.pathname;
         if (p.endsWith('/runs') && req.method() === 'POST') {
           const config = req.postDataJSON();
+          control.drafts.push(config);
           posts.push(config.idempotency_key);
           if (control.blockReason) return route.fulfill({ status: 409, json: { code: 'blocked', error: control.blockReason } });
           if (control.dropBeforeAdmission) { control.dropBeforeAdmission = false; return route.abort('connectionfailed'); }
@@ -58,6 +60,7 @@ async function main() {
         }
         assert.equal(req.method(), 'GET');
         if (p.endsWith('/plugins/credential-ops/targets')) {
+          if (u.searchParams.get('fresh') === '1') control.preflights++;
           control.targetReads = (control.targetReads || 0) + 1;
           const held = control.targetHolds?.shift();
           if (control.targetState || held) {
@@ -85,6 +88,7 @@ async function main() {
             return route.fulfill({ json: { ...run, status: 'running' } });
           }
           if (key) {
+            control.receiptKeys.push(key);
             if (control.generic404) return route.fulfill({status:404, json:{code:'not_found',error:'missing route'}});
             if (control.failReceiptReads) {
               control.failReceiptReads--;
@@ -136,6 +140,149 @@ async function main() {
     }
     const selected = page => page.locator('#run-frozen-data .run-identifier').textContent({ timeout: 1500 }).catch(() => '');
     const submit = page => page.locator('#run-submit');
+    async function dropSubmission(page, control, action = submit(page)) {
+      control.dropBeforeAdmission = true;
+      const failed = page.waitForEvent('requestfailed', r => r.method() === 'POST' && r.url().endsWith('/runs'));
+      await action.click();
+      const key = (await failed).postDataJSON().idempotency_key;
+      await page.waitForSelector('#run-submit[type=submit]:enabled');
+      assert.equal(control.receiptKeys.at(-1), key);
+    }
+    await scenario('return_before_acknowledgement', async ({ page, control, posts, tasks }) => {
+      control.ack = gate();
+      const pending = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/runs'));
+      await submit(page).click();
+      await pending;
+      await page.click('[data-page=login]');
+      await page.waitForSelector('#page-login:visible');
+      tasks.get(posts[0]).status = 'completed';
+      await page.click('[data-page=manual]');
+      await page.waitForSelector('#page-manual:visible');
+      const acknowledgement = page.waitForResponse(r => r.status() === 202 && r.url().endsWith('/runs'));
+      control.ack.release();
+      await (await acknowledgement).finished();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-1'));
+      await page.waitForSelector('#run-submit[type=submit]:enabled');
+      assert.equal(posts.length, 1);
+      assert.deepEqual(control.receiptKeys, [], 'Returning while the POST is in flight must not race its acknowledgement');
+      return { posts: posts.length, ready: await submit(page).isEnabled() };
+    });
+    await scenario('edited_missing_receipt', async ({ page, control, posts, tasks, reopen, configure }) => {
+      await dropSubmission(page, control);
+      page = await reopen(); await configure();
+      await page.waitForSelector('#run-submit[type=submit]:enabled');
+      await page.selectOption('#reasoning', 'high');
+      const readyLabel = await page.locator('#run-submit-label').innerText();
+      assert.equal(await page.locator('#manual-config-summary').innerText(), '1 份回答');
+      await screenshot(page, 'edited-draft-ready');
+      const checked = control.receiptKeys.length, before = control.preflights;
+      await submit(page).click();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-1') ||
+        !document.querySelector('#run-submit').disabled);
+      assert.equal(posts.length, 2, await page.locator('#notice').textContent());
+      assert.equal(readyLabel, '开始测试');
+      assert.notEqual(posts[0], posts[1]);
+      assert.deepEqual(control.receiptKeys.slice(checked), [posts[0]]);
+      assert.equal(control.preflights, before + 1);
+      assert.equal(tasks.size, 1);
+      assert.equal(tasks.get(posts[1]).config.parameters.reasoning_effort, 'high');
+      await screenshot(page, 'edited-missing-receipt');
+      page = await reopen();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-1'));
+      assert(await submit(page).isDisabled(), 'The accepted task must take priority on reload');
+      assert.equal(posts.length, 2, 'Restoring the page never submits a draft');
+      return { posts: posts.length, admitted: tasks.size, readyLabel, distinctKeys: new Set(posts).size };
+    });
+    await scenario('return_to_missing_draft', async ({ page, control, posts, tasks }) => {
+      await dropSubmission(page, control);
+      const original = await page.inputValue('#prompt');
+      await page.fill('#prompt', 'Separate synthetic question');
+      await dropSubmission(page, control);
+      assert.notEqual(posts[0], posts[1]);
+      assert.equal(control.drafts[1].prompt, 'Separate synthetic question');
+      await page.fill('#prompt', original);
+      await submit(page).click();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-1'));
+      assert.equal(posts.length, 3);
+      assert.equal(posts[2], posts[0], 'Returning to an unconfirmed draft must reuse its own key');
+      assert.deepEqual(control.drafts[2], control.drafts[0]);
+      assert.equal(tasks.size, 1);
+      return { posts: posts.length, distinctKeys: new Set(posts).size, admitted: tasks.size };
+    });
+    await scenario('late_admission_before_edit', async ({ page, control, posts, tasks }) => {
+      await dropSubmission(page, control);
+      await page.fill('#samples', '2');
+      tasks.set(posts[0], { id: 'late-1', source: 'manual_test', status: 'running', config: control.drafts[0], samples: [] });
+      await submit(page).click();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('late-1'));
+      await page.locator('#notice').filter({hasText:'当前配置尚未提交'}).waitFor();
+      assert.equal(await page.inputValue('#samples'), '2');
+      assert.equal(posts.length, 1, 'A late acknowledgement must stop the new submission');
+      assert.equal(control.preflights, 1);
+      return { posts: posts.length, admitted: tasks.size };
+    });
+    await scenario('acknowledged_during_changed_preflight', async ({ page, control, posts, tasks }) => {
+      await dropSubmission(page, control);
+      await page.fill('#prompt', 'Keep the edited draft');
+      const held = { entered: gate(), wait: gate() };
+      control.targetHolds = [held];
+      await submit(page).click(); await held.entered.promise;
+      const other = await page.context().newPage();
+      await other.goto(origin + '/style.css');
+      tasks.set(posts[0], { id: 'other-tab', source: 'manual_test', status: 'completed', config: control.drafts[0], samples: [] });
+      await other.evaluate(key => {
+        const name = Object.keys(localStorage).find(k => k.startsWith('credential-ops:manual-commands:') && k.endsWith(':pending:' + key));
+        localStorage.setItem(name.replace('manual-commands:', 'manual-accepted:'), 'other-tab');
+      }, posts[0]);
+      await other.close(); held.wait.release();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('other-tab'));
+      await page.waitForSelector('#run-submit:enabled');
+      assert.equal(posts.length, 1);
+      assert.equal(await page.inputValue('#prompt'), 'Keep the edited draft');
+      assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('credential-ops:manual-commands:'))), []);
+      return { posts: posts.length, admitted: tasks.size, unusedKeys: 0 };
+    });
+    await scenario('original_digest_after_upgrade', async ({ page, control, posts, reopen, configure }) => {
+      await dropSubmission(page, control);
+      const { idempotency_key: key, ...draft } = control.drafts[0];
+      const oldDigest = createHash('sha256').update(JSON.stringify(draft)).digest('hex');
+      await page.evaluate(([key, digest]) => {
+        const name = Object.keys(localStorage).find(k => k.startsWith('credential-ops:manual-commands:') && k.endsWith(':pending:' + key));
+        if (!name) throw Error('Missing draft reservation');
+        localStorage.setItem(name, 'manual:' + digest);
+      }, [key, oldDigest]);
+      page = await reopen(); await configure();
+      await page.waitForSelector('#run-submit[type=submit]:enabled');
+      await submit(page).click();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-1'));
+      assert.deepEqual(posts, [key, key]);
+      return { posts: posts.length, distinctKeys: new Set(posts).size };
+    });
+    await scenario('same_parameters_different_field_order', async ({ page, control, posts, tasks }) => {
+      await submit(page).click();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-1'));
+      tasks.get(posts[0]).status = 'completed';
+      await page.waitForSelector('#run-rerun:enabled:visible');
+      await dropSubmission(page, control, page.locator('#run-rerun'));
+      await submit(page).click();
+      await page.waitForFunction(() => document.querySelector('#run-frozen-data').textContent.includes('manual-2'));
+      assert.equal(posts.length, 3);
+      assert.notEqual(posts[0], posts[1], 'An explicit rerun after completion starts a new test');
+      assert.notEqual(JSON.stringify(control.drafts[1]), JSON.stringify(control.drafts[2]));
+      assert.deepEqual(control.drafts[1], control.drafts[2], 'Field order cannot authorize a new operation');
+      return { posts: posts.length, distinctKeys: new Set(posts).size, admitted: tasks.size };
+    });
+    await scenario('edited_missing_receipt_revalidation', async ({ page, control, posts, tasks }) => {
+      await dropSubmission(page, control);
+      await page.selectOption('#reasoning', 'high');
+      control.targetState = { reasoning: { 'fixture-reasoner': { levels: ['low'] } } };
+      await submit(page).click();
+      await page.locator('#notice').filter({hasText:/思考强度.*支持范围/}).waitFor();
+      assert.equal(control.preflights, 2);
+      assert.equal(posts.length, 1, 'Editing a draft cannot bypass the fresh directory preflight');
+      assert.equal(tasks.size, 0);
+      return { posts: posts.length, preflights: control.preflights };
+    });
     const download = async (page, button) => {
       const pending = page.waitForEvent('download');
       await page.click(button);

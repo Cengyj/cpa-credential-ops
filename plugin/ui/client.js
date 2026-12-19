@@ -11,6 +11,7 @@ export const isDiscarded = (error) => error instanceof DiscardedRequest || error
 // Metadata is carried out of band so JSON from an old service cannot forge a proof.
 export const accountValidation = Symbol('accountValidation');
 const accountHeader = 'X-Credential-Ops-Accounts';
+const codexDefinitionsPath = '/v8/management/routing/model-definitions/codex';
 
 function retryDelay(headers) {
   const value = headers?.get('Retry-After');
@@ -68,6 +69,11 @@ export class ManagementClient {
 
   request(path, method = 'GET', body, { fresh = false } = {}) {
     return this.#dispatch(this.prefix, path, method, body, undefined, fresh);
+  }
+
+  // Read ordinary model capabilities with the current browser session.
+  requestCodexDefinitions({ fresh = false } = {}) {
+    return this.#dispatch('', codexDefinitionsPath, 'GET', undefined, undefined, fresh);
   }
 
   async requestHostLogin(path, method = 'GET', body, idempotencyKey, { fresh = false, accountBasis = '' } = {}) {
@@ -142,10 +148,13 @@ export class ManagementClient {
     const controller = new AbortController();
     this.#pending.add(controller);
     const reading = method === 'GET';
+    const optionalCatalog = reading && prefix + path === codexDefinitionsPath;
     let timedOut = false;
     let errorStatus = 0, retryAfter = 0;
     // Bound the wait for an acknowledgement, including its body. A write may already be durable.
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, reading ? 15000 : 60000);
+    // Match the plugin's three-second budget for optional model discovery.
+    const timeoutMs = optionalCatalog ? 3000 : reading ? 15000 : 60000;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     const headers = { Authorization: `Bearer ${this.#key}`, Accept: 'application/json' };
     if (accountBasis !== undefined) headers[accountHeader] = 'accounts-v1' + (accountBasis ? '=' + accountBasis : '');
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
@@ -163,7 +172,8 @@ export class ManagementClient {
       });
       if (epoch !== this.#epoch) throw new DiscardedRequest();
       if (!response.ok) { errorStatus = response.status; retryAfter = retryDelay(response.headers); }
-      if (response.status === 401) {
+      // A proxy may restrict the optional v8 catalog while permitting the plugin channel.
+      if (response.status === 401 && !optionalCatalog) {
         controller.abort();
         this.onUnauthorized?.(this.#key);
         throw new DiscardedRequest();

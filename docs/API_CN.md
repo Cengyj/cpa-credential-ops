@@ -1,6 +1,12 @@
 # 官方 CPA 插件管理接口
 
-以下接口使用已鉴权前缀 `/v0/management/plugins/credential-ops`。
+插件接口使用已鉴权前缀 `/v0/management/plugins/credential-ops`。下文以 `/v8/management/` 开头的路径是 CPA 自身的完整管理路径。
+
+## 0.35.6 的思考强度目录
+
+智商测试可用当前浏览器的管理权限读取同源 `GET /v8/management/routing/model-definitions/codex`。请求不带查询参数或正文，不跟随重定向。仅当 `/targets` 中可用的 Codex OAuth 账户缺少注册模型对应的 `reasoning` 键时查询。响应须有 `channel: "codex"` 和 `models` 数组。页面仅按唯一且精确匹配的 `id` 使用 `thinking.levels`、`max`、`zero_allowed` 与 `dynamic_allowed`。已有的显式空值和限制始终保留。
+
+此读取无需后台管理授权，不改变 `/targets` 的内容或 `POST /runs` 的格式。选择普通档位仍提交 `parameters.reasoning_effort`，选择默认时省略该字段。浏览器不从目录授予 `persistent`，该模式仍需插件在受理和执行时独立核实。
 
 ## 0.35.5 的展示目录与手动受理
 
@@ -16,7 +22,9 @@
 
 `POST /runs` 除了原有的 `expected_object_type` 与 `expected_auth_index`，还可提交 `expected_identity_version`，与当前对象逐字匹配，最长 512 字节。不把该字段写入规则配置。旧客户端仍可按原协议提交。新页面对未声明支持的服务省略该字段，并区分两种请求形态的操作摘要，避免同键变更参数。
 
-查询 `GET /runs/detail?idempotency_key=…` 时只接受匹配原键且来源为 `manual_test` 的有效任务。收到 ID 后还须匹配该 ID。普通 404、冲突、网络中断、超时、无效响应以及 5xx 继续只读核对。只有尚无受理 ID 且业务响应为 `404 command_not_accepted` 或 `404 not_found` 并严格带有 `not_found: submission receipt` 时才允许用户用原参数、原键再次明确提交，提交前再次查收据并重新预检。业务 `410 gone` 表示原记录已清理，禁止重放。`400 invalid_request` 等确定未受理的业务拒绝与已受理后执行失败分别处理。
+查询 `GET /runs/detail?idempotency_key=…` 时只接受匹配原键且来源为 `manual_test` 的有效任务。收到 ID 后还须匹配该 ID。普通 404、冲突、网络中断、超时、无效响应以及 5xx 继续只读核对。业务 `410 gone` 表示原记录已清理，禁止重放。`400 invalid_request` 等确定未受理的业务拒绝与已受理后执行失败分别处理。
+
+自 0.35.7 起，原请求从未确认过任务 ID，且查询返回业务 `404 command_not_accepted` 或带有精确消息 `not_found: submission receipt` 的业务 `404 not_found` 时，用户可以直接点击「开始测试」。页面先复查原键。仍未查到时，同配置重试沿用原键，修改后的配置使用自己的操作键。旧键保留供后续核对，不与其他参数混用。每次提交都要重新核实目标和能力，恢复页面和轮询不会提交测试。
 
 ## 规则的一致性读取
 

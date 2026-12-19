@@ -20,13 +20,14 @@ async function main() {
     assert.equal(hostname,'127.0.0.1');
     assert(!['8317','8318'].includes(port));
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH});
-    for (const kind of ['legacy-frozen','legacy-unbound','acknowledged-reload','wrong-detail','navigation-while-hashing','version-appeared','contract-changed','generic404','empty202','conflict','upstream503','wrong-source','changed-identity','gone','acknowledged404']) {
+    for (const kind of ['legacy-frozen','legacy-unbound','acknowledged-reload','wrong-detail','navigation-while-hashing','version-appeared','contract-changed','digestless-receipt','generic404','empty202','conflict','upstream503','wrong-source','changed-identity','gone','acknowledged404']) {
       const context = await browser.newContext({locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'});
       const page = await context.newPage();
       page.setDefaultTimeout(6500);
       const errors = [], writes = [];
       let lookups = 0, allow = false, changed = false, fresh = 0;
       const contract = kind === 'contract-changed';
+      const oldKey = kind === 'digestless-receipt' ? 'old-session-reference' : '';
       const legacy = kind.startsWith('legacy-');
       const acknowledged = kind === 'acknowledged-reload' || kind === 'acknowledged404' || kind === 'wrong-detail';
       let wrongDetail = false;
@@ -35,6 +36,7 @@ async function main() {
         models:[model],reasoning:{[model]:{levels:['high'],modes:['persistent']}},effective_available:true,runtime_status:'active'};
       page.on('pageerror', error => errors.push(error.message));
       await context.addInitScript(([key,prefix]) => window.top === window && localStorage.setItem('credential-ops:management-key:'+prefix,key),[info.management_key,prefix]);
+      if(oldKey) await context.addInitScript(([prefix,id]) => window.top === window && sessionStorage.setItem('credential-ops:manual-receipt:'+prefix,id),[prefix,oldKey]);
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         assert.equal(url.origin,origin);
@@ -50,12 +52,13 @@ async function main() {
         if(name==='/runs' && request.method()==='POST') {
           const draft = request.postDataJSON();
           writes.push(draft);
-          if(contract || kind==='version-appeared')return route.abort('connectionfailed');
+          if((contract && writes.length===1) || kind==='version-appeared')return route.abort('connectionfailed');
           if(legacy) {
             assert(!Object.hasOwn(draft,'expected_identity_version'));
             return route.fulfill({status:202,json:{run_id:'legacy-'+writes.length}});
           }
           assert.equal(draft.expected_identity_version,'original');
+          if(contract || oldKey)return route.fulfill({status:202,json:{run_id:'fresh-draft'}});
           if(acknowledged)return route.fulfill({status:202,json:{run_id:'known'}});
           if(kind==='empty202')return route.fulfill({status:202,json:{run_id:42}});
           if(kind==='upstream503')return route.fulfill({status:503,json:{error:{code:'invalid_request'}}});
@@ -65,6 +68,9 @@ async function main() {
         assert.equal(request.method(),'GET');
         if(name==='/runs/detail') {
           const key = url.searchParams.get('idempotency_key');
+          if((contract || oldKey) && url.searchParams.get('id')==='fresh-draft') {
+            return route.fulfill({json:{id:'fresh-draft',source:'manual_test',status:'completed',config:writes.at(-1),samples:[]}});
+          }
           if(legacy) {
             const id = url.searchParams.get('id');
             const config = {...writes.at(-1),subject_auth_index:row.auth_index};
@@ -77,6 +83,10 @@ async function main() {
           }
           if(key) {
             lookups++;
+            if(oldKey) {
+              assert.equal(key,oldKey);
+              return route.fulfill({status:404,json:{code:'not_found',error:'not_found: submission receipt'}});
+            }
             assert.equal(key,writes[0].idempotency_key);
             if(contract)return route.fulfill({status:404,json:{error:{code:'command_not_accepted'}}});
             if(kind==='gone')return route.fulfill({status:410,json:{error:{code:'gone'}}});
@@ -95,6 +105,12 @@ async function main() {
         await page.waitForSelector('#run-submit:enabled');
         await page.clock.install();
         changed = kind==='changed-identity';
+        const initialLookups = lookups;
+        if(oldKey) {
+          assert(initialLookups>0,'The old session reference must be checked on entry');
+          assert.equal(writes.length,0);
+          assert.equal(await page.locator('#run-submit-label').innerText(),'开始测试');
+        }
         if(kind==='navigation-while-hashing') {
           await page.evaluate(()=>{
             const digest=crypto.subtle.digest.bind(crypto.subtle);
@@ -106,7 +122,16 @@ async function main() {
           });
         }
         await page.locator('#run-submit').click();
-        if(legacy) {
+        if(oldKey) {
+          await page.waitForSelector('#run-submit:enabled');
+          assert(lookups>initialLookups,'Explicit submission must recheck the digestless reference');
+          assert.equal(writes.length,1);
+          assert.equal(fresh,1);
+          assert(writes[0].idempotency_key);
+          assert.notEqual(writes[0].idempotency_key,oldKey);
+          await page.waitForFunction(()=>document.querySelector('#run-frozen-data').textContent.includes('fresh-draft'));
+          assert.equal(await page.evaluate(([prefix,id])=>localStorage.getItem('credential-ops:manual-commands:'+prefix+':pending:'+id),[prefix,oldKey]),'legacy');
+        } else if(legacy) {
           await page.waitForSelector('#run-rerun:visible');
           await page.waitForSelector('#run-submit:enabled');
           assert.equal(writes.length,1);
@@ -167,6 +192,19 @@ async function main() {
           assert.equal(fresh,2);
           assert.equal(writes.length,1,'Retries cannot change the wire arguments of an existing key');
           assert.match(await page.locator('#notice').innerText(),/绑定协议/);
+          await page.click('#run-submit');
+          await page.waitForSelector('#run-submit:enabled');
+          assert.equal(writes.length,1,'A protocol change alone must not create a new operation');
+          const previousFresh = fresh;
+          await page.selectOption('#reasoning','high');
+          await page.click('#run-submit');
+          await page.waitForSelector('#run-submit:enabled');
+          assert.equal(writes.length,2,'An explicitly changed draft may use the new protocol');
+          assert.equal(fresh,previousFresh+1);
+          assert(writes[1].idempotency_key);
+          assert.notEqual(writes[1].idempotency_key,writes[0].idempotency_key);
+          assert.equal(writes[1].parameters.reasoning_effort,'high');
+          await page.waitForFunction(()=>document.querySelector('#run-frozen-data').textContent.includes('fresh-draft'));
         } else if(changed || kind==='version-appeared') {
           await page.waitForSelector('#target option:checked:disabled',{state:'attached'});
           assert.equal(writes.length,0);

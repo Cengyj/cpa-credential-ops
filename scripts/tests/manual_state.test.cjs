@@ -53,6 +53,60 @@ test('OAuth modes require the exact identity, model and explicit capability', as
   assert.deepEqual([...levels({...target,reasoning:{}},model)],[]);
 });
 
+test('browser catalog fills only missing ordinary levels for exact, registered Codex OAuth models', async () => {
+  const { withOAuthReasoning, availableReasoningLevels: levels, manualDecision, manualBinding } = await api;
+  const rows = [
+    { ...target, models:[model,'known','plain','other','prefix/'+model,'budget','future','duplicate'],
+      reasoning:{known:{levels:['low']},plain:null} },
+    { ...target, auth_id:'second', auth_index:'slot-2', runtime_status:'error', reasoning:{} },
+    { ...target, provider:'other' }, { ...target, object_type:'unknown' }, { ...target, reasons:['identity_conflict'] },
+    { ...target, manual_disabled:true, runtime_status:'disabled', manual_probe_available:true, manual_probe_models:[model] },
+    { ...target, is_provider:true, object_type:'provider', provider_family:'codex', auth_id:'codex:apikey:123456789abc' },
+  ];
+  const original = structuredClone(rows);
+  let reads = 0;
+  const enriched = await withOAuthReasoning(rows, async () => {
+    reads++;
+    return {channel:'codex',models:[
+      {id:model,thinking:{levels:[' LOW ','high','max','persistent'],modes:['persistent','ultra'],ignored:'private'}},
+      {id:'known',thinking:{levels:['high']}}, {id:'plain',thinking:{levels:['high']}}, {id:'other'},
+      {id:'unregistered',thinking:{levels:['high']}}, {id:'budget',thinking:{max:2048,zero_allowed:true,dynamic_allowed:true}},
+      {id:'future',thinking:{levels:['unsupported'],max:2048}}, {id:'duplicate',thinking:{levels:['high']}}, {id:'duplicate'},
+    ]};
+  });
+  assert.equal(reads,1);
+  assert.deepEqual(rows,original,'raw targets are a reusable snapshot basis');
+  assert.deepEqual([...levels(enriched[0],model)],['low','high','max']);
+  assert.deepEqual([...levels(enriched[1],model)],['low','high','max']);
+  assert.deepEqual([...levels(enriched[0],'known')],['low']);
+  assert.equal(enriched[0].reasoning.plain,null);
+  assert.equal(enriched[0].reasoning.other,null);
+  for (const id of ['prefix/'+model,'unregistered','duplicate']) assert(!Object.hasOwn(enriched[0].reasoning,id));
+  assert.deepEqual([...levels(enriched[0],'future')],[]);
+  assert.deepEqual([...levels(enriched[0],'budget')],['minimal','low','medium','high','xhigh','max','none','auto']);
+  assert(!JSON.stringify(enriched).includes('private'));
+  for (let i=2;i<rows.length;i++) assert.equal(enriched[i],rows[i]);
+  const config = {...manualBinding(target),models:[model],parameters:{reasoning_effort:'high'}};
+  const plan = current => manualDecision(config,{target:current[0],targets:current,connected:true,fresh:true,
+    questionsReady:true,backendState:'unconfigured',verified:true});
+  assert.equal(plan(enriched).blocked,'');
+  assert.match(plan(rows).blocked,/思考强度/);
+});
+
+test('optional catalog lookup skips resolved models and cannot grant capabilities on incomplete evidence', async () => {
+  const {withOAuthReasoning,availableReasoningLevels: levels} = await api;
+  const resolved = [{...target,reasoning:{[model]:null}}, {...target,reasoning:{[model]:{}}}, {...target,models:[]}];
+  let reads = 0;
+  await withOAuthReasoning(resolved,async () => {reads++;});
+  assert.equal(reads,0);
+  for (const value of [null, {channel:'other',models:[{id:model,thinking:{levels:['high']}}]},
+    {channel:'codex',models:{}}, {channel:'codex',models:[{id:model,thinking:{levels:'high',max:512}}]},
+    {channel:'codex',models:[{id:model,thinking:{modes:['persistent']}}]}]) {
+    const [row] = await withOAuthReasoning([target],async () => value);
+    assert.deepEqual([...levels(row,model)],[]);
+  }
+});
+
 test('only the dedicated absent receipt and exact legacy response allow a retry', async () => {
   const {receiptOutcome: outcome, isManualRun} = await api;
   for (const error of [{status:404}, {status:404,code:'not_found',detail:'not_found: route'},

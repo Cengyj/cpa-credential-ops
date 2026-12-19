@@ -2,7 +2,7 @@ import { createManualCommands } from './manual-commands.js';
 import { createRuleList } from './rule-list.js';
 import { indexTargets, targetByID, targetGroups } from './directory-index.js';
 import { manualBinding, manualBindingProblem, manualModelAllowed, manualModelInputError, reasoningLabels,
-  unknownProbeReasoning, availableReasoningLevels, manualDecision, isManualRun } from './manual-state.js';
+  unknownProbeReasoning, availableReasoningLevels, needsOAuthReasoning, withOAuthReasoning, manualDecision, isManualRun } from './manual-state.js';
 import { CommandReceipts, commandFinished, commandStatus, creationSlot, notAccepted, receiptLine, unknownReceipt } from './commands.js';
 import { patchView, hydrateInlinePreviews, applyPreviewDimensions } from './markup.js';
 import { readRules } from './rule-reads.js';
@@ -500,7 +500,7 @@ export function createEvaluation(shell) {
       : unavailable ? '原思考强度已不在支持范围，请重新选择。'
       : manualReasoning === 'persistent' ? 'Persistent 模式每份回答只发一次请求，达到输出上限后不续写。'
       : unknownProbeReasoning(target, model) ? unknownNote
-      : !capability ? Object.hasOwn(target.reasoning || {}, model) ? '此模型未提供思考参数，使用模型默认设置。' : '思考能力未知，使用模型默认设置。'
+      : !capability ? Object.hasOwn(target.reasoning || {}, model) ? '此模型未提供思考参数，使用模型默认设置。' : '思考能力未知，暂用模型默认设置。请刷新数据或检查 CPA 的 Codex 模型目录。'
       : !supported.size ? '目录未提供可识别的思考档位，使用模型默认设置。'
       : !((capability.Levels ?? capability.levels)?.length) && Number(capability.Max ?? capability.max) > 0 ? providerNote || '选择请求思考强度，CPA 将按模型支持的预算范围调整。'
       : !((capability.Levels ?? capability.levels)?.length) ? providerNote || '未声明思考档位或预算限制；按请求发送，实际支持取决于 CPA 转换和上游。'
@@ -778,7 +778,6 @@ export function createEvaluation(shell) {
     }
     const testing = state.connected && (!!state.pendingManual || state.busy.has('submit-run'));
     const phase = state.pendingManual?.status;
-    const retrySubmission = state.connected && !testing && !!receipts.key;
     const readOnly = phase === 'checking_receipt' && !!state.pendingManual.canQuery;
     const lastCheck = receipts.check?.at;
     const summary = $('manual-config-summary');
@@ -788,7 +787,7 @@ export function createEvaluation(shell) {
       : !count ? '请输入有效数量' : !model ? '请选择或输入模型' : !$('prompt').validity.valid ? '请检查题目内容'
       : blocked && !refreshable ? '当前配置不可用' : '';
     const summaryText = phase === 'checking_receipt' && lastCheck ? `${phaseText} · ${lastCheck} 已查，${readOnly ? '可再查询' : '将自动重查'}`
-      : testing ? phaseText : retrySubmission ? '未查到上次任务' : missing || (refreshable && modelNote ? '提交前刷新核对' : `${count} 份回答`);
+      : testing ? phaseText : missing || (refreshable && modelNote ? '提交前刷新核对' : `${count} 份回答`);
     if (summary.textContent !== summaryText) summary.textContent = summaryText;
     receiptMessage(receipts.check?.message || '');
     if (!state.run) {
@@ -796,12 +795,13 @@ export function createEvaluation(shell) {
       $('run-empty-note').textContent = testing ? phaseText : target && model && !missing
         ? `${model} · ${count} 份回答` : '等待提交';
     }
-    $('run-submit-label').textContent = phase === 'checking_receipt' ? '查询回执' : retrySubmission ? '重新提交' : '开始测试';
+    $('run-submit-label').textContent = phase === 'checking_receipt' ? '查询回执' : '开始测试';
     $('run-submit').type = phase === 'checking_receipt' ? 'button' : 'submit';
     $('run-submit').setAttribute('aria-busy', String(testing && !readOnly));
     $('run-submit').disabled = !readOnly && (testing || !count || !model || !config.auth_id || (!!blocked && !refreshable) || !$('prompt').validity.valid);
     const recheckNote = '提交前将核实 CPA 当前状态和定向测试能力。';
-    $('run-submit').title = receipts.check?.message || (state.connected ? refreshable ? recheckNote : blocked || $('prompt').validationMessage || (manualDisabledProbe(target) ? manualProbeNote(target) : '') : '');
+    const planNote = refreshable ? recheckNote : blocked || $('prompt').validationMessage || (manualDisabledProbe(target) ? manualProbeNote(target) : '');
+    $('run-submit').title = state.connected ? (phase === 'checking_receipt' ? receipts.check?.message : planNote || receipts.check?.message) || '' : '';
     $('release-confirm').disabled = state.releaseBlocked || state.busy.has('release') || !state.connected;
     const ruleSave = $('rule-form').querySelector('button[type="submit"]');
     ruleSave.disabled = !state.connected || state.resourceStatus.rules !== 'ready' || !!state.editor?.saving || !!state.editor?.saveUncertain;
@@ -1745,15 +1745,19 @@ export function createEvaluation(shell) {
     clearTimeout(qualityDetail.timer);
     if (operationsVisible() && !qualityDetail.reading && (qualityDetail.interrupted || qualityDetailActive(qualityDetail.run))) void readQualityDetail(qualityDetail);
   }
-  let latestTargetsRead, displayCatalog;
+  let latestTargetsRead, displayCatalog, manualCatalogPending = false;
   function loadTargets(options) {
     const sequence = beginDisplay('targets'), epoch = client.epoch, generation = shell.generation;
     const current = () => epoch === client.epoch && sequence === state.reads.targets && generation === shell.generation && pageDisplayed();
     latestTargetsRead = (async () => {
-      let data;
+      let data, rows;
       try {
         const result = await allPages('/targets', 'auth_id', {...options,current});
         if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error('凭证目录数据格式无效，请刷新重试。');
+        rows = items(result);
+        if (current() && state.page === 'manual') {
+          rows = await withOAuthReasoning(rows, () => client.requestCodexDefinitions(options));
+        }
         data = result;
       } finally {
         finishDisplay('targets', sequence);
@@ -1763,7 +1767,8 @@ export function createEvaluation(shell) {
           state.resourceStatus.targets = data === undefined ? 'error' : 'ready';
           displayCatalog = data?.snapshot && data.providerDirectoryVerified ? {epoch,data} : null;
           if (data) {
-            const rows = items(data);
+            // Operations shares the inventory but does not fetch manual-only model definitions.
+            manualCatalogPending = state.page !== 'manual' && needsOAuthReasoning(rows);
             const present = new Set(rows.map(targetID));
             const retained = data.providerDirectoryVerified ? [] : state.targets.filter(t => t.is_provider && !present.has(targetID(t)));
             state.targets = indexTargets(retained.length ? [...rows, ...retained] : rows);
@@ -3175,6 +3180,7 @@ export function createEvaluation(shell) {
     $('manual-draft-source').textContent = '尚未提交';
     $('manual-draft-source').toggleAttribute('data-new', true);
     state.targetsFresh = false;
+    manualCatalogPending = false;
     displayCatalog = ruleBasis = null;
     reading.clear();
     interrupted.clear();
@@ -3279,7 +3285,7 @@ export function createEvaluation(shell) {
     }
     if (needed('questions')) void loadQuestions().catch(() => {});
     if (state.page === 'manual' && needed('history')) void safely(loadHistory);
-    if (needed('targets')) void loadTargets().catch(() => {});
+    if (needed('targets') || state.page === 'manual' && manualCatalogPending && !reading.has('targets')) void loadTargets().catch(() => {});
   }
 
   function suspend(persisted) {

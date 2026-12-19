@@ -35,6 +35,7 @@ async function main() {
       ['future-level', { levels: ['future-effort'] }, ['']],
       ['future-level-with-budget', { levels: ['future-effort'], min: 128, max: 8192 }, ['']],
     ];
+    let catalog = null, catalogReads = 0;
     let targets = [
       { auth_id: 'account', auth_index: 'account-index', provider: 'codex', object_type: 'oauth', email: 'fixture@example.test', models: [model], runtime_status: 'active', effective_available: true },
       provider('unknown'),
@@ -45,7 +46,19 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, origin);
       const api = url.pathname.slice(prefix.length);
-      if (api === '/targets' && request.method() === 'GET') return route.fulfill({ json: { items: targets, total: targets.length, offset: 0 } });
+      if (url.pathname === '/v8/management/routing/model-definitions/codex') {
+        assert.equal(request.method(), 'GET');
+        assert.equal(request.headers().authorization, 'Bearer ' + info.management_key);
+        assert.equal(url.search, '');
+        catalogReads++;
+        return catalog ? route.fulfill({ json: catalog }) : route.fulfill({ status: 404, json: {} });
+      }
+      if (catalog && api === '/connection' && request.method() === 'GET') {
+        return route.fulfill({ json: { state: 'unconfigured', revision: 2, configured: false, can_migrate: false } });
+      }
+      if (api === '/targets' && request.method() === 'GET') return route.fulfill({ json: {
+        items: targets, total: targets.length, offset: 0, provider_directory_verified: !catalog,
+      } });
       if (api === '/runs' && request.method() === 'POST') {
         const config = request.postDataJSON(), target = targets.find(target => target.auth_id === config.auth_id);
         assert(target); posted.push(config);
@@ -197,6 +210,50 @@ async function main() {
     assert.equal(posted.length, beforePreflight, 'A fresh directory must still advertise the requested mode');
     assert(await page.locator('#run-rerun').isDisabled());
     report.push({ kind: 'astra-persistent', oauth: true, provider: true, modeRemovalBlocked: true });
+
+    // The browser can read the host catalog even without a saved background connection.
+    await choose(''); await select('account'); await page.selectOption('#models', astra);
+    targets = [{ ...account, reasoning: {}, models: [astra, 'visual'] }];
+    catalog = { channel: 'codex', models: [
+      { id: astra, thinking: { levels: ['low', 'medium', 'high', 'xhigh', 'max'], modes: ['persistent'] } },
+      { id: 'visual' }, { id: 'not-registered', thinking: { levels: ['high'] } },
+    ] };
+    await page.reload();
+    await page.waitForSelector('#connection-top[data-backend=unconfigured]');
+    await page.waitForSelector('#target:enabled');
+    await select('account'); await page.selectOption('#models', astra);
+    assert.deepEqual(await choices(), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+    assert.deepEqual(await page.locator('#models option').evaluateAll(nodes => nodes.map(node => node.value)), [astra, 'visual']);
+    await choose('xhigh'); await capture('oauth-browser-reasoning');
+    const beforeOperations = catalogReads;
+    await page.click('[data-page=operations]');
+    await page.waitForSelector('#page-operations:not(.hidden)');
+    await refresh();
+    assert.equal(catalogReads, beforeOperations, 'operations must not fetch the manual catalog');
+    await page.click('[data-page=manual]');
+    await page.waitForFunction(() => document.querySelector('#reasoning').dataset.unavailable === 'false' &&
+      document.querySelector('#reasoning').value === 'xhigh');
+    assert.deepEqual(await choices(), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+    const beforeCatalogRead = catalogReads;
+    const browserRequest = await submit('xhigh');
+    assert.equal(catalogReads, beforeCatalogRead + 1, 'submission must independently refresh missing capabilities');
+    assert.equal(browserRequest.expected_object_type, 'oauth');
+    assert.deepEqual(browserRequest.models, [astra]);
+    assert.equal(browserRequest.expected_auth_index, account.auth_index);
+    await submit('xhigh', '#run-rerun');
+    const beforeRevocation = posted.length;
+    catalog.models[0].thinking.levels = ['low'];
+    await page.click('#run-submit');
+    await page.waitForSelector('#reasoning[data-unavailable=true]');
+    await page.waitForSelector('#run-submit[aria-busy=false]');
+    assert.equal(posted.length, beforeRevocation);
+    assert.equal(await effort(), 'xhigh');
+    assert.deepEqual(await choices(), ['', 'low']);
+    await choose(''); await submit('');
+    await page.selectOption('#models', 'visual');
+    assert(await page.locator('#reasoning').isDisabled());
+    assert.match(await page.locator('#reasoning-note').innerText(), /未提供思考参数/);
+    report.push({ kind: 'browser-oauth-catalog', authenticated: true, freshPreflight: true, staleEffortBlocked: true });
     assert.deepEqual(errors, []);
     if (out) await fs.writeFile(path.join(out, 'manual-controls.json'), JSON.stringify({ synthetic: true, report, posted: posted.map(({ auth_id, parameters }) => ({ auth_id, parameters })), errors }, null, 2) + '\n');
     console.log(JSON.stringify({ scenarios: report.length, posts: posted.length, errors }));
